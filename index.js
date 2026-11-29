@@ -480,6 +480,9 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 setTimeout(async () => {
                     if (stopped || isConnected) return;
                     try {
+                        if (userId && slotNumber) {
+                            await patchSlotRow(userId, tier, slotNumber, { pairing_code: null });
+                        }
                         let code = await XeonBotInc.requestPairingCode(pn);
                         code = code?.match(/.{1,4}/g)?.join("-") || code;
                         await appendSlotLog(slotNumber, c.bgGreen + c.black + 'Code: ' + code + c.reset, tier);
