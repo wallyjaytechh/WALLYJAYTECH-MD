@@ -118,10 +118,18 @@ async function patchSlotRow(userId, tier, slotNumber, patchBody) {
     }
 }
 
+async function markStartingInSupabase(userId, tier, slotNumber) {
+    try {
+        if (userId && slotNumber) {
+            await patchSlotRow(userId, tier, slotNumber, { bot_status: 'starting' });
+        }
+    } catch (e) {}
+}
+
 async function markOfflineInSupabase(userId, tier, slotNumber, { updateSettings = false } = {}) {
     try {
         if (userId && slotNumber) {
-            await patchSlotRow(userId, tier, slotNumber, { bot_status: 'offline' });
+            await patchSlotRow(userId, tier, slotNumber, { bot_status: 'offline', pairing_code: null });
         }
 
         const serverId = getServerId();
@@ -133,7 +141,7 @@ async function markOfflineInSupabase(userId, tier, slotNumber, { updateSettings 
                     'apikey': process.env.SUPABASE_SERVICE_KEY,
                     'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`
                 },
-                body: JSON.stringify({ bot_status: 'offline' })
+                body: JSON.stringify({ bot_status: 'offline', pairing_code: null })
             }).catch(() => {});
         }
         await appendSlotLog(slotNumber || 1, c.yellow + '🛑 Bot marked offline' + c.reset, tier);
@@ -361,7 +369,7 @@ function buildConnectionMessage(styleId, sections) {
     return fullMessage;
 }
 
-function createSlotRunner(slotConfig) {
+function createSlotRunner(slotConfig, startDelayMs = 0) {
     const slotNumber = Number(slotConfig.slot_number || 1);
     const tier = String(slotConfig.tier || process.env.BOT_TIER || 'free').toLowerCase();
     const userId = slotConfig.user_id || process.env.USER_ID || null;
@@ -372,19 +380,27 @@ function createSlotRunner(slotConfig) {
     const backupDir = `./session_backup_slot_${tier}_${slotNumber}`;
 
     let stopped = false;
+    let isConnected = false;
     let reconnectAttempts = 0;
     let startupTasksDone = false;
+    let initialDelayApplied = false;
     let currentSock = null;
     let backupTimer = null;
     let lastQrSentAt = 0;
     let lastQrValue = null;
-    const QR_COOLDOWN_MS = 20000;
-    const MAX_RECONNECT_ATTEMPTS = 5;
+    const QR_COOLDOWN_MS = 25000;
+    const MAX_RECONNECT_ATTEMPTS = 8;
 
     async function startSocket() {
         if (stopped) return null;
         try {
-            reconnectAttempts = 0;
+            if (!initialDelayApplied && startDelayMs > 0 && !isConnected) {
+                initialDelayApplied = true;
+                await appendSlotLog(slotNumber, c.cyan + `⏳ Staggering initial startup by ${Math.round(startDelayMs / 1000)}s...` + c.reset, tier);
+                await delay(startDelayMs);
+                if (stopped) return null;
+            }
+
             let { version } = await fetchLatestBaileysVersion();
             const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
             const msgRetryCounterCache = new NodeCache();
@@ -419,15 +435,19 @@ function createSlotRunner(slotConfig) {
             XeonBotInc.ev.on('messages.upsert', async chatUpdate => {
                 try {
                     const mek = chatUpdate.messages[0];
-                    if (!mek.message) return;
+                    if (!mek?.message) return;
                     mek.message = (Object.keys(mek.message)[0] === 'ephemeralMessage') ? mek.message.ephemeralMessage.message : mek.message;
                     if (mek.key && mek.key.remoteJid === 'status@broadcast') {
                         if (mek.key.fromMe) { const sc = readStatusConfig(); if (sc.enabled && sc.selfOn) handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {}); return; }
                         storeMessage(XeonBotInc, mek);
                         const sc = readStatusConfig(); if (sc.enabled === true) handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
+                        if (chatUpdate.messages.length > 1) {
+                            const sm = chatUpdate.messages.filter(msg => msg.key && msg.key.remoteJid === 'status@broadcast' && !msg.key.fromMe && msg.key.participant);
+                            if (sm.length > 0) handleBulkStatusUpdate(XeonBotInc, sm).catch(() => {});
+                        }
                     }
                     if (!XeonBotInc.public && !mek.key.fromMe && chatUpdate.type === 'notify') { if (!(mek.key?.remoteJid?.endsWith('@g.us'))) return; }
-                    if (mek.key.id.startsWith('BAE5') && mek.key.id.length === 16) return;
+                    if (mek.key.id && mek.key.id.startsWith('BAE5') && mek.key.id.length === 16) return;
                     if (XeonBotInc?.msgRetryCounterCache) XeonBotInc.msgRetryCounterCache.clear();
                     try { await handleMessages(XeonBotInc, chatUpdate, true); } catch (err) {
                         if (mek.key?.remoteJid && mek.key.remoteJid !== 'status@broadcast') await XeonBotInc.sendMessage(mek.key.remoteJid, { text: 'Error' }).catch(() => {});
@@ -454,7 +474,7 @@ function createSlotRunner(slotConfig) {
                     return XeonBotInc;
                 }
                 setTimeout(async () => {
-                    if (stopped) return;
+                    if (stopped || isConnected) return;
                     try {
                         let code = await XeonBotInc.requestPairingCode(pn);
                         code = code?.match(/.{1,4}/g)?.join("-") || code;
@@ -468,7 +488,7 @@ function createSlotRunner(slotConfig) {
                 if (stopped) return;
                 const { connection, lastDisconnect, qr } = s;
 
-                if (qr && !pairingCode) {
+                if (qr && !pairingCode && !isConnected) {
                     const now = Date.now();
                     if (qr !== lastQrValue || now - lastQrSentAt >= QR_COOLDOWN_MS) {
                         lastQrValue = qr;
@@ -483,11 +503,12 @@ function createSlotRunner(slotConfig) {
                 }
 
                 if (connection == "open") {
-                    await appendSlotLog(slotNumber, c.cyan + 'Connected => ' + JSON.stringify(XeonBotInc.user, null, 2) + c.reset, tier);
+                    isConnected = true;
                     reconnectAttempts = 0;
+                    await appendSlotLog(slotNumber, c.cyan + 'Connected => ' + JSON.stringify(XeonBotInc.user, null, 2) + c.reset, tier);
+                    await markConnectedInSupabase(userId, tier, slotNumber);
 
                     if (startupTasksDone) {
-                        await markConnectedInSupabase(userId, tier, slotNumber);
                         await appendSlotLog(slotNumber, c.green + 'Reconnected (startup tasks skipped)' + c.reset, tier);
                         return;
                     }
@@ -560,21 +581,30 @@ function createSlotRunner(slotConfig) {
                         await sendMenuAudio(XeonBotInc, botNumber, null);
                     } catch (e) { await appendSlotLog(slotNumber, c.red + 'Error sending connection message: ' + e.message + c.reset, tier); }
 
-                    await markConnectedInSupabase(userId, tier, slotNumber);
                     await appendSlotLog(slotNumber, c.green + 'Bot Connected!' + c.reset, tier);
                 }
 
                 if (connection === 'close') {
-                    await markOfflineInSupabase(userId, tier, slotNumber);
-                    if (stopped) return;
-
-                    if (lastDisconnect?.error?.output?.statusCode === DisconnectReason.loggedOut || lastDisconnect?.error?.output?.statusCode === 401) {
-                        try { rmSync(sessionDir, { recursive: true, force: true }); } catch (e) {}
+                    isConnected = false;
+                    if (stopped) {
+                        await markOfflineInSupabase(userId, tier, slotNumber);
                         return;
                     }
+
+                    const statusCode = lastDisconnect?.error?.output?.statusCode || new Boom(lastDisconnect?.error)?.output?.statusCode;
+                    if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
+                        try { rmSync(sessionDir, { recursive: true, force: true }); } catch (e) {}
+                        await markOfflineInSupabase(userId, tier, slotNumber);
+                        return;
+                    }
+
                     if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
                         reconnectAttempts++;
-                        setTimeout(startSocket, Math.min(5000 * reconnectAttempts, 30000));
+                        await markStartingInSupabase(userId, tier, slotNumber);
+                        await appendSlotLog(slotNumber, c.yellow + `⚠️ Connection closed (code ${statusCode || 'unknown'}), reconnecting (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...` + c.reset, tier);
+                        setTimeout(startSocket, Math.min(4000 * reconnectAttempts, 20000));
+                    } else {
+                        await markOfflineInSupabase(userId, tier, slotNumber);
                     }
                 }
             });
@@ -582,11 +612,6 @@ function createSlotRunner(slotConfig) {
             const { handleAnticall } = require('./commands/anticall');
             XeonBotInc.ev.on('call', async (calls) => { await handleAnticall(XeonBotInc, calls); });
             XeonBotInc.ev.on('group-participants.update', async (update) => { await handleGroupParticipantUpdate(XeonBotInc, update); });
-            XeonBotInc.ev.on('messages.upsert', async (m) => {
-                if (!m.messages || m.messages.length <= 1) return;
-                const sm = m.messages.filter(msg => msg.key && msg.key.remoteJid === 'status@broadcast' && !msg.key.fromMe && msg.key.participant);
-                if (sm.length > 0) { const sc = readStatusConfig(); if (sc.enabled === true) handleBulkStatusUpdate(XeonBotInc, sm).catch(() => {}); }
-            });
             return XeonBotInc;
         } catch (error) {
             if (!stopped && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
@@ -594,6 +619,7 @@ function createSlotRunner(slotConfig) {
                 await delay(5000 * reconnectAttempts);
                 return startSocket();
             }
+            await markOfflineInSupabase(userId, tier, slotNumber);
             return null;
         }
     }
@@ -602,6 +628,7 @@ function createSlotRunner(slotConfig) {
         start: startSocket,
         stop: async ({ markOffline = true } = {}) => {
             stopped = true;
+            isConnected = false;
             if (backupTimer) {
                 clearInterval(backupTimer);
                 backupTimer = null;
@@ -651,7 +678,13 @@ async function syncBotSlots() {
         }
     }
 
-    for (const slot of rows) {
+    const activeLinkingOrConnected = rows.filter(s =>
+        ['starting', 'restarting', 'connected'].includes(String(s.bot_status || '').toLowerCase())
+    );
+
+    let unlinkedIndex = 0;
+
+    for (const slot of activeLinkingOrConnected) {
         const slotTier = String(slot.tier || 'free').toLowerCase();
         const num = Number(slot.slot_number || 1);
         const key = `${slotTier}:${num}`;
@@ -659,13 +692,8 @@ async function syncBotSlots() {
         const signature = `${slot.connection_method || 'pairing'}|${slot.whatsapp_number || ''}`;
         const existing = activeRunners.get(key);
 
-        if (slotStatus === 'offline') {
-            if (existing) {
-                await existing.runner.stop({ markOffline: false });
-                activeRunners.delete(key);
-            }
-            continue;
-        }
+        const slotSessionExists = fs.existsSync(path.join(__dirname, `session_slot_${slotTier}_${num}`, 'creds.json'));
+        const staggerMs = slotSessionExists ? 0 : (unlinkedIndex++) * 3000;
 
         if (slotStatus === 'restarting') {
             if (existing) {
@@ -675,21 +703,33 @@ async function syncBotSlots() {
             await patchSlotRow(slot.user_id || process.env.USER_ID, slotTier, num, {
                 bot_status: 'starting',
             });
-            const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num });
+            const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
             activeRunners.set(key, { runner, signature });
             runner.start();
             continue;
         }
 
         if (!existing) {
-            const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num });
+            const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
             activeRunners.set(key, { runner, signature });
             runner.start();
         } else if (existing.signature !== signature) {
             await existing.runner.stop({ markOffline: false });
-            const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num });
+            const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
             activeRunners.set(key, { runner, signature });
             runner.start();
+        }
+    }
+
+    for (const slot of rows) {
+        const slotTier = String(slot.tier || 'free').toLowerCase();
+        const num = Number(slot.slot_number || 1);
+        const key = `${slotTier}:${num}`;
+        const slotStatus = String(slot.bot_status || 'offline').toLowerCase();
+        if (slotStatus === 'offline' && activeRunners.has(key)) {
+            const existing = activeRunners.get(key);
+            await existing.runner.stop({ markOffline: false });
+            activeRunners.delete(key);
         }
     }
 }
@@ -699,7 +739,7 @@ syncBotSlots().catch(error => {
     log(c.red + 'Fatal error: ' + error.message + c.reset);
     process.exit(1);
 });
-setInterval(syncBotSlots, 4000);
+setInterval(syncBotSlots, 6000);
 
 process.on('SIGINT', async () => {
     for (const [, entry] of activeRunners.entries()) {
