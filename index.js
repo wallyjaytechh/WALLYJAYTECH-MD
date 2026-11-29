@@ -135,10 +135,10 @@ async function markOfflineInSupabase(userId, tier, slotNumber, { updateSettings 
         }
 
         const serverId = getServerId();
-        if (updateSettings && serverId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
+        if (updateSettings && userId && serverId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
             const settingsPatch = { bot_status: 'offline' };
             if (clearCode) settingsPatch.pairing_code = null;
-            await fetch(`${process.env.SUPABASE_URL}/rest/v1/user_settings?server_id=eq.${serverId}`, {
+            await fetch(`${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&server_id=eq.${encodeURIComponent(serverId)}`, {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
@@ -159,8 +159,8 @@ async function markConnectedInSupabase(userId, tier, slotNumber) {
         }
 
         const serverId = getServerId();
-        if (serverId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
-            await fetch(`${process.env.SUPABASE_URL}/rest/v1/user_settings?server_id=eq.${serverId}`, {
+        if (userId && serverId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
+            await fetch(`${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&server_id=eq.${encodeURIComponent(serverId)}`, {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
@@ -169,8 +169,8 @@ async function markConnectedInSupabase(userId, tier, slotNumber) {
                 },
                 body: JSON.stringify({ bot_status: 'connected', pairing_code: null, restart_started_at: null })
             }).catch(() => {});
-            await appendSlotLog(slotNumber || 1, c.green + '✅ Bot is connected!' + c.reset, tier);
         }
+        await appendSlotLog(slotNumber || 1, c.green + '✅ Bot is connected!' + c.reset, tier);
     } catch (e) { log(c.red + 'Failed to update DB status: ' + e.message + c.reset); }
 }
 
@@ -292,8 +292,8 @@ async function sendCodeToSupabase(code, method, userId, tier, slotNumber) {
     }
 
     const serverId = getServerId();
-    if (serverId) {
-        fetch(`${process.env.SUPABASE_URL}/rest/v1/user_settings?server_id=eq.${serverId}`, {
+    if (userId && serverId) {
+        fetch(`${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&server_id=eq.${encodeURIComponent(serverId)}`, {
             method: 'PATCH',
             headers: {
                 'Content-Type': 'application/json',
@@ -697,15 +697,15 @@ async function syncBotSlots() {
         const existing = activeRunners.get(key);
 
         const slotSessionExists = fs.existsSync(path.join(__dirname, `session_slot_${slotTier}_${num}`, 'creds.json'));
-        const staggerMs = slotSessionExists ? 0 : (unlinkedIndex++) * 3000;
+        const staggerMs = slotSessionExists ? 0 : (unlinkedIndex++) * 5000;
 
         if (slotStatus === 'restarting') {
             if (existing && existing.restartToken === slot.updated_at) {
                 continue;
             }
             if (existing) {
-                await existing.runner.stop({ markOffline: false });
                 activeRunners.delete(key);
+                await existing.runner.stop({ markOffline: false });
             }
             const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
             activeRunners.set(key, { runner, signature, restartToken: slot.updated_at });
@@ -718,6 +718,7 @@ async function syncBotSlots() {
             activeRunners.set(key, { runner, signature });
             runner.start();
         } else if (existing.signature !== signature) {
+            activeRunners.delete(key);
             await existing.runner.stop({ markOffline: false });
             const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
             activeRunners.set(key, { runner, signature });
@@ -732,8 +733,8 @@ async function syncBotSlots() {
         const slotStatus = String(slot.bot_status || 'offline').toLowerCase();
         if (slotStatus === 'offline' && activeRunners.has(key)) {
             const existing = activeRunners.get(key);
-            await existing.runner.stop({ markOffline: false });
             activeRunners.delete(key);
+            await existing.runner.stop({ markOffline: false });
         }
     }
 }
