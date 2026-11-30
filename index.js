@@ -713,7 +713,7 @@ async function syncBotSlots() {
         const num = Number(slot.slot_number || 1);
         const key = `${slotTier}:${num}`;
         const slotStatus = String(slot.bot_status || 'offline').toLowerCase();
-        const signature = `${slot.connection_method || 'pairing'}|${slot.whatsapp_number || ''}`;
+        const signature = `${slot.server_id || ''}|${slot.connection_method || 'pairing'}|${slot.whatsapp_number || ''}`;
         const existing = activeRunners.get(key);
 
         const sessionPath = path.join(__dirname, `session_slot_${slotTier}_${num}`);
