@@ -63,6 +63,18 @@ function getServerId() {
     return fullUuid ? fullUuid.split('-')[0] : null;
 }
 
+const ownUpdateStamps = new Set();
+const slotStamp = (r) =>
+    `${r.user_id}|${String(r.tier || '').toLowerCase()}|${Number(r.slot_number)}|${r.updated_at}`;
+
+function isSessionRegistered(dir) {
+    try {
+        return JSON.parse(fs.readFileSync(path.join(dir, 'creds.json'), 'utf8')).registered === true;
+    } catch (e) {
+        return false;
+    }
+}
+
 async function appendSlotLog(slotNumber, message, tier = null) {
     const tierTag = tier ? `[${String(tier).toUpperCase()}] ` : '';
     const formatted = typeof message === 'string' && message.startsWith(`[Bot ${slotNumber}]`)
@@ -112,7 +124,12 @@ async function patchSlotRow(userId, tier, slotNumber, patchBody) {
         );
         if (!res.ok) return false;
         const rows = await res.json().catch(() => []);
-        return Array.isArray(rows) && rows.length > 0;
+        if (!Array.isArray(rows) || rows.length === 0) return false;
+        ownUpdateStamps.add(slotStamp(rows[0]));
+        if (ownUpdateStamps.size > 500) {
+            ownUpdateStamps.delete(ownUpdateStamps.values().next().value);
+        }
+        return true;
     } catch (e) {
         return false;
     }
@@ -699,8 +716,9 @@ async function syncBotSlots() {
         const signature = `${slot.connection_method || 'pairing'}|${slot.whatsapp_number || ''}`;
         const existing = activeRunners.get(key);
 
-        const slotSessionExists = fs.existsSync(path.join(__dirname, `session_slot_${slotTier}_${num}`, 'creds.json'));
-        const staggerMs = slotSessionExists ? 0 : (unlinkedIndex++) * 5000;
+        const sessionPath = path.join(__dirname, `session_slot_${slotTier}_${num}`);
+        const slotRegistered = isSessionRegistered(sessionPath);
+        const staggerMs = slotRegistered ? 0 : (unlinkedIndex++) * 5000;
 
         if (slotStatus === 'restarting') {
             if (existing && existing.restartToken === slot.updated_at) {
@@ -720,15 +738,24 @@ async function syncBotSlots() {
             const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
             activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
             runner.start();
-        } else if (
-            existing.signature !== signature ||
-            (!slotSessionExists && !slot.pairing_code && existing.updatedAt !== slot.updated_at)
-        ) {
-            activeRunners.delete(key);
-            await existing.runner.stop({ markOffline: false });
-            const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
-            activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
-            runner.start();
+        } else {
+            if (ownUpdateStamps.has(slotStamp(slot))) {
+                existing.updatedAt = slot.updated_at;
+                continue;
+            }
+            const regenRequested =
+                !slotRegistered && !slot.pairing_code && existing.updatedAt !== slot.updated_at;
+            if (existing.signature !== signature || regenRequested) {
+                activeRunners.delete(key);
+                await existing.runner.stop({ markOffline: false });
+                if (!slotRegistered) {
+                    await delay(500);
+                    try { rmSync(sessionPath, { recursive: true, force: true }); } catch (e) {}
+                }
+                const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
+                activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
+                runner.start();
+            }
         }
     }
 
