@@ -379,7 +379,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
     const userId = slotConfig.user_id || process.env.USER_ID || null;
     const phoneNumber = slotConfig.whatsapp_number || process.env.WHATSAPP_NUMBER || "2348155763709";
     const connectionMethod = slotConfig.connection_method || process.env.CONNECTION_METHOD || "pairing";
-    const pairingCode = connectionMethod === 'pairing';
+    const pairingCode = String(connectionMethod).toLowerCase() === 'pairing';
     const sessionDir = `./session_slot_${tier}_${slotNumber}`;
     const backupDir = `./session_backup_slot_${tier}_${slotNumber}`;
 
