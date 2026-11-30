@@ -711,20 +711,23 @@ async function syncBotSlots() {
                 await existing.runner.stop({ markOffline: false });
             }
             const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
-            activeRunners.set(key, { runner, signature, restartToken: slot.updated_at });
+            activeRunners.set(key, { runner, signature, restartToken: slot.updated_at, updatedAt: slot.updated_at });
             runner.start();
             continue;
         }
 
         if (!existing) {
             const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
-            activeRunners.set(key, { runner, signature });
+            activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
             runner.start();
-        } else if (existing.signature !== signature) {
+        } else if (
+            existing.signature !== signature ||
+            (!slotSessionExists && !slot.pairing_code && existing.updatedAt !== slot.updated_at)
+        ) {
             activeRunners.delete(key);
             await existing.runner.stop({ markOffline: false });
             const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
-            activeRunners.set(key, { runner, signature });
+            activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
             runner.start();
         }
     }
