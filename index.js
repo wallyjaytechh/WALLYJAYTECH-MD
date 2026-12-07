@@ -169,10 +169,14 @@ async function markOfflineInSupabase(userId, tier, slotNumber, { updateSettings 
     } catch (e) { log(c.red + 'Failed to update DB offline status: ' + e.message + c.reset); }
 }
 
-async function markConnectedInSupabase(userId, tier, slotNumber) {
+async function markConnectedInSupabase(userId, tier, slotNumber, linkedNumber = '') {
     try {
         if (userId && slotNumber) {
-            await patchSlotRow(userId, tier, slotNumber, { bot_status: 'connected', pairing_code: null });
+            await patchSlotRow(userId, tier, slotNumber, {
+                bot_status: 'connected',
+                pairing_code: null,
+                ...(linkedNumber ? { whatsapp_number: linkedNumber } : {}),
+            });
         }
 
         const serverId = getServerId();
@@ -184,7 +188,12 @@ async function markConnectedInSupabase(userId, tier, slotNumber) {
                     'apikey': process.env.SUPABASE_SERVICE_KEY,
                     'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`
                 },
-                body: JSON.stringify({ bot_status: 'connected', pairing_code: null, restart_started_at: null })
+                body: JSON.stringify({
+                    bot_status: 'connected',
+                    pairing_code: null,
+                    restart_started_at: null,
+                    ...(linkedNumber ? { whatsapp_number: linkedNumber } : {}),
+                })
             }).catch(() => {});
         }
         await appendSlotLog(slotNumber || 1, c.green + '✅ Bot is connected!' + c.reset, tier);
@@ -401,6 +410,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
     const backupDir = `./session_backup_slot_${tier}_${slotNumber}`;
 
     let stopped = false;
+    let shouldMarkOfflineOnClose = true;
     let isConnected = false;
     let reconnectAttempts = 0;
     let startupTasksDone = false;
@@ -530,7 +540,8 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                     isConnected = true;
                     reconnectAttempts = 0;
                     await appendSlotLog(slotNumber, c.cyan + 'Connected => ' + JSON.stringify(XeonBotInc.user, null, 2) + c.reset, tier);
-                    await markConnectedInSupabase(userId, tier, slotNumber);
+                    const linkedNumber = (XeonBotInc.user?.id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+                    await markConnectedInSupabase(userId, tier, slotNumber, linkedNumber);
 
                     if (startupTasksDone) {
                         await appendSlotLog(slotNumber, c.green + 'Reconnected (startup tasks skipped)' + c.reset, tier);
@@ -611,7 +622,9 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 if (connection === 'close') {
                     isConnected = false;
                     if (stopped) {
-                        await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
+                        if (shouldMarkOfflineOnClose) {
+                            await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
+                        }
                         return;
                     }
 
@@ -651,6 +664,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
     return {
         start: startSocket,
         stop: async ({ markOffline = true } = {}) => {
+            shouldMarkOfflineOnClose = markOffline;
             stopped = true;
             isConnected = false;
             if (backupTimer) {
