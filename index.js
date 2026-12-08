@@ -69,7 +69,8 @@ const slotStamp = (r) =>
 
 function isSessionRegistered(dir) {
     try {
-        return JSON.parse(fs.readFileSync(path.join(dir, 'creds.json'), 'utf8')).registered === true;
+        const creds = JSON.parse(fs.readFileSync(path.join(dir, 'creds.json'), 'utf8'));
+        return creds?.registered === true || Boolean(creds?.me?.id);
     } catch (e) {
         return false;
     }
@@ -432,8 +433,22 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 if (stopped) return null;
             }
 
-            let { version } = await fetchLatestBaileysVersion();
+            await appendSlotLog(slotNumber, c.cyan + '📦 Loading Baileys auth state & runtime modules...' + c.reset, tier);
             const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
+
+            const alreadyRegistered = Boolean(state.creds?.registered || state.creds?.me?.id);
+            await appendSlotLog(
+                slotNumber,
+                c.cyan + (alreadyRegistered
+                    ? '🔑 Existing WhatsApp session found — reconnecting directly...'
+                    : `🆕 Preparing ${pairingCode ? 'Pairing Code' : 'QR Code'} authentication...`) + c.reset,
+                tier
+            );
+
+            await appendSlotLog(slotNumber, c.cyan + '🌐 Fetching latest WhatsApp Web protocol version...' + c.reset, tier);
+            let { version } = await fetchLatestBaileysVersion();
+            await appendSlotLog(slotNumber, c.green + `✅ Dependencies ready — WhatsApp Web v${version.join('.')}` + c.reset, tier);
+
             const msgRetryCounterCache = new NodeCache();
 
             const XeonBotInc = makeWASocket({
@@ -497,7 +512,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             XeonBotInc.public = true;
             XeonBotInc.serializeM = (m) => smsg(XeonBotInc, m, store);
 
-            if (pairingCode && !XeonBotInc.authState.creds.registered) {
+            if (pairingCode && !XeonBotInc.authState.creds.registered && !XeonBotInc.authState.creds.me?.id) {
                 if (useMobile) throw new Error('Cannot use pairing code with mobile api');
                 let pn = phoneNumber.replace(/[^0-9]/g, '');
                 if (!require('awesome-phonenumber')('+' + pn).isValid()) {
@@ -507,6 +522,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 setTimeout(async () => {
                     if (stopped || isConnected) return;
                     try {
+                        await appendSlotLog(slotNumber, c.cyan + `🔐 Generating Pairing Code for +${pn}...` + c.reset, tier);
                         if (userId && slotNumber) {
                             await patchSlotRow(userId, tier, slotNumber, { pairing_code: null });
                         }
@@ -527,13 +543,13 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                     if (qr !== lastQrValue || now - lastQrSentAt >= QR_COOLDOWN_MS) {
                         lastQrValue = qr;
                         lastQrSentAt = now;
-                        await appendSlotLog(slotNumber, c.cyan + 'QR Code generated.' + c.reset, tier);
+                        await appendSlotLog(slotNumber, c.cyan + '📷 Generating & saving QR Code...' + c.reset, tier);
                         await sendCodeToSupabase(qr, 'qr', userId, tier, slotNumber);
                     }
                 }
 
                 if (connection === 'connecting') {
-                    await appendSlotLog(slotNumber, c.cyan + 'Connecting...' + c.reset, tier);
+                    await appendSlotLog(slotNumber, c.cyan + '🔌 Handshaking with WhatsApp servers...' + c.reset, tier);
                 }
 
                 if (connection == "open") {
