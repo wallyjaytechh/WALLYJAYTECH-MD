@@ -54,7 +54,7 @@ function formatBotTime() {
     }
 }
 
-async function execute(sock, chatId, message, args) {
+async function execute(sock, chatId, message, args = []) {
     try {
         const senderId = message.key.participant || message.key.remoteJid;
 
@@ -65,7 +65,7 @@ async function execute(sock, chatId, message, args) {
             return;
         }
 
-        const reason = args.join(' ') || 'Restart requested by owner';
+        const reason = Array.isArray(args) && args.length > 0 ? args.join(' ') : 'Restart requested by owner';
         const settings = require('../settings');
         const botTime = formatBotTime();
 
