@@ -445,6 +445,13 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 tier
             );
 
+            if (!alreadyRegistered && userId && slotNumber) {
+                await patchSlotRow(userId, tier, slotNumber, {
+                    bot_status: 'pairing',
+                    pairing_code: null,
+                });
+            }
+
             await appendSlotLog(slotNumber, c.cyan + '🌐 Fetching latest WhatsApp Web protocol version...' + c.reset, tier);
             let { version } = await fetchLatestBaileysVersion();
             await appendSlotLog(slotNumber, c.green + `✅ Dependencies ready — WhatsApp Web v${version.join('.')}` + c.reset, tier);
@@ -733,7 +740,7 @@ async function syncBotSlots() {
     }
 
     const activeLinkingOrConnected = rows.filter(s =>
-        ['starting', 'restarting', 'connected'].includes(String(s.bot_status || '').toLowerCase())
+        ['starting', 'restarting', 'connected', 'pairing'].includes(String(s.bot_status || '').toLowerCase())
     );
 
     let unlinkedIndex = 0;
