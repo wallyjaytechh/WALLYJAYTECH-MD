@@ -1,6 +1,5 @@
- const fs = require('fs');
+const fs = require('fs');
 const path = require('path');
-const os = require('os');
 const isOwnerOrSudo = require('../lib/isOwner');
 
 const channelInfo = {
@@ -15,24 +14,35 @@ const channelInfo = {
     }
 };
 
+function resolveSessionDir(sock) {
+    const meta = sock?.slotMeta;
+    if (meta?.tier && meta?.slotNumber) {
+        const slotDir = path.join(
+            process.cwd(),
+            `session_slot_${String(meta.tier).toLowerCase()}_${Number(meta.slotNumber)}`
+        );
+        if (fs.existsSync(slotDir)) return slotDir;
+    }
+    return path.join(__dirname, '../session');
+}
+
 async function clearSessionCommand(sock, chatId, msg) {
     try {
         const senderId = msg.key.participant || msg.key.remoteJid;
         const isOwner = await isOwnerOrSudo(senderId, sock, chatId);
-        
+
         if (!msg.key.fromMe && !isOwner) {
-            await sock.sendMessage(chatId, { 
+            await sock.sendMessage(chatId, {
                 text: '*❌This command can only be used by the owner!*',
                 ...channelInfo
             });
             return;
         }
 
-        // Define session directory
-        const sessionDir = path.join(__dirname, '../session');
+        const sessionDir = resolveSessionDir(sock);
 
         if (!fs.existsSync(sessionDir)) {
-            await sock.sendMessage(chatId, { 
+            await sock.sendMessage(chatId, {
                 text: '*❌ Session directory not found!*',
                 ...channelInfo
             });
@@ -41,17 +51,15 @@ async function clearSessionCommand(sock, chatId, msg) {
 
         let filesCleared = 0;
         let errors = 0;
-        let errorDetails = [];
+        const errorDetails = [];
 
-        // Send initial status
-        await sock.sendMessage(chatId, { 
-            text: `*🔍 Optimizing session files for better performance...*`,
+        await sock.sendMessage(chatId, {
+            text: '*🔍 Optimizing session files for better performance...*',
             ...channelInfo
         });
 
         const files = fs.readdirSync(sessionDir);
-        
-        // Count files by type for optimization
+
         let appStateSyncCount = 0;
         let preKeyCount = 0;
 
@@ -60,10 +68,8 @@ async function clearSessionCommand(sock, chatId, msg) {
             if (file.startsWith('pre-key-')) preKeyCount++;
         }
 
-        // Delete files
         for (const file of files) {
             if (file === 'creds.json') {
-                // Skip creds.json file
                 continue;
             }
             try {
@@ -76,7 +82,6 @@ async function clearSessionCommand(sock, chatId, msg) {
             }
         }
 
-        // Send completion message
         const message = `*✅ Session files cleared successfully!*\n\n` +
                         `*📊 Statistics:*\n` +
                         `*• Total files cleared: ${filesCleared}*\n` +
@@ -84,18 +89,17 @@ async function clearSessionCommand(sock, chatId, msg) {
                         `*• Pre-key files: ${preKeyCount}*\n` +
                        (errors > 0 ? `\n*⚠️ Errors encountered: ${errors}\n${errorDetails.join('\n')}*` : '');
 
-        await sock.sendMessage(chatId, { 
+        await sock.sendMessage(chatId, {
             text: message,
             ...channelInfo
         });
-
     } catch (error) {
         console.error('Error in clearsession command:', error);
-        await sock.sendMessage(chatId, { 
+        await sock.sendMessage(chatId, {
             text: '*❌ Failed to clear session files!*',
             ...channelInfo
         });
     }
 }
 
-module.exports = clearSessionCommand; 
+module.exports = clearSessionCommand;
