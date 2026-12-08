@@ -749,6 +749,9 @@ async function syncBotSlots() {
         }
 
         if (!existing) {
+            if (!slotRegistered) {
+                try { rmSync(sessionPath, { recursive: true, force: true }); } catch (e) {}
+            }
             const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
             activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
             runner.start();
