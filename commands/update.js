@@ -15,10 +15,22 @@ const PROTECTED = [
 ];
 const BACKUP_DIR = path.join(process.cwd(), '.update_backup');
 
+function getProtectedList() {
+    const extraSessions = [];
+    try {
+        for (const entry of fs.readdirSync(process.cwd())) {
+            if (entry.startsWith('session_slot_') || entry.startsWith('session_backup_slot_')) {
+                extraSessions.push(entry);
+            }
+        }
+    } catch {}
+    return [...new Set([...PROTECTED, ...extraSessions])];
+}
+
 function backupProtected() {
     try { fs.rmSync(BACKUP_DIR, { recursive: true, force: true }); } catch {}
     fs.mkdirSync(BACKUP_DIR, { recursive: true });
-    for (const name of PROTECTED) {
+    for (const name of getProtectedList()) {
         const src = path.join(process.cwd(), name);
         if (fs.existsSync(src)) {
             fs.cpSync(src, path.join(BACKUP_DIR, name), { recursive: true, force: true });
@@ -57,11 +69,13 @@ async function hasGitRepo() {
 }
 
 async function updateViaGit() {
+    const lockFile = path.join(process.cwd(), '.git', 'index.lock');
+    if (fs.existsSync(lockFile)) {
+        try { fs.unlinkSync(lockFile); } catch {}
+    }
     await run('git fetch --all --prune');
     const newRev = (await run('git rev-parse origin/main')).trim();
     await run(`git reset --hard ${newRev}`);
-    // No "git clean" here: it deletes untracked folders like data/ and session/.
-    // "git reset --hard" already brings every tracked file up to date.
 }
 
 function downloadFile(url, dest, visited = new Set()) {
@@ -134,7 +148,7 @@ async function updateViaZip(sock, chatId, message, zipOverride) {
     const [root] = fs.readdirSync(extractTo).map(n => path.join(extractTo, n));
     const srcRoot = fs.existsSync(root) && fs.lstatSync(root).isDirectory() ? root : extractTo;
 
-    const ignore = ['node_modules', '.git', 'tmp', 'tmp/', 'temp', '.update_backup', ...PROTECTED];
+    const ignore = ['node_modules', '.git', 'tmp', 'tmp/', 'temp', '.update_backup', ...getProtectedList()];
     const copied = [];
     let preservedOwner = null;
     let preservedBotOwner = null;
@@ -162,36 +176,55 @@ async function updateViaZip(sock, chatId, message, zipOverride) {
     return { copiedFiles: copied };
 }
 
+async function executeSharedUpdate(sock, chatId, message, zipOverride) {
+    if (!global.__wjtUpdatePromise) {
+        global.__wjtUpdatePromise = (async () => {
+            backupProtected();
+            try {
+                if (await hasGitRepo()) {
+                    await updateViaGit();
+                    await run('npm install --no-audit --no-fund');
+                } else {
+                    await updateViaZip(sock, chatId, message, zipOverride);
+                }
+            } finally {
+                restoreProtected();
+            }
+            return true;
+        })();
+    }
+
+    try {
+        await global.__wjtUpdatePromise;
+    } finally {
+        global.__wjtUpdatePromise = null;
+    }
+}
+
 async function updateCommand(sock, chatId, message, zipOverride) {
     const senderId = message.key.participant || message.key.remoteJid;
     const isOwner = await isOwnerOrSudo(senderId, sock, chatId);
-    
+
     if (!message.key.fromMe && !isOwner) {
         await sock.sendMessage(chatId, { text: 'Only bot owner or sudo can use .update' }, { quoted: message });
         return;
     }
-    
+
     try {
         await sock.sendMessage(chatId, { text: '🔄 Updating the bot, please wait…' }, { quoted: message });
 
-        // Save the session + data first, and ALWAYS put them back, even if the update fails
-        backupProtected();
-        try {
-            if (await hasGitRepo()) {
-                await updateViaGit();
-                await run('npm install --no-audit --no-fund');
-            } else {
-                await updateViaZip(sock, chatId, message, zipOverride);
-            }
-        } finally {
-            restoreProtected();
-        }
-        
-        await sock.sendMessage(chatId, { text: `✅ Update done. Restarting…` }, { quoted: message });
-        
-        // Wait 2 seconds for the message to send, then trigger the auto-restart
-        setTimeout(() => process.exit(0), 2000);
+        await executeSharedUpdate(sock, chatId, message, zipOverride);
 
+        if (typeof sock.setDashboardStatus === 'function') {
+            await sock.setDashboardStatus('restarting').catch(() => {});
+        }
+
+        await sock.sendMessage(chatId, { text: '✅ Update done. Restarting…' }, { quoted: message });
+
+        if (!global.__wjtRestartScheduled) {
+            global.__wjtRestartScheduled = true;
+            setTimeout(() => process.exit(0), 2500);
+        }
     } catch (err) {
         console.error('Update failed:', err);
         await sock.sendMessage(chatId, { text: `❌ Update failed:\n${String(err.message || err)}` }, { quoted: message });
