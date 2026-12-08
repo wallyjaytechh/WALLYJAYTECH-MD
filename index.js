@@ -482,6 +482,20 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             });
 
             currentSock = XeonBotInc;
+            XeonBotInc.slotMeta = { userId, tier, slotNumber };
+            XeonBotInc.setDashboardStatus = async (status) => {
+                if (!userId || !slotNumber) return;
+                const normalized = String(status || 'offline').toLowerCase();
+                await patchSlotRow(userId, tier, slotNumber, {
+                    bot_status: normalized,
+                    ...(normalized === 'offline' ? { pairing_code: null } : {}),
+                });
+                await appendSlotLog(
+                    slotNumber,
+                    c.cyan + `📲 WhatsApp command set status -> ${normalized}` + c.reset,
+                    tier
+                );
+            };
             XeonBotInc.ev.on('creds.update', saveCreds);
             store.bind(XeonBotInc.ev);
 
