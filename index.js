@@ -375,7 +375,7 @@ async function sendCodeToSupabase(code, method, userId, tier, slotNumber) {
                 }
                 await patchSlotRow(userId, tier, slotNumber, {
                     bot_status: 'offline',
-                    pairing_code: null,
+                    pairing_code: banStatus === 'banned' ? 'ban_stopped' : null,
                 });
                 await appendSlotLog(slotNumber, c.yellow + '🛑 Account suspended. Bot stopped after code generation.' + c.reset, tier);
             }
@@ -853,7 +853,7 @@ async function syncBotSlots() {
                     if (st !== 'offline' && st !== 'suspended') {
                         await patchSlotRow(slot.user_id, slotTier, num, {
                             bot_status: accountStatus === 'banned' ? 'suspended' : 'offline',
-                            pairing_code: null,
+                            pairing_code: accountStatus === 'banned' ? 'ban_stopped' : null,
                         });
                         await appendSlotLog(num, c.yellow + '🛑 Bot stopped.' + c.reset, slotTier);
                     }
