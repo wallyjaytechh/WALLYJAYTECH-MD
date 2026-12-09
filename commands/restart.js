@@ -82,10 +82,6 @@ async function execute(sock, chatId, message, args = []) {
         restartMessage += '⏳ Please wait 10-15 seconds for bot to reconnect...\n' +
                          '✅ Bot will auto-reconnect after restart';
 
-        if (typeof sock.setDashboardStatus === 'function') {
-            await sock.setDashboardStatus('restarting').catch(() => {});
-        }
-
         await sock.sendMessage(chatId, { text: restartMessage }, { quoted: message });
 
         console.log(`🔄 Bot restart requested by ${senderId}: ${reason}`);
@@ -96,9 +92,13 @@ async function execute(sock, chatId, message, args = []) {
 
         delete require.cache[require.resolve('../settings')];
 
-        await new Promise(resolve => setTimeout(resolve, 2000));
+        if (typeof sock.setDashboardStatus === 'function') {
+            await sock.setDashboardStatus('restarting').catch(() => {});
+            return;
+        }
 
-        process.exit(0);
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        process.exit(1);
     } catch (error) {
         console.error('Error in restart command:', error);
         await sock.sendMessage(chatId, {
