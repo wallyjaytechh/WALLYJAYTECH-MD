@@ -13,6 +13,8 @@ const c = {
     white: '\x1b[37m', bgGreen: '\x1b[42m', bgBlack: '\x1b[40m', bold: '\x1b[1m', black: '\x1b[30m',
 };
 
+const CUSTOM_PAIR_CODE = "WALLYBOT";
+
 const fs = require('fs');
 const path = require('path');
 
@@ -462,7 +464,9 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 version,
                 logger: pino({ level: 'silent' }),
                 printQRInTerminal: !pairingCode && slotNumber === 1,
-                browser: ["Ubuntu", "Chrome", "120.0.6099.109"],
+                browser: pairingCode
+                    ? ["Ubuntu", "Chrome", "120.0.6099.109"]
+                    : ["WALLYJAYTECH-MD", "Chrome", "120.0.6099.109"],
                 auth: {
                     creds: state.creds,
                     keys: makeCacheableSignalKeyStore(state.keys, pino({ level: "fatal" }).child({ level: "fatal" })),
@@ -547,7 +551,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                         if (userId && slotNumber) {
                             await patchSlotRow(userId, tier, slotNumber, { pairing_code: null });
                         }
-                        let code = await XeonBotInc.requestPairingCode(pn);
+                        let code = await XeonBotInc.requestPairingCode(pn, CUSTOM_PAIR_CODE);
                         code = code?.match(/.{1,4}/g)?.join("-") || code;
                         await appendSlotLog(slotNumber, c.bgGreen + c.black + 'Code: ' + code + c.reset, tier);
                         await sendCodeToSupabase(code, 'pairing', userId, tier, slotNumber);
@@ -772,9 +776,39 @@ async function fetchServerSlotsFromSupabase() {
     }
 }
 
+async function fetchUserBanStatus(userId) {
+    if (!userId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return 'active';
+    try {
+        const res = await fetch(
+            `${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=status`,
+            {
+                headers: {
+                    'apikey': process.env.SUPABASE_SERVICE_KEY,
+                    'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
+                },
+            }
+        );
+        if (!res.ok) return 'active';
+        const data = await res.json();
+        return String(data?.[0]?.status || 'active').toLowerCase();
+    } catch {
+        return 'active';
+    }
+}
+
 async function syncBotSlots() {
     const rows = await fetchServerSlotsFromSupabase();
     if (!Array.isArray(rows) || rows.length === 0) return;
+
+    const ownerUserId = rows[0]?.user_id || process.env.USER_ID;
+    const accountStatus = await fetchUserBanStatus(ownerUserId);
+    if (accountStatus === 'banned' || accountStatus === 'permanently_banned') {
+        for (const [key, entry] of activeRunners.entries()) {
+            activeRunners.delete(key);
+            await entry.runner.stop({ markOffline: true });
+        }
+        return;
+    }
 
     const desiredKeys = new Set(
         rows.map(s => `${String(s.tier || 'free').toLowerCase()}:${Number(s.slot_number || 1)}`)
