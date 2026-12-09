@@ -755,6 +755,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
 }
 
 const activeRunners = new Map();
+let isSyncing = false;
 
 async function fetchServerSlotsFromSupabase() {
     const serverId = getServerId();
@@ -797,100 +798,106 @@ async function fetchUserBanStatus(userId) {
 }
 
 async function syncBotSlots() {
-    const rows = await fetchServerSlotsFromSupabase();
-    if (!Array.isArray(rows) || rows.length === 0) return;
+    if (isSyncing) return;
+    isSyncing = true;
+    try {
+        const rows = await fetchServerSlotsFromSupabase();
+        if (!Array.isArray(rows) || rows.length === 0) return;
 
-    const ownerUserId = rows[0]?.user_id || process.env.USER_ID;
-    const accountStatus = await fetchUserBanStatus(ownerUserId);
-    if (accountStatus === 'banned' || accountStatus === 'permanently_banned') {
+        const ownerUserId = rows[0]?.user_id || process.env.USER_ID;
+        const accountStatus = await fetchUserBanStatus(ownerUserId);
+        if (accountStatus === 'banned' || accountStatus === 'permanently_banned') {
+            for (const [key, entry] of activeRunners.entries()) {
+                activeRunners.delete(key);
+                await entry.runner.stop({ markOffline: true });
+            }
+            return;
+        }
+
+        const desiredKeys = new Set(
+            rows.map(s => `${String(s.tier || 'free').toLowerCase()}:${Number(s.slot_number || 1)}`)
+        );
+
         for (const [key, entry] of activeRunners.entries()) {
-            activeRunners.delete(key);
-            await entry.runner.stop({ markOffline: true });
+            if (!desiredKeys.has(key)) {
+                await entry.runner.stop();
+                activeRunners.delete(key);
+            }
         }
-        return;
-    }
 
-    const desiredKeys = new Set(
-        rows.map(s => `${String(s.tier || 'free').toLowerCase()}:${Number(s.slot_number || 1)}`)
-    );
+        const activeLinkingOrConnected = rows.filter(s =>
+            ['starting', 'restarting', 'connected', 'pairing'].includes(String(s.bot_status || '').toLowerCase())
+        );
 
-    for (const [key, entry] of activeRunners.entries()) {
-        if (!desiredKeys.has(key)) {
-            await entry.runner.stop();
-            activeRunners.delete(key);
-        }
-    }
+        let unlinkedIndex = 0;
 
-    const activeLinkingOrConnected = rows.filter(s =>
-        ['starting', 'restarting', 'connected', 'pairing'].includes(String(s.bot_status || '').toLowerCase())
-    );
+        for (const slot of activeLinkingOrConnected) {
+            const slotTier = String(slot.tier || 'free').toLowerCase();
+            const num = Number(slot.slot_number || 1);
+            const key = `${slotTier}:${num}`;
+            const slotStatus = String(slot.bot_status || 'offline').toLowerCase();
+            const signature = `${slot.server_id || ''}|${slot.connection_method || 'pairing'}|${slot.whatsapp_number || ''}`;
+            const existing = activeRunners.get(key);
 
-    let unlinkedIndex = 0;
+            const sessionPath = path.join(__dirname, `session_slot_${slotTier}_${num}`);
+            const slotRegistered = isSessionRegistered(sessionPath);
+            const staggerMs = slotRegistered ? 0 : (unlinkedIndex++) * 5000;
 
-    for (const slot of activeLinkingOrConnected) {
-        const slotTier = String(slot.tier || 'free').toLowerCase();
-        const num = Number(slot.slot_number || 1);
-        const key = `${slotTier}:${num}`;
-        const slotStatus = String(slot.bot_status || 'offline').toLowerCase();
-        const signature = `${slot.server_id || ''}|${slot.connection_method || 'pairing'}|${slot.whatsapp_number || ''}`;
-        const existing = activeRunners.get(key);
-
-        const sessionPath = path.join(__dirname, `session_slot_${slotTier}_${num}`);
-        const slotRegistered = isSessionRegistered(sessionPath);
-        const staggerMs = slotRegistered ? 0 : (unlinkedIndex++) * 5000;
-
-        if (slotStatus === 'restarting') {
-            if (existing && existing.restartToken === slot.updated_at) {
+            if (slotStatus === 'restarting') {
+                if (existing && existing.restartToken === slot.updated_at) {
+                    continue;
+                }
+                if (existing) {
+                    activeRunners.delete(key);
+                    await existing.runner.stop({ markOffline: false });
+                }
+                const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, 0);
+                activeRunners.set(key, { runner, signature, restartToken: slot.updated_at, updatedAt: slot.updated_at });
+                runner.start();
                 continue;
             }
-            if (existing) {
-                activeRunners.delete(key);
-                await existing.runner.stop({ markOffline: false });
-            }
-            const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
-            activeRunners.set(key, { runner, signature, restartToken: slot.updated_at, updatedAt: slot.updated_at });
-            runner.start();
-            continue;
-        }
 
-        if (!existing) {
-            if (!slotRegistered) {
-                try { rmSync(sessionPath, { recursive: true, force: true }); } catch (e) {}
-            }
-            const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
-            activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
-            runner.start();
-        } else {
-            if (ownUpdateStamps.has(slotStamp(slot))) {
-                existing.updatedAt = slot.updated_at;
-                continue;
-            }
-            const regenRequested =
-                !slotRegistered && !slot.pairing_code && existing.updatedAt !== slot.updated_at;
-            if (existing.signature !== signature || regenRequested) {
-                activeRunners.delete(key);
-                await existing.runner.stop({ markOffline: false });
+            if (!existing) {
                 if (!slotRegistered) {
-                    await delay(500);
                     try { rmSync(sessionPath, { recursive: true, force: true }); } catch (e) {}
                 }
                 const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
                 activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
                 runner.start();
+            } else {
+                if (ownUpdateStamps.has(slotStamp(slot))) {
+                    existing.updatedAt = slot.updated_at;
+                    continue;
+                }
+                const regenRequested =
+                    !slotRegistered && !slot.pairing_code && existing.updatedAt !== slot.updated_at;
+                if (existing.signature !== signature || regenRequested) {
+                    activeRunners.delete(key);
+                    await existing.runner.stop({ markOffline: false });
+                    if (!slotRegistered) {
+                        await delay(500);
+                        try { rmSync(sessionPath, { recursive: true, force: true }); } catch (e) {}
+                    }
+                    const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
+                    activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
+                    runner.start();
+                }
             }
         }
-    }
 
-    for (const slot of rows) {
-        const slotTier = String(slot.tier || 'free').toLowerCase();
-        const num = Number(slot.slot_number || 1);
-        const key = `${slotTier}:${num}`;
-        const slotStatus = String(slot.bot_status || 'offline').toLowerCase();
-        if (slotStatus === 'offline' && activeRunners.has(key)) {
-            const existing = activeRunners.get(key);
-            activeRunners.delete(key);
-            await existing.runner.stop({ markOffline: false });
+        for (const slot of rows) {
+            const slotTier = String(slot.tier || 'free').toLowerCase();
+            const num = Number(slot.slot_number || 1);
+            const key = `${slotTier}:${num}`;
+            const slotStatus = String(slot.bot_status || 'offline').toLowerCase();
+            if (slotStatus === 'offline' && activeRunners.has(key)) {
+                const existing = activeRunners.get(key);
+                activeRunners.delete(key);
+                await existing.runner.stop({ markOffline: false });
+            }
         }
+    } finally {
+        isSyncing = false;
     }
 }
 
