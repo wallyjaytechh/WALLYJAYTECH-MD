@@ -574,10 +574,44 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 }
 
                 if (connection == "open") {
+                    const linkedNumber = (XeonBotInc.user?.id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
+
+                    // Block duplicate WhatsApp number across slots within the same tier
+                    if (linkedNumber && userId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
+                        try {
+                            const dupRes = await fetch(
+                                `${process.env.SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(userId)}&tier=eq.${encodeURIComponent(tier)}&slot_number=neq.${slotNumber}&select=slot_number,whatsapp_number`,
+                                {
+                                    headers: {
+                                        'apikey': process.env.SUPABASE_SERVICE_KEY,
+                                        'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
+                                    },
+                                }
+                            );
+                            if (dupRes.ok) {
+                                const otherSlots = await dupRes.json();
+                                const dup = (otherSlots || []).find(
+                                    (s) => String(s.whatsapp_number || '').replace(/\D/g, '') === linkedNumber
+                                );
+                                if (dup) {
+                                    await appendSlotLog(
+                                        slotNumber,
+                                        c.red + `❌ [Error] +${linkedNumber} is already linked to ${tier.toUpperCase()} Bot ${dup.slot_number}. Use a different WhatsApp number.` + c.reset,
+                                        tier
+                                    );
+                                    try { await XeonBotInc.logout(); } catch {}
+                                    try { rmSync(sessionDir, { recursive: true, force: true }); } catch {}
+                                    await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
+                                    stopped = true;
+                                    return;
+                                }
+                            }
+                        } catch {}
+                    }
+
                     isConnected = true;
                     reconnectAttempts = 0;
                     await appendSlotLog(slotNumber, c.cyan + 'Connected => ' + JSON.stringify(XeonBotInc.user, null, 2) + c.reset, tier);
-                    const linkedNumber = (XeonBotInc.user?.id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
                     await markConnectedInSupabase(userId, tier, slotNumber, linkedNumber);
 
                     if (startupTasksDone) {
