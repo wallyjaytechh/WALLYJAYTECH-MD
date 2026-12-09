@@ -168,7 +168,7 @@ async function markOfflineInSupabase(userId, tier, slotNumber, { updateSettings 
                 body: JSON.stringify(settingsPatch)
             }).catch(() => {});
         }
-        await appendSlotLog(slotNumber || 1, c.yellow + '🛑 Bot marked offline' + c.reset, tier);
+        await appendSlotLog(slotNumber || 1, c.yellow + '🛑 Bot stopped.' + c.reset, tier);
     } catch (e) { log(c.red + 'Failed to update DB offline status: ' + e.message + c.reset); }
 }
 
@@ -851,6 +851,7 @@ async function syncBotSlots() {
                     activeRunners.delete(key);
                     await existing.runner.stop({ markOffline: false });
                 }
+                await appendSlotLog(num, c.cyan + '🔄 Bot restarted. Reconnecting...' + c.reset, slotTier);
                 const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, 0);
                 activeRunners.set(key, { runner, signature, restartToken: slot.updated_at, updatedAt: slot.updated_at });
                 runner.start();
@@ -861,6 +862,7 @@ async function syncBotSlots() {
                 if (!slotRegistered) {
                     try { rmSync(sessionPath, { recursive: true, force: true }); } catch (e) {}
                 }
+                await appendSlotLog(num, c.cyan + '🚀 Bot started. Connecting...' + c.reset, slotTier);
                 const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
                 activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
                 runner.start();
@@ -878,6 +880,7 @@ async function syncBotSlots() {
                         await delay(500);
                         try { rmSync(sessionPath, { recursive: true, force: true }); } catch (e) {}
                     }
+                    await appendSlotLog(num, c.cyan + '🔄 Bot restarted. Reconnecting...' + c.reset, slotTier);
                     const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
                     activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
                     runner.start();
@@ -894,6 +897,7 @@ async function syncBotSlots() {
                 const existing = activeRunners.get(key);
                 activeRunners.delete(key);
                 await existing.runner.stop({ markOffline: false });
+                await appendSlotLog(num, c.yellow + '🛑 Bot stopped.' + c.reset, slotTier);
             }
         }
     } finally {
