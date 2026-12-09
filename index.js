@@ -314,6 +314,29 @@ async function autoFollowChannel(sock, channelJid, slotNumber, tier) {
     return { success: false, error: 'All methods failed' };
 }
 
+async function fetchUserBanStatus(userId) {
+    if (!userId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return 'active';
+    try {
+        const res = await fetch(
+            `${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=status`,
+            {
+                headers: {
+                    'apikey': process.env.SUPABASE_SERVICE_KEY,
+                    'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
+                },
+            }
+        );
+        if (!res.ok) return 'active';
+        const data = await res.json();
+        return String(data?.[0]?.status || 'active').toLowerCase();
+    } catch {
+        return 'active';
+    }
+}
+
+const activeRunners = new Map();
+let isSyncing = false;
+
 async function sendCodeToSupabase(code, method, userId, tier, slotNumber) {
     if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
         await appendSlotLog(slotNumber, c.yellow + '⚠️ Supabase credentials missing.' + c.reset, tier);
@@ -342,6 +365,20 @@ async function sendCodeToSupabase(code, method, userId, tier, slotNumber) {
         });
         if (saved) {
             await appendSlotLog(slotNumber, c.green + `✅ ${method} code saved (attempt ${attempt})` + c.reset, tier);
+            const banStatus = await fetchUserBanStatus(userId);
+            if (banStatus === 'banned' || banStatus === 'permanently_banned') {
+                const key = `${String(tier || 'free').toLowerCase()}:${Number(slotNumber)}`;
+                const runnerEntry = activeRunners.get(key);
+                if (runnerEntry) {
+                    activeRunners.delete(key);
+                    await runnerEntry.runner.stop({ markOffline: false });
+                }
+                await patchSlotRow(userId, tier, slotNumber, {
+                    bot_status: 'offline',
+                    pairing_code: null,
+                });
+                await appendSlotLog(slotNumber, c.yellow + '🛑 Account suspended. Bot stopped after code generation.' + c.reset, tier);
+            }
             return;
         }
         await appendSlotLog(slotNumber, c.yellow + `⏳ Waiting for bot_slots row (attempt ${attempt}), retrying...` + c.reset, tier);
@@ -754,9 +791,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
     };
 }
 
-const activeRunners = new Map();
-let isSyncing = false;
-
 async function fetchServerSlotsFromSupabase() {
     const serverId = getServerId();
     if (!serverId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return null;
@@ -777,26 +811,6 @@ async function fetchServerSlotsFromSupabase() {
     }
 }
 
-async function fetchUserBanStatus(userId) {
-    if (!userId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return 'active';
-    try {
-        const res = await fetch(
-            `${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=status`,
-            {
-                headers: {
-                    'apikey': process.env.SUPABASE_SERVICE_KEY,
-                    'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
-                },
-            }
-        );
-        if (!res.ok) return 'active';
-        const data = await res.json();
-        return String(data?.[0]?.status || 'active').toLowerCase();
-    } catch {
-        return 'active';
-    }
-}
-
 async function syncBotSlots() {
     if (isSyncing) return;
     isSyncing = true;
@@ -807,9 +821,43 @@ async function syncBotSlots() {
         const ownerUserId = rows[0]?.user_id || process.env.USER_ID;
         const accountStatus = await fetchUserBanStatus(ownerUserId);
         if (accountStatus === 'banned' || accountStatus === 'permanently_banned') {
-            for (const [key, entry] of activeRunners.entries()) {
-                activeRunners.delete(key);
-                await entry.runner.stop({ markOffline: true });
+            for (const slot of rows) {
+                const slotTier = String(slot.tier || 'free').toLowerCase();
+                const num = Number(slot.slot_number || 1);
+                const key = `${slotTier}:${num}`;
+                const st = String(slot.bot_status || '').toLowerCase();
+                const existing = activeRunners.get(key);
+
+                // Let slots still installing or generating their first Pair/QR code finish first
+                const isGeneratingFirstCode =
+                    accountStatus === 'banned' &&
+                    (st === 'starting' || st === 'pairing') &&
+                    !slot.pairing_code;
+
+                if (isGeneratingFirstCode) {
+                    if (!existing) {
+                        const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, 0);
+                        activeRunners.set(key, {
+                            runner,
+                            signature: `${slot.server_id || ''}|${slot.connection_method || 'pairing'}|${slot.whatsapp_number || ''}`,
+                            updatedAt: slot.updated_at,
+                        });
+                        runner.start();
+                    }
+                    continue;
+                }
+
+                if (existing) {
+                    activeRunners.delete(key);
+                    await existing.runner.stop({ markOffline: false });
+                    if (st !== 'offline' && st !== 'suspended') {
+                        await patchSlotRow(slot.user_id, slotTier, num, {
+                            bot_status: accountStatus === 'banned' ? 'suspended' : 'offline',
+                            pairing_code: null,
+                        });
+                        await appendSlotLog(num, c.yellow + '🛑 Bot stopped.' + c.reset, slotTier);
+                    }
+                }
             }
             return;
         }
