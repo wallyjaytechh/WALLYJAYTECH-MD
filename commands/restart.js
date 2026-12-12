@@ -1,16 +1,14 @@
-const fs = require('fs');
-const path = require('path');
-
 function isOwner(senderId) {
     try {
         const settings = require('../settings');
         const ownerNumber = settings.ownerNumber;
 
-        if (!ownerNumber) return false;
+        if (!ownerNumber || !senderId) return false;
 
-        const cleanOwner = ownerNumber.replace(/\D/g, '');
-        const cleanSender = senderId.replace(/\D/g, '').replace(/@s\.whatsapp\.net$/, '');
+        const cleanOwner = String(ownerNumber).replace(/\D/g, '');
+        const cleanSender = String(senderId).replace(/\D/g, '').replace(/@s\.whatsapp\.net$/, '');
 
+        if (!cleanOwner || !cleanSender) return false;
         return cleanSender.includes(cleanOwner) || cleanOwner.includes(cleanSender);
     } catch (error) {
         console.error('Error checking owner:', error);
@@ -56,9 +54,9 @@ function formatBotTime() {
 
 async function execute(sock, chatId, message, args = []) {
     try {
-        const senderId = message.key.participant || message.key.remoteJid;
+        const senderId = message?.key?.participant || message?.key?.remoteJid;
 
-        if (!isOwner(senderId) && !message.key.fromMe) {
+        if (!isOwner(senderId) && !message?.key?.fromMe) {
             await sock.sendMessage(chatId, {
                 text: '❌ Only bot owner can restart the bot!'
             }, { quoted: message });
@@ -90,15 +88,18 @@ async function execute(sock, chatId, message, args = []) {
             console.log(`🌐 Bot timezone from settings: ${settings.timezone}`);
         }
 
-        delete require.cache[require.resolve('../settings')];
+        try {
+            delete require.cache[require.resolve('../settings')];
+        } catch (e) {}
 
-        if (typeof sock.setDashboardStatus === 'function') {
+        if (typeof sock?.setDashboardStatus === 'function') {
             await sock.setDashboardStatus('restarting').catch(() => {});
-            return;
         }
 
-        await new Promise(resolve => setTimeout(resolve, 2000));
-        process.exit(1);
+        if (!global.__wjtRestartScheduled) {
+            global.__wjtRestartScheduled = true;
+            setTimeout(() => process.exit(0), 2000);
+        }
     } catch (error) {
         console.error('Error in restart command:', error);
         await sock.sendMessage(chatId, {
