@@ -451,6 +451,7 @@ async function fetchUserBanStatus(userId) {
 
 const activeRunners = new Map();
 let isSyncing = false;
+let isInitialBoot = true;
 
 async function sendCodeToSupabase(code, method, userId, tier, slotNumber) {
   if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
@@ -1193,6 +1194,7 @@ async function syncBotSlots() {
     const ownerUserId = rows[0]?.user_id || process.env.USER_ID;
     const accountStatus = await fetchUserBanStatus(ownerUserId);
     if (accountStatus === 'banned' || accountStatus === 'permanently_banned') {
+      isInitialBoot = false;
       for (const slot of rows) {
         const slotTier = String(slot.tier || 'free').toLowerCase();
         const num = Number(slot.slot_number || 1);
@@ -1246,11 +1248,25 @@ async function syncBotSlots() {
       }
     }
 
-    const activeLinkingOrConnected = rows.filter((s) =>
+    let activeLinkingOrConnected = rows.filter((s) =>
       ['starting', 'restarting', 'connected', 'pairing'].includes(
         String(s.bot_status || '').toLowerCase()
       )
     );
+
+    if (isInitialBoot && activeLinkingOrConnected.length === 0) {
+      const offlineSlots = rows.filter(
+        (s) => String(s.bot_status || '').toLowerCase() === 'offline'
+      );
+      for (const slot of offlineSlots) {
+        const slotTier = String(slot.tier || 'free').toLowerCase();
+        const num = Number(slot.slot_number || 1);
+        await patchSlotRow(slot.user_id, slotTier, num, { bot_status: 'starting' });
+        slot.bot_status = 'starting';
+      }
+      activeLinkingOrConnected = offlineSlots;
+    }
+    isInitialBoot = false;
 
     let unlinkedIndex = 0;
 
