@@ -39,6 +39,8 @@ const DEFAULT_CONFIG = {
     excludeNumbers: [],
 };
 
+let activeUserId = process.env.USER_ID || null;
+
 function normalizeDigits(val) {
     return String(val || '').replace(/\D/g, '');
 }
@@ -132,7 +134,53 @@ function isAutoreadEnabled() {
     return Boolean(readAutoreadConfig().enabled);
 }
 
-function saveAutoreadConfig(nextConfig) {
+async function pushAutoreadToSupabase(normalized, userIdOverride = null) {
+    const supabaseUrl = process.env.SUPABASE_URL;
+    const serviceKey = process.env.SUPABASE_SERVICE_KEY;
+    const userId = userIdOverride || activeUserId || process.env.USER_ID;
+
+    if (!supabaseUrl || !serviceKey || !userId) return;
+
+    try {
+        const getRes = await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+            {
+                headers: {
+                    apikey: serviceKey,
+                    Authorization: `Bearer ${serviceKey}`,
+                },
+            }
+        );
+        if (!getRes.ok) return;
+        const rows = await getRes.json();
+        const existingControls =
+            rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
+                ? rows[0].bot_controls
+                : {};
+
+        const nextControls = {
+            ...existingControls,
+            autoread: normalized.enabled,
+            autoreadStyle: normalized.style,
+            autoreadConfig: normalized,
+        };
+
+        await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`,
+            {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    apikey: serviceKey,
+                    Authorization: `Bearer ${serviceKey}`,
+                },
+                body: JSON.stringify({ bot_controls: nextControls }),
+            }
+        );
+    } catch (e) {}
+}
+
+function saveAutoreadConfig(nextConfig, userIdOverride = null) {
     const normalized = normalizeAutoreadConfig(nextConfig);
     try {
         const dir = path.dirname(CONFIG_PATH);
@@ -141,6 +189,7 @@ function saveAutoreadConfig(nextConfig) {
         }
         fs.writeFileSync(CONFIG_PATH, JSON.stringify(normalized, null, 2));
     } catch (e) {}
+    pushAutoreadToSupabase(normalized, userIdOverride).catch(() => {});
     return normalized;
 }
 
@@ -148,6 +197,10 @@ let lastRemoteSyncAt = 0;
 const REMOTE_SYNC_INTERVAL_MS = 5000;
 
 async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
+    if (sock?.slotMeta?.userId) {
+        activeUserId = sock.slotMeta.userId;
+    }
+
     const now = Date.now();
     if (now - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) {
         return readAutoreadConfig();
@@ -156,7 +209,7 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
 
     const supabaseUrl = process.env.SUPABASE_URL;
     const serviceKey = process.env.SUPABASE_SERVICE_KEY;
-    const userId = sock?.slotMeta?.userId || process.env.USER_ID;
+    const userId = activeUserId || process.env.USER_ID;
 
     if (!supabaseUrl || !serviceKey || !userId) {
         return readAutoreadConfig();
@@ -179,7 +232,11 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
             const localCfg = readAutoreadConfig();
             const normalizedRemote = normalizeAutoreadConfig(remoteAr);
             if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
-                return saveAutoreadConfig(normalizedRemote);
+                try {
+                    const dir = path.dirname(CONFIG_PATH);
+                    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+                    fs.writeFileSync(CONFIG_PATH, JSON.stringify(normalizedRemote, null, 2));
+                } catch (e) {}
             }
             return normalizedRemote;
         }
@@ -485,6 +542,11 @@ function parseBoolToken(token) {
 }
 
 async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) {
+    if (sock?.slotMeta?.userId) {
+        activeUserId = sock.slotMeta.userId;
+    }
+    const uid = sock?.slotMeta?.userId || activeUserId || process.env.USER_ID || null;
+
     const current = readAutoreadConfig();
     const effectiveArgs = Array.isArray(userArgs) && userArgs.length ? userArgs : args;
     const first = String(effectiveArgs[0] || '').toLowerCase().trim();
@@ -513,7 +575,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const flagKey = first === 'all' ? 'allChats' : first;
         const parsedBool = parseBoolToken(second);
         const nextVal = parsedBool !== null ? parsedBool : !current[flagKey];
-        const updated = saveAutoreadConfig({ ...current, [flagKey]: nextVal });
+        const updated = saveAutoreadConfig({ ...current, [flagKey]: nextVal }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatStatusCard(updated, false) },
@@ -555,7 +617,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const updated = saveAutoreadConfig({
             ...current,
             includeNumbers: Array.from(new Set([...(current.includeNumbers || []), ...nums])),
-        });
+        }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatNumberListCard(updated, 'include') },
@@ -577,7 +639,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const updated = saveAutoreadConfig({
             ...current,
             excludeNumbers: Array.from(new Set([...(current.excludeNumbers || []), ...nums])),
-        });
+        }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatNumberListCard(updated, 'exclude') },
@@ -587,7 +649,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     }
 
     if (first === 'on' || first === 'enable') {
-        const updated = saveAutoreadConfig({ ...current, enabled: true });
+        const updated = saveAutoreadConfig({ ...current, enabled: true }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatStatusCard(updated, false) },
@@ -597,7 +659,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     }
 
     if (first === 'off' || first === 'disable') {
-        const updated = saveAutoreadConfig({ ...current, enabled: false });
+        const updated = saveAutoreadConfig({ ...current, enabled: false }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatStatusCard(updated, false) },
@@ -612,7 +674,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             enabled: true,
             style: 'blue_tick_only',
             markViewed: false,
-        });
+        }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatStatusCard(updated, false) },
@@ -627,7 +689,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             enabled: true,
             style: 'viewed',
             markViewed: true,
-        });
+        }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatStatusCard(updated, false) },
@@ -645,7 +707,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             ...current,
             style: nextStyle,
             markViewed: nextStyle === 'viewed',
-        });
+        }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatStatusCard(updated, false) },
@@ -665,7 +727,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             filterType: first,
             includeMode: first === 'include',
             [listKey]: merged,
-        });
+        }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatStatusCard(updated, false) },
@@ -692,7 +754,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const updated = saveAutoreadConfig({
             ...current,
             [listKey]: Array.from(new Set([...(current[listKey] || []), ...nums])),
-        });
+        }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatNumberListCard(updated, target) },
@@ -720,7 +782,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const updated = saveAutoreadConfig({
             ...current,
             [listKey]: (current[listKey] || []).filter((n) => !removeSet.has(n)),
-        });
+        }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatNumberListCard(updated, target) },
@@ -736,7 +798,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const updated = saveAutoreadConfig({
             ...current,
             [listKey]: [],
-        });
+        }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatNumberListCard(updated, target) },
