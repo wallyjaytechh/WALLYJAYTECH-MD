@@ -43,6 +43,9 @@ const isRtlLang =
         ? autotypingLangMod.isRtlLang
         : (code) => ['ar', 'he', 'fa', 'ur'].includes(String(code || '').toLowerCase());
 
+const VALID_DURATIONS = [5, 10, 20, 30];
+const DEFAULT_DURATION = 5;
+
 const EN_TEXT = {
     cmdName: 'autotyping',
     settingsTitle: 'AUTO-TYPING SETTINGS',
@@ -76,8 +79,6 @@ const EN_TEXT = {
     listEmptyTip: 'Number list is already empty',
     missingNumTitle: 'MISSING NUMBER',
     missingNumLine: 'Provide a valid phone number',
-    ownerOnlyTitle: 'OWNER ONLY',
-    ownerOnlyLine: 'Only owner/sudo can use this',
 };
 
 function getAutotypingText(langCode, key) {
@@ -100,7 +101,6 @@ const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autotyping.json');
 const activeInfiniteTypingSessions = new Map();
 const MAX_CARD_LINE_LEN = 34;
 const RLM = '\u200F';
-const DEFAULT_DURATION = 60;
 
 const DEFAULT_CONFIG = {
     enabled: false,
@@ -200,10 +200,9 @@ function cleanNumberArray(arr) {
 function normalizeAutotypingConfig(raw = {}) {
     const mode = ['all', 'dms', 'groups'].includes(raw.mode) ? raw.mode : 'all';
     const parsedDur = parseInt(raw.duration, 10);
-    const duration =
-        Number.isFinite(parsedDur) && parsedDur >= 5 && parsedDur <= 120
-            ? parsedDur
-            : DEFAULT_DURATION;
+    const duration = VALID_DURATIONS.includes(parsedDur)
+        ? parsedDur
+        : DEFAULT_DURATION;
     const infinite = Boolean(raw.infinite);
     const includeMode =
         raw.filterType === 'include'
@@ -502,8 +501,7 @@ function getCommandListSection(langCode = 'en') {
         lines: [
             `• .${cmd} on / off`,
             `• .${cmd} mode all|dms|groups`,
-            `• .${cmd} duration <5-120>`,
-            `• .${cmd} infinite on|off|stop`,
+            `• .${cmd} duration 5|10|20|30|infinite`,
             `• .${cmd} include add|remove`,
             `• .${cmd} exclude add|remove`,
             `• .${cmd} list / status`,
@@ -530,7 +528,6 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
                 `⚡ ${getAutotypingText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
                 `🎯 ${getAutotypingText(langCode, 'mode')}: ${modeLabel}`,
                 `⏱️ ${getAutotypingText(langCode, 'duration')}: ${cfg.infinite ? 'Infinite' : `${cfg.duration}s`}`,
-                `♾️ ${getAutotypingText(langCode, 'infinite')}: ${formatBoolWithSign(cfg.infinite, langCode)}`,
                 `📋 ${getAutotypingText(langCode, 'filter')}: ${filterLabel} (${cfg.numberList.length})`,
                 `🔄 ${getAutotypingText(langCode, 'sessions')}: ${activeInfiniteTypingSessions.size}`,
             ],
@@ -696,7 +693,7 @@ async function handleAutotypingForMessage(sock, chatId, userMessage, message) {
 
         if (cfg.infinite) return await startInfiniteTyping(sock, chatId);
 
-        const duration = cfg.duration || DEFAULT_DURATION;
+        const duration = VALID_DURATIONS.includes(cfg.duration) ? cfg.duration : DEFAULT_DURATION;
         const refreshMs = duration <= 10 ? 2000 : 5000;
         const totalLoops = Math.floor((duration * 1000) / refreshMs);
         await sock.presenceSubscribe(chatId);
@@ -744,7 +741,6 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
     const effectiveArgs = Array.isArray(userArgs) && userArgs.length ? userArgs : args;
     const first = resolveAutotypingSubcommand(effectiveArgs[0], langCode);
     const second = resolveAutotypingSubcommand(effectiveArgs[1], langCode);
-    const restArgs = effectiveArgs.slice(1);
     const cmd = getAutotypingText(langCode, 'cmdName');
 
     if (!first) {
@@ -811,7 +807,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
         }
         stopAllInfiniteTyping();
         const updated = saveAutotypingConfig(
-            { ...current, enabled: false, infinite: false, duration: DEFAULT_DURATION },
+            { ...current, enabled: false, infinite: false },
             uid
         );
         await sock.sendMessage(
@@ -871,7 +867,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                         text: formatAlreadyCard(
                             getAutotypingText(langCode, 'alreadySetTitle'),
                             'Infinite',
-                            `.${cmd} infinite off`,
+                            `.${cmd} duration 5|10|20|30`,
                             langCode
                         ),
                     },
@@ -880,7 +876,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                 return;
             }
             const updated = saveAutotypingConfig(
-                { ...current, infinite: true, duration: DEFAULT_DURATION },
+                { ...current, infinite: true },
                 uid
             );
             await sock.sendMessage(
@@ -895,14 +891,14 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
         }
 
         const dur = parseInt(second, 10);
-        if (isNaN(dur) || dur < 5 || dur > 120) {
+        if (!VALID_DURATIONS.includes(dur)) {
             await sock.sendMessage(
                 chatId,
                 {
                     text: formatUsageCard(
                         'INVALID DURATION',
-                        'Use 5-120 seconds or infinite',
-                        `.${cmd} duration 30`,
+                        'Use 5, 10, 20, 30, or infinite',
+                        `.${cmd} duration 5|10|20|30|infinite`,
                         langCode
                     ),
                 },
@@ -936,76 +932,6 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
             { quoted: message }
         );
         return;
-    }
-
-    if (first === 'infinite') {
-        if (second === 'on') {
-            if (current.infinite) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatAlreadyCard(
-                            getAutotypingText(langCode, 'alreadySetTitle'),
-                            'Infinite ON',
-                            `.${cmd} infinite off`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const updated = saveAutotypingConfig(
-                { ...current, infinite: true, duration: DEFAULT_DURATION },
-                uid
-            );
-            await sock.sendMessage(
-                chatId,
-                { text: formatStatusCard(updated, false, langCode) },
-                { quoted: message }
-            );
-            if (updated.enabled && shouldShowTypingWithConfig(sock, chatId, null, updated)) {
-                await startInfiniteTyping(sock, chatId);
-            }
-            return;
-        }
-        if (second === 'off') {
-            if (!current.infinite) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatAlreadyCard(
-                            getAutotypingText(langCode, 'alreadySetTitle'),
-                            'Infinite OFF',
-                            `.${cmd} infinite on`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            stopAllInfiniteTyping();
-            const updated = saveAutotypingConfig(
-                { ...current, infinite: false, duration: DEFAULT_DURATION },
-                uid
-            );
-            await sock.sendMessage(
-                chatId,
-                { text: formatStatusCard(updated, false, langCode) },
-                { quoted: message }
-            );
-            return;
-        }
-        if (second === 'stop') {
-            stopAllInfiniteTyping();
-            await sock.sendMessage(
-                chatId,
-                { text: formatStatusCard(current, false, langCode) },
-                { quoted: message }
-            );
-            return;
-        }
     }
 
     if (first === 'include' || first === 'exclude') {
