@@ -382,13 +382,21 @@ async function handleMessages(sock, messageUpdate, printLog) {
         if (!message?.message) return;
         
         let chatId = message.key.remoteJid;
-const isGroup = chatId ? chatId.endsWith('@g.us') : false;
-const isStatus = chatId === 'status@broadcast';
+        const isGroup = chatId ? chatId.endsWith('@g.us') : false;
+        const isStatus = chatId === 'status@broadcast';
 
-// 🔧 LID FIX: use the real sendable JID for private LID-addressed chats
-if (!isGroup && !isStatus && message.key.addressingMode === 'lid' && message.key.remoteJidAlt) {
-    chatId = message.key.remoteJidAlt;
-}
+        // LID FIX: resolve private LID chats to real sendable JID
+        if (!isGroup && !isStatus && String(chatId || '').endsWith('@lid')) {
+            if (message.key.remoteJidAlt && String(message.key.remoteJidAlt).endsWith('@s.whatsapp.net')) {
+                chatId = message.key.remoteJidAlt;
+            } else if (sock?.signalRepository?.lidMapping?.getPNForLID) {
+                try {
+                    const pn = await sock.signalRepository.lidMapping.getPNForLID(chatId);
+                    const digits = String(pn || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+                    if (digits.length >= 7) chatId = `${digits}@s.whatsapp.net`;
+                } catch (e) {}
+            }
+        }
         
         // Handle autoread functionality
         await handleAutoread(sock, message);
@@ -1984,3 +1992,4 @@ module.exports = {
         await handleStatusUpdate(sock, status);
     }
 };
+l
