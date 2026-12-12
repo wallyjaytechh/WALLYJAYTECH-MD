@@ -1,5 +1,10 @@
 const fs = require('fs');
 const path = require('path');
+const {
+    SUPPORTED_LANGUAGES,
+    isRtlLang,
+    getAutoreadText,
+} = require('../language/autoread_lang');
 
 let getCurrentStyle = () => 2;
 let getCurrentFont = () => 1;
@@ -22,8 +27,48 @@ try {
     }
 } catch (e) {}
 
+let langManager = null;
+try {
+    langManager = require('../language/manager');
+} catch (e) {}
+
+let botSettings = {};
+try {
+    botSettings = require('../settings');
+} catch (e) {}
+
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autoread.json');
 const MAX_CARD_LINE_LEN = 34;
+const RLM = '\u200F';
+
+function resolveActiveLang(sock = null, message = null) {
+    try {
+        const rawSender = message?.key?.participant || message?.key?.remoteJid || '';
+        const senderDigits = String(rawSender).split('@')[0].split(':')[0];
+        if (langManager && typeof langManager.getUserLanguage === 'function') {
+            if (senderDigits) {
+                const userLang = langManager.getUserLanguage(senderDigits);
+                if (userLang && SUPPORTED_LANGUAGES[String(userLang).toLowerCase()]) {
+                    return String(userLang).toLowerCase();
+                }
+            }
+            if (typeof langManager.getCurrentLanguage === 'function') {
+                const cur = langManager.getCurrentLanguage();
+                if (cur && SUPPORTED_LANGUAGES[String(cur).toLowerCase()]) {
+                    return String(cur).toLowerCase();
+                }
+            }
+        }
+    } catch (e) {}
+
+    const fallback = String(
+        sock?.slotMeta?.language ||
+            botSettings?.botLanguage ||
+            process.env.BOT_LANGUAGE ||
+            'en'
+    ).toLowerCase();
+    return SUPPORTED_LANGUAGES[fallback] ? fallback : 'en';
+}
 
 const DEFAULT_CONFIG = {
     enabled: false,
@@ -285,8 +330,17 @@ function fitSingleLine(text, maxLen = MAX_CARD_LINE_LEN) {
     return `${str.slice(0, maxLen - 1).trimEnd()}…`;
 }
 
-function buildStyledMessage(sections, styleOverride = null, fontOverride = null) {
+function applyRtlDirection(text, rtl = false) {
+    if (!rtl || !text) return text;
+    return String(text)
+        .split('\n')
+        .map((line) => (line.trim() ? `${RLM}${line}` : line))
+        .join('\n');
+}
+
+function buildStyledMessage(sections, styleOverride = null, fontOverride = null, langCode = 'en') {
     const styleId = Number(styleOverride || getCurrentStyle() || 2);
+    const rtl = isRtlLang(langCode);
     let fullMessage = '';
 
     for (const section of sections) {
@@ -343,25 +397,30 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null)
             .join('');
     } catch (e) {}
 
-    return fullMessage;
+    return applyRtlDirection(fullMessage, rtl);
 }
 
-function formatAlreadyCard(title, statusLine, tipLine) {
-    return buildStyledMessage([
-        {
-            title: `⚠️ ${title}`,
-            lines: [
-                statusLine,
-                '',
-                `💡 ${tipLine}`,
-            ],
-        },
-    ]);
+function formatAlreadyCard(title, statusLine, tipLine, langCode = 'en') {
+    return buildStyledMessage(
+        [
+            {
+                title: `⚠️ ${title}`,
+                lines: [
+                    statusLine,
+                    '',
+                    `💡 ${tipLine}`,
+                ],
+            },
+        ],
+        null,
+        null,
+        langCode
+    );
 }
 
-function getCommandListSection() {
+function getCommandListSection(langCode = 'en') {
     return {
-        title: 'AUTOREAD CMDS',
+        title: getAutoreadText(langCode, 'cmdsTitle'),
         lines: [
             '• .autoread on / off',
             '• .autoread bluetick / viewed',
@@ -378,66 +437,76 @@ function getCommandListSection() {
     };
 }
 
-function formatCompactNums(nums) {
-    if (!Array.isArray(nums) || nums.length === 0) return 'None';
+function formatCompactNums(nums, langCode = 'en') {
+    if (!Array.isArray(nums) || nums.length === 0) return getAutoreadText(langCode, 'none');
     return nums.map((n) => `+${n}`).join(', ');
 }
 
-function formatStatusCard(config, includeCommands = false) {
+function formatStatusCard(config, includeCommands = false, langCode = 'en') {
     const cfg = normalizeAutoreadConfig(config);
+    const statusWord = cfg.enabled
+        ? getAutoreadText(langCode, 'on')
+        : getAutoreadText(langCode, 'off');
     const styleLabel =
-        cfg.style === 'blue_tick_only' ? 'Blue Tick Only' : 'Mark as Viewed';
+        cfg.style === 'blue_tick_only'
+            ? getAutoreadText(langCode, 'blueTick')
+            : getAutoreadText(langCode, 'viewed');
     const filterLabel =
-        cfg.filterType === 'exclude' ? 'Exclude' : 'Include';
+        cfg.filterType === 'exclude'
+            ? getAutoreadText(langCode, 'exclude')
+            : getAutoreadText(langCode, 'include');
 
     const sections = [
         {
-            title: 'AUTOREAD SETTINGS',
+            title: getAutoreadText(langCode, 'settingsTitle'),
             lines: [
-                `⚡ Status: ${cfg.enabled ? 'On' : 'Off'}`,
-                `👁️ Receipt Style: ${styleLabel}`,
-                `🌐 All Chats: ${cfg.allChats ? 'On' : 'Off'}`,
-                `👥 Groups: ${cfg.groups ? 'On' : 'Off'}`,
-                `💬 DMs: ${cfg.dms ? 'On' : 'Off'}`,
-                `📋 Filter: ${filterLabel}`,
-                `➕ Inc: ${formatCompactNums(cfg.includeNumbers)}`,
-                `➖ Exc: ${formatCompactNums(cfg.excludeNumbers)}`,
+                `⚡ ${getAutoreadText(langCode, 'status')}: ${statusWord}`,
+                `👁️ ${getAutoreadText(langCode, 'style')}: ${styleLabel}`,
+                `🌐 ${getAutoreadText(langCode, 'allChats')}: ${cfg.allChats ? getAutoreadText(langCode, 'on') : getAutoreadText(langCode, 'off')}`,
+                `👥 ${getAutoreadText(langCode, 'groups')}: ${cfg.groups ? getAutoreadText(langCode, 'on') : getAutoreadText(langCode, 'off')}`,
+                `💬 ${getAutoreadText(langCode, 'dms')}: ${cfg.dms ? getAutoreadText(langCode, 'on') : getAutoreadText(langCode, 'off')}`,
+                `📋 ${getAutoreadText(langCode, 'filter')}: ${filterLabel}`,
+                `➕ ${getAutoreadText(langCode, 'inc')}: ${formatCompactNums(cfg.includeNumbers, langCode)}`,
+                `➖ ${getAutoreadText(langCode, 'exc')}: ${formatCompactNums(cfg.excludeNumbers, langCode)}`,
             ],
         },
     ];
 
     if (includeCommands) {
-        sections.push(getCommandListSection());
+        sections.push(getCommandListSection(langCode));
     }
 
-    return buildStyledMessage(sections);
+    return buildStyledMessage(sections, null, null, langCode);
 }
 
-function formatNumberListCard(config, target = 'both') {
+function formatNumberListCard(config, target = 'both', langCode = 'en') {
     const cfg = normalizeAutoreadConfig(config);
     const sections = [];
+    const incTag = getAutoreadText(langCode, 'inc');
+    const excTag = getAutoreadText(langCode, 'exc');
+    const noneWord = getAutoreadText(langCode, 'none');
 
     if (target === 'include' || target === 'both') {
         const incLines = cfg.includeNumbers.length
-            ? cfg.includeNumbers.map((n, idx) => `inc ${idx + 1}: +${n}`)
-            : ['inc: None'];
+            ? cfg.includeNumbers.map((n, idx) => `${incTag} ${idx + 1}: +${n}`)
+            : [`${incTag}: ${noneWord}`];
         sections.push({
-            title: `INC (${cfg.includeNumbers.length})`,
+            title: `${incTag.toUpperCase()} (${cfg.includeNumbers.length})`,
             lines: incLines,
         });
     }
 
     if (target === 'exclude' || target === 'both') {
         const excLines = cfg.excludeNumbers.length
-            ? cfg.excludeNumbers.map((n, idx) => `exc ${idx + 1}: +${n}`)
-            : ['exc: None'];
+            ? cfg.excludeNumbers.map((n, idx) => `${excTag} ${idx + 1}: +${n}`)
+            : [`${excTag}: ${noneWord}`];
         sections.push({
-            title: `EXC (${cfg.excludeNumbers.length})`,
+            title: `${excTag.toUpperCase()} (${cfg.excludeNumbers.length})`,
             lines: excLines,
         });
     }
 
-    return buildStyledMessage(sections);
+    return buildStyledMessage(sections, null, null, langCode);
 }
 
 async function extractSenderNumber(sock, msg, remoteJid) {
@@ -589,6 +658,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         activeUserId = sock.slotMeta.userId;
     }
     const uid = sock?.slotMeta?.userId || activeUserId || process.env.USER_ID || null;
+    const langCode = resolveActiveLang(sock, message);
 
     const current = await syncAutoreadFromSupabaseIfAvailable(sock, true);
     const effectiveArgs = Array.isArray(userArgs) && userArgs.length ? userArgs : args;
@@ -599,7 +669,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     if (!first) {
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(current, true) },
+            { text: formatStatusCard(current, true, langCode) },
             { quoted: message }
         );
         return;
@@ -608,7 +678,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     if (first === 'status') {
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(current, false) },
+            { text: formatStatusCard(current, false, langCode) },
             { quoted: message }
         );
         return;
@@ -620,9 +690,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY ENABLED',
-                        '👁️ Auto-Read is already *ON*.',
-                        'Use .autoread off to disable.'
+                        getAutoreadText(langCode, 'alreadyEnabledTitle'),
+                        getAutoreadText(langCode, 'alreadyEnabledLine'),
+                        getAutoreadText(langCode, 'alreadyEnabledTip'),
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -632,7 +703,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const updated = saveAutoreadConfig({ ...current, enabled: true }, uid);
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: formatStatusCard(updated, false, langCode) },
             { quoted: message }
         );
         return;
@@ -644,9 +715,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY DISABLED',
-                        '👁️ Auto-Read is already *OFF*.',
-                        'Use .autoread on to enable.'
+                        getAutoreadText(langCode, 'alreadyDisabledTitle'),
+                        getAutoreadText(langCode, 'alreadyDisabledLine'),
+                        getAutoreadText(langCode, 'alreadyDisabledTip'),
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -656,7 +728,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const updated = saveAutoreadConfig({ ...current, enabled: false }, uid);
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: formatStatusCard(updated, false, langCode) },
             { quoted: message }
         );
         return;
@@ -668,9 +740,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY SET',
-                        '💙 Style is *Blue Tick Only*.',
-                        'Use .autoread viewed for normal.'
+                        getAutoreadText(langCode, 'alreadySetTitle'),
+                        getAutoreadText(langCode, 'alreadyBlueTickLine'),
+                        '.autoread viewed',
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -685,7 +758,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: formatStatusCard(updated, false, langCode) },
             { quoted: message }
         );
         return;
@@ -697,9 +770,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY SET',
-                        '👁️ Style is *Mark as Viewed*.',
-                        'Use .autoread bluetick for ticks.'
+                        getAutoreadText(langCode, 'alreadySetTitle'),
+                        getAutoreadText(langCode, 'alreadyViewedLine'),
+                        '.autoread bluetick',
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -714,7 +788,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: formatStatusCard(updated, false, langCode) },
             { quoted: message }
         );
         return;
@@ -726,14 +800,18 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 ? 'blue_tick_only'
                 : 'viewed';
         if (current.style === nextStyle) {
-            const label = nextStyle === 'blue_tick_only' ? 'Blue Tick Only' : 'Mark as Viewed';
+            const label =
+                nextStyle === 'blue_tick_only'
+                    ? getAutoreadText(langCode, 'blueTick')
+                    : getAutoreadText(langCode, 'viewed');
             await sock.sendMessage(
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY SET',
-                        `👁️ Style is already *${label}*.`,
-                        'Use .autoread status to view.'
+                        getAutoreadText(langCode, 'alreadySetTitle'),
+                        `*${label}*`,
+                        '.autoread status',
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -747,7 +825,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: formatStatusCard(updated, false, langCode) },
             { quoted: message }
         );
         return;
@@ -759,9 +837,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY SET',
-                        '🌐 *All Chats* is already *ON*.',
-                        'Use .autoread dms or groups.'
+                        getAutoreadText(langCode, 'alreadySetTitle'),
+                        getAutoreadText(langCode, 'alreadyAllLine'),
+                        '.autoread dms',
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -777,7 +856,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: formatStatusCard(updated, false, langCode) },
             { quoted: message }
         );
         return;
@@ -789,9 +868,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY SET',
-                        '👥 *Groups Only* is already *ON*.',
-                        'Use .autoread all or dms.'
+                        getAutoreadText(langCode, 'alreadySetTitle'),
+                        getAutoreadText(langCode, 'alreadyGroupsLine'),
+                        '.autoread all',
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -807,7 +887,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: formatStatusCard(updated, false, langCode) },
             { quoted: message }
         );
         return;
@@ -819,9 +899,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY SET',
-                        '💬 *DMs Only* is already *ON*.',
-                        'Use .autoread all or groups.'
+                        getAutoreadText(langCode, 'alreadySetTitle'),
+                        getAutoreadText(langCode, 'alreadyDmsLine'),
+                        '.autoread all',
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -837,7 +918,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: formatStatusCard(updated, false, langCode) },
             { quoted: message }
         );
         return;
@@ -847,7 +928,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const target = resolveListTarget(second) || 'both';
         await sock.sendMessage(
             chatId,
-            { text: formatNumberListCard(current, target) },
+            { text: formatNumberListCard(current, target, langCode) },
             { quoted: message }
         );
         return;
@@ -857,7 +938,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const target = first === 'inc' ? 'include' : 'exclude';
         await sock.sendMessage(
             chatId,
-            { text: formatNumberListCard(current, target) },
+            { text: formatNumberListCard(current, target, langCode) },
             { quoted: message }
         );
         return;
@@ -868,7 +949,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: '❌ Use: .autoread +inc <number1,number2>' },
+                { text: '❌ .autoread +inc <num1,num2>' },
                 { quoted: message }
             );
             return;
@@ -882,9 +963,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY ADDED',
-                        `➕ ${formatNumListInline(alreadyNums)} in Inc.`,
-                        'Use .autoread list inc.'
+                        getAutoreadText(langCode, 'alreadyAddedTitle'),
+                        `${formatNumListInline(alreadyNums)}`,
+                        getAutoreadText(langCode, 'alreadyInListTip'),
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -899,14 +981,15 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
 
         const suffix = alreadyNums.length
             ? `\n${formatAlreadyCard(
-                'ALREADY ADDED',
-                `➕ ${formatNumListInline(alreadyNums)} in Inc.`,
-                'Skipped duplicates.'
+                getAutoreadText(langCode, 'alreadyAddedTitle'),
+                `${formatNumListInline(alreadyNums)}`,
+                getAutoreadText(langCode, 'alreadyInListTip'),
+                langCode
             )}`
             : '';
         await sock.sendMessage(
             chatId,
-            { text: `${formatNumberListCard(updated, 'include')}${suffix}` },
+            { text: `${formatNumberListCard(updated, 'include', langCode)}${suffix}` },
             { quoted: message }
         );
         return;
@@ -917,7 +1000,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: '❌ Use: .autoread +exc <number1,number2>' },
+                { text: '❌ .autoread +exc <num1,num2>' },
                 { quoted: message }
             );
             return;
@@ -931,9 +1014,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY ADDED',
-                        `➖ ${formatNumListInline(alreadyNums)} in Exc.`,
-                        'Use .autoread list exc.'
+                        getAutoreadText(langCode, 'alreadyAddedTitle'),
+                        `${formatNumListInline(alreadyNums)}`,
+                        getAutoreadText(langCode, 'alreadyInListTip'),
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -948,14 +1032,15 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
 
         const suffix = alreadyNums.length
             ? `\n${formatAlreadyCard(
-                'ALREADY ADDED',
-                `➖ ${formatNumListInline(alreadyNums)} in Exc.`,
-                'Skipped duplicates.'
+                getAutoreadText(langCode, 'alreadyAddedTitle'),
+                `${formatNumListInline(alreadyNums)}`,
+                getAutoreadText(langCode, 'alreadyInListTip'),
+                langCode
             )}`
             : '';
         await sock.sendMessage(
             chatId,
-            { text: `${formatNumberListCard(updated, 'exclude')}${suffix}` },
+            { text: `${formatNumberListCard(updated, 'exclude', langCode)}${suffix}` },
             { quoted: message }
         );
         return;
@@ -964,7 +1049,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     if (first === 'include' || first === 'exclude') {
         const nums = parseNumberTokens(restArgs);
         const listKey = first === 'include' ? 'includeNumbers' : 'excludeNumbers';
-        const label = first === 'include' ? 'Include' : 'Exclude';
+        const label =
+            first === 'include'
+                ? getAutoreadText(langCode, 'include')
+                : getAutoreadText(langCode, 'exclude');
 
         if (!nums.length) {
             if (current.filterType === first) {
@@ -972,9 +1060,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                     chatId,
                     {
                         text: formatAlreadyCard(
-                            'ALREADY SET',
-                            `📋 Filter is *${label}*.`,
-                            'Use .autoread add <num>.'
+                            getAutoreadText(langCode, 'alreadySetTitle'),
+                            `*${label}*`,
+                            '.autoread add <num>',
+                            langCode
                         ),
                     },
                     { quoted: message }
@@ -988,7 +1077,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             }, uid);
             await sock.sendMessage(
                 chatId,
-                { text: formatStatusCard(updated, false) },
+                { text: formatStatusCard(updated, false, langCode) },
                 { quoted: message }
             );
             return;
@@ -1003,9 +1092,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY ADDED',
-                        `📋 ${label}: ${formatNumListInline(alreadyNums)}`,
-                        'Number already present.'
+                        getAutoreadText(langCode, 'alreadyAddedTitle'),
+                        `${formatNumListInline(alreadyNums)}`,
+                        getAutoreadText(langCode, 'alreadyInListTip'),
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -1022,14 +1112,15 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
 
         const suffix = alreadyNums.length
             ? `\n${formatAlreadyCard(
-                'ALREADY ADDED',
-                `📋 ${label}: ${formatNumListInline(alreadyNums)}`,
-                'Skipped duplicates.'
+                getAutoreadText(langCode, 'alreadyAddedTitle'),
+                `${formatNumListInline(alreadyNums)}`,
+                getAutoreadText(langCode, 'alreadyInListTip'),
+                langCode
             )}`
             : '';
         await sock.sendMessage(
             chatId,
-            { text: `${formatStatusCard(updated, false)}${suffix}` },
+            { text: `${formatStatusCard(updated, false, langCode)}${suffix}` },
             { quoted: message }
         );
         return;
@@ -1040,12 +1131,11 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
         const targetArgs = explicitTarget ? effectiveArgs.slice(2) : restArgs;
         const nums = parseNumberTokens(targetArgs);
-        const label = target === 'exclude' ? 'Exclude' : 'Include';
 
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: '❌ Use: .autoread add [inc|exc] <num1,num2>' },
+                { text: '❌ .autoread add [inc|exc] <num1,num2>' },
                 { quoted: message }
             );
             return;
@@ -1060,9 +1150,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY ADDED',
-                        `📋 ${label}: ${formatNumListInline(alreadyNums)}`,
-                        'Use .autoread list.'
+                        getAutoreadText(langCode, 'alreadyAddedTitle'),
+                        `${formatNumListInline(alreadyNums)}`,
+                        getAutoreadText(langCode, 'alreadyInListTip'),
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -1077,14 +1168,15 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
 
         const suffix = alreadyNums.length
             ? `\n${formatAlreadyCard(
-                'ALREADY ADDED',
-                `📋 ${label}: ${formatNumListInline(alreadyNums)}`,
-                'Skipped duplicates.'
+                getAutoreadText(langCode, 'alreadyAddedTitle'),
+                `${formatNumListInline(alreadyNums)}`,
+                getAutoreadText(langCode, 'alreadyInListTip'),
+                langCode
             )}`
             : '';
         await sock.sendMessage(
             chatId,
-            { text: `${formatNumberListCard(updated, target)}${suffix}` },
+            { text: `${formatNumberListCard(updated, target, langCode)}${suffix}` },
             { quoted: message }
         );
         return;
@@ -1095,12 +1187,11 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
         const targetArgs = explicitTarget ? effectiveArgs.slice(2) : restArgs;
         const nums = parseNumberTokens(targetArgs);
-        const label = target === 'exclude' ? 'Exclude' : 'Include';
 
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: '❌ Use: .autoread remove [inc|exc] <number>' },
+                { text: '❌ .autoread remove [inc|exc] <num>' },
                 { quoted: message }
             );
             return;
@@ -1116,9 +1207,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'NOT IN LIST',
-                        `📋 ${label}: ${formatNumListInline(missingNums)}`,
-                        'Nothing to remove.'
+                        getAutoreadText(langCode, 'notInListTitle'),
+                        `${formatNumListInline(missingNums)}`,
+                        getAutoreadText(langCode, 'nothingToRemoveTip'),
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -1134,14 +1226,15 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
 
         const suffix = missingNums.length
             ? `\n${formatAlreadyCard(
-                'NOT IN LIST',
-                `📋 ${label}: ${formatNumListInline(missingNums)}`,
-                'Skipped missing.'
+                getAutoreadText(langCode, 'notInListTitle'),
+                `${formatNumListInline(missingNums)}`,
+                getAutoreadText(langCode, 'nothingToRemoveTip'),
+                langCode
             )}`
             : '';
         await sock.sendMessage(
             chatId,
-            { text: `${formatNumberListCard(updated, target)}${suffix}` },
+            { text: `${formatNumberListCard(updated, target, langCode)}${suffix}` },
             { quoted: message }
         );
         return;
@@ -1151,16 +1244,16 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const explicitTarget = resolveListTarget(second);
         const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
         const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
-        const label = target === 'exclude' ? 'Exclude' : 'Include';
 
         if (!(current[listKey] || []).length) {
             await sock.sendMessage(
                 chatId,
                 {
                     text: formatAlreadyCard(
-                        'ALREADY EMPTY',
-                        `📋 ${label} list is *EMPTY*.`,
-                        'Use .autoread add <num>.'
+                        getAutoreadText(langCode, 'alreadyEmptyTitle'),
+                        getAutoreadText(langCode, 'listEmptyTip'),
+                        '.autoread add <num>',
+                        langCode
                     ),
                 },
                 { quoted: message }
@@ -1174,13 +1267,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
         await sock.sendMessage(
             chatId,
-            { text: formatNumberListCard(updated, target) },
+            { text: formatNumberListCard(updated, target, langCode) },
             { quoted: message }
         );
         return;
     }
 
-    const helpText = buildStyledMessage([getCommandListSection()]);
+    const helpText = buildStyledMessage([getCommandListSection(langCode)], null, null, langCode);
     await sock.sendMessage(chatId, { text: helpText }, { quoted: message });
 }
 
