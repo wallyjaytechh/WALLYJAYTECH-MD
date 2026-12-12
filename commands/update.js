@@ -1,10 +1,15 @@
 const { exec } = require('child_process');
 const fs = require('fs');
 const path = require('path');
+const https = require('https');
+const http = require('http');
 const settings = require('../settings');
 const isOwnerOrSudo = require('../lib/isOwner');
 
 const MIN_UPTIME_BEFORE_EXIT_SEC = 65;
+const DEFAULT_REPO = 'wallyjaytechh/WALLYJAYTECH-MD';
+const DEFAULT_BRANCH = 'main';
+const LAST_SHA_FILE = path.join(process.cwd(), '.last_update_sha');
 
 // Files/folders that must survive every update (login session, saved data, secrets).
 const PROTECTED = [
@@ -75,6 +80,73 @@ function readPackageJsonRaw() {
     }
 }
 
+function readLastSha() {
+    try {
+        return fs.readFileSync(LAST_SHA_FILE, 'utf8').trim();
+    } catch {
+        return '';
+    }
+}
+
+function writeLastSha(sha) {
+    try {
+        if (sha) fs.writeFileSync(LAST_SHA_FILE, String(sha).trim());
+    } catch {}
+}
+
+function fetchJson(url) {
+    return new Promise((resolve, reject) => {
+        const req = https.get(
+            url,
+            {
+                headers: {
+                    'User-Agent': 'WALLYJAYTECH-MD-Updater',
+                    Accept: 'application/vnd.github+json',
+                    'Cache-Control': 'no-cache, no-store, must-revalidate',
+                    Pragma: 'no-cache',
+                },
+            },
+            (res) => {
+                let body = '';
+                res.on('data', (chunk) => (body += chunk));
+                res.on('end', () => {
+                    if (res.statusCode !== 200) {
+                        return reject(new Error(`GitHub API HTTP ${res.statusCode}`));
+                    }
+                    try {
+                        resolve(JSON.parse(body));
+                    } catch (e) {
+                        reject(new Error('Invalid JSON from GitHub API'));
+                    }
+                });
+            }
+        );
+        req.on('error', reject);
+        req.setTimeout(15000, () => {
+            req.destroy(new Error('GitHub API request timed out'));
+        });
+    });
+}
+
+function parseRepoFromZipUrl(zipUrl) {
+    const match = String(zipUrl || '').match(
+        /github\.com\/([^/]+\/[^/]+)\/archive\/refs\/heads\/([^/.]+)\.zip/i
+    );
+    if (match) {
+        return { repo: match[1], branch: match[2] };
+    }
+    return { repo: DEFAULT_REPO, branch: DEFAULT_BRANCH };
+}
+
+async function getLatestCommitSha(repo, branch) {
+    const apiUrl = `https://api.github.com/repos/${repo}/commits/${encodeURIComponent(branch)}?t=${Date.now()}`;
+    const data = await fetchJson(apiUrl);
+    if (!data?.sha) {
+        throw new Error('Could not resolve latest commit SHA from GitHub.');
+    }
+    return String(data.sha).trim();
+}
+
 async function hasGitRepo() {
     const gitDir = path.join(process.cwd(), '.git');
     if (!fs.existsSync(gitDir)) return false;
@@ -111,24 +183,40 @@ async function updateViaGit() {
         try { fs.unlinkSync(lockFile); } catch {}
     }
     const oldRev = (await run('git rev-parse --short HEAD').catch(() => 'unknown')).trim();
-    await run('git fetch --all --prune');
+    await run('git fetch origin --prune --force');
     const targetRef = await resolveGitTargetRef();
     const newRevFull = (await run(`git rev-parse ${targetRef}`)).trim();
     await run(`git reset --hard ${newRevFull}`);
     const newRev = newRevFull.slice(0, 7);
-    return { method: 'git', oldRev, newRev, ref: targetRef };
+    writeLastSha(newRevFull);
+    return {
+        method: 'git',
+        oldRev,
+        newRev,
+        changed: oldRev !== newRev,
+        ref: targetRef,
+    };
 }
 
 function downloadFile(url, dest, visited = new Set()) {
     return new Promise((resolve, reject) => {
         try {
-            if (visited.has(url) || visited.size > 5) return reject(new Error('Too many redirects'));
+            if (visited.has(url) || visited.size > 6) {
+                return reject(new Error('Too many redirects'));
+            }
             visited.add(url);
             const useHttps = url.startsWith('https://');
-            const client = useHttps ? require('https') : require('http');
+            const client = useHttps ? https : http;
             const req = client.get(
                 url,
-                { headers: { 'User-Agent': 'Bot-Updater', Accept: '*/*' } },
+                {
+                    headers: {
+                        'User-Agent': 'WALLYJAYTECH-MD-Updater',
+                        Accept: '*/*',
+                        'Cache-Control': 'no-cache, no-store, must-revalidate',
+                        Pragma: 'no-cache',
+                    },
+                },
                 (res) => {
                     if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
                         const location = res.headers.location;
@@ -139,7 +227,9 @@ function downloadFile(url, dest, visited = new Set()) {
                         res.resume();
                         return downloadFile(nextUrl, dest, visited).then(resolve).catch(reject);
                     }
-                    if (res.statusCode !== 200) return reject(new Error(`HTTP ${res.statusCode}`));
+                    if (res.statusCode !== 200) {
+                        return reject(new Error(`HTTP ${res.statusCode}`));
+                    }
                     const file = fs.createWriteStream(dest);
                     res.pipe(file);
                     file.on('finish', () => file.close(resolve));
@@ -151,6 +241,9 @@ function downloadFile(url, dest, visited = new Set()) {
             );
             req.on('error', (err) => {
                 fs.unlink(dest, () => reject(err));
+            });
+            req.setTimeout(30000, () => {
+                req.destroy(new Error('Download timed out'));
             });
         } catch (e) {
             reject(e);
@@ -200,18 +293,36 @@ function copyRecursive(src, dest, ignore = [], relative = '', outList = []) {
 }
 
 async function updateViaZip(sock, chatId, message, zipOverride) {
-    const zipUrl = (
+    const baseZipUrl = (
         zipOverride ||
         settings.updateZipUrl ||
         process.env.UPDATE_ZIP_URL ||
-        'https://github.com/wallyjaytechh/WALLYJAYTECH-MD/archive/refs/heads/main.zip'
+        `https://github.com/${DEFAULT_REPO}/archive/refs/heads/${DEFAULT_BRANCH}.zip`
     ).trim();
-    if (!zipUrl) throw new Error('No ZIP URL configured.');
+
+    if (!baseZipUrl) throw new Error('No ZIP URL configured.');
+
+    const oldSha = readLastSha();
+    let downloadUrl = baseZipUrl;
+    let latestSha = '';
+
+    // Always resolve exact commit SHA for GitHub URLs to bypass GitHub CDN cache on main.zip
+    if (!zipOverride && /github\.com/i.test(baseZipUrl)) {
+        const { repo, branch } = parseRepoFromZipUrl(baseZipUrl);
+        try {
+            latestSha = await getLatestCommitSha(repo, branch);
+            downloadUrl = `https://github.com/${repo}/archive/${latestSha}.zip`;
+        } catch (e) {
+            // Fallback with cache-buster if GitHub API is rate-limited
+            const sep = baseZipUrl.includes('?') ? '&' : '?';
+            downloadUrl = `${baseZipUrl}${sep}t=${Date.now()}`;
+        }
+    }
 
     const tmpDir = path.join(process.cwd(), 'tmp');
     if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
-    const zipPath = path.join(tmpDir, 'update.zip');
-    await downloadFile(zipUrl, zipPath);
+    const zipPath = path.join(tmpDir, `update_${Date.now()}.zip`);
+    await downloadFile(downloadUrl, zipPath);
 
     const extractTo = path.join(tmpDir, 'update_extract');
     if (fs.existsSync(extractTo)) fs.rmSync(extractTo, { recursive: true, force: true });
@@ -231,6 +342,7 @@ async function updateViaZip(sock, chatId, message, zipOverride) {
         'tmp/',
         'temp',
         '.update_backup',
+        '.last_update_sha',
         ...getProtectedList(),
     ];
     const copied = [];
@@ -260,9 +372,20 @@ async function updateViaZip(sock, chatId, message, zipOverride) {
         } catch {}
     }
 
+    if (latestSha) {
+        writeLastSha(latestSha);
+    }
+
     try { fs.rmSync(extractTo, { recursive: true, force: true }); } catch {}
     try { fs.rmSync(zipPath, { force: true }); } catch {}
-    return { method: 'zip', copiedFiles: copied };
+
+    return {
+        method: 'zip',
+        copiedFiles: copied,
+        oldRev: oldSha ? oldSha.slice(0, 7) : 'none',
+        newRev: latestSha ? latestSha.slice(0, 7) : 'latest',
+        changed: !latestSha || oldSha !== latestSha,
+    };
 }
 
 function clearSettingsCache() {
@@ -331,7 +454,7 @@ async function updateCommand(sock, chatId, message, zipOverride) {
     try {
         await sock.sendMessage(
             chatId,
-            { text: '🔄 Updating the bot, please wait…' },
+            { text: '🔄 Checking GitHub for latest commit and updating…' },
             { quoted: message }
         );
 
@@ -349,7 +472,7 @@ async function updateCommand(sock, chatId, message, zipOverride) {
             info?.method === 'git'
                 ? ` (git ${info.oldRev} → ${info.newRev})`
                 : info?.method === 'zip'
-                    ? ` (zip: ${info.copiedFiles?.length || 0} files)`
+                    ? ` (commit ${info.oldRev} → ${info.newRev}, ${info.copiedFiles?.length || 0} files)`
                     : '';
 
         const waitSec = Math.max(0, Math.ceil(MIN_UPTIME_BEFORE_EXIT_SEC - process.uptime()));
