@@ -351,7 +351,6 @@ function formatAlreadyCard(title, statusLine, tipLine) {
         {
             title: `⚠️ ${title}`,
             lines: [
-                '━━━━━━━━━━━━━━',
                 statusLine,
                 '',
                 `💡 ${tipLine}`,
