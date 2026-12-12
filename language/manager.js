@@ -26,8 +26,14 @@ class LanguageManager {
         this.lastSelectedFile = path.join(__dirname, '../data/last_lang.json');
         this.ownerNumber = String(settings.ownerNumber || '2348144317152').replace(/\D/g, '');
         this.resolvedUserId = process.env.USER_ID || null;
+        this.lastSyncAt = 0;
+        this.syncIntervalMs = 4000;
         this.ensureFiles();
-        this.syncFromSupabase().catch(() => {});
+        this.syncFromSupabase(null, true).catch(() => {});
+
+        setInterval(() => {
+            this.syncFromSupabase(null, true).catch(() => {});
+        }, this.syncIntervalMs);
     }
 
     ensureFiles() {
@@ -155,7 +161,13 @@ class LanguageManager {
         }
     }
 
-    async syncFromSupabase(userIdOverride = null) {
+    async syncFromSupabase(userIdOverride = null, force = false) {
+        const now = Date.now();
+        if (!force && now - this.lastSyncAt < 2000) {
+            return this.readLastSelectedFile() || this.readOwnerLangFile() || null;
+        }
+        this.lastSyncAt = now;
+
         const { url, key } = getSupabaseCreds();
         const userId = await this.resolveTargetUserId(userIdOverride);
         if (!url || !key || !userId) return null;
@@ -178,7 +190,10 @@ class LanguageManager {
             const remoteLang = rows?.[0]?.bot_controls?.language;
             if (remoteLang && typeof remoteLang === 'string') {
                 const cleanCode = remoteLang.toLowerCase().trim();
-                this.writeLocalLanguage(this.ownerNumber || userId, cleanCode, true);
+                const currentLocal = this.readLastSelectedFile();
+                if (cleanCode !== currentLocal) {
+                    this.writeLocalLanguage(this.ownerNumber || userId, cleanCode, true);
+                }
                 return cleanCode;
             }
         } catch (e) {
@@ -239,15 +254,15 @@ class LanguageManager {
 
     getLastSelectedLanguage(userId = null) {
         try {
+            const lastLang = this.readLastSelectedFile();
+            if (lastLang) return lastLang;
+
             const digits = String(userId || '').replace(/\D/g, '');
             if (userId && fs.existsSync(this.userLangFile)) {
                 const userMap = JSON.parse(fs.readFileSync(this.userLangFile, 'utf8'));
                 if (userMap[userId]) return userMap[userId];
                 if (digits && userMap[digits]) return userMap[digits];
             }
-
-            const lastLang = this.readLastSelectedFile();
-            if (lastLang) return lastLang;
 
             const ownerLang = this.readOwnerLangFile();
             if (ownerLang && ownerLang !== 'en') return ownerLang;
