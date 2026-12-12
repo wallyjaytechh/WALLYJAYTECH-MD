@@ -501,7 +501,8 @@ function getCommandListSection(langCode = 'en') {
         lines: [
             `• .${cmd} on / off`,
             `• .${cmd} mode all|dms|groups`,
-            `• .${cmd} duration 5|10|20|30|infinite`,
+            `• .${cmd} duration 5|10|20|30`,
+            `• .${cmd} duration infinite`,
             `• .${cmd} include add|remove`,
             `• .${cmd} exclude add|remove`,
             `• .${cmd} list / status`,
@@ -560,6 +561,26 @@ function formatNumberListCard(config, langCode = 'en') {
 }
 
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function resolveTargetChatJid(sock, chatId, message) {
+    let target = String(chatId || '').trim();
+    const isGroup = target.endsWith('@g.us');
+    if (isGroup || !target) return target;
+
+    if (message?.key?.remoteJidAlt && String(message.key.remoteJidAlt).endsWith('@s.whatsapp.net')) {
+        return String(message.key.remoteJidAlt).trim();
+    }
+
+    if (target.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
+        try {
+            const pn = await sock.signalRepository.lidMapping.getPNForLID(target);
+            const digits = normalizeDigits(String(pn || '').split('@')[0].split(':')[0]);
+            if (digits.length >= 7) return `${digits}@s.whatsapp.net`;
+        } catch (e) {}
+    }
+
+    return target;
+}
 
 function stopInfiniteTyping(chatId) {
     const session = activeInfiniteTypingSessions.get(chatId);
@@ -673,12 +694,15 @@ async function handleAutotypingForMessage(sock, chatId, userMessage, message) {
         const cfg = await syncAutotypingFromSupabaseIfAvailable(sock, false);
         if (!cfg.enabled) return false;
 
-        const isGroup = String(chatId || '').endsWith('@g.us');
+        const targetChatId = await resolveTargetChatJid(sock, chatId, message);
+        if (!targetChatId || targetChatId === 'status@broadcast') return false;
+
+        const isGroup = String(targetChatId).endsWith('@g.us');
         if (cfg.mode === 'dms' && isGroup) return false;
         if (cfg.mode === 'groups' && !isGroup) return false;
 
         if (message && cfg.numberList.length > 0) {
-            const senderNumber = await extractSenderNumber(sock, message, chatId);
+            const senderNumber = await extractSenderNumber(sock, message, targetChatId);
             if (senderNumber.length >= 7) {
                 const found = cfg.numberList.some(
                     (num) =>
@@ -691,20 +715,20 @@ async function handleAutotypingForMessage(sock, chatId, userMessage, message) {
             }
         }
 
-        if (cfg.infinite) return await startInfiniteTyping(sock, chatId);
+        if (cfg.infinite) return await startInfiniteTyping(sock, targetChatId);
 
         const duration = VALID_DURATIONS.includes(cfg.duration) ? cfg.duration : DEFAULT_DURATION;
         const refreshMs = duration <= 10 ? 2000 : 5000;
         const totalLoops = Math.floor((duration * 1000) / refreshMs);
-        await sock.presenceSubscribe(chatId);
+        await sock.presenceSubscribe(targetChatId);
         await delay(200);
-        await sock.sendPresenceUpdate('composing', chatId);
+        await sock.sendPresenceUpdate('composing', targetChatId);
         for (let i = 0; i < totalLoops; i++) {
             await delay(refreshMs);
-            await sock.sendPresenceUpdate('composing', chatId);
+            await sock.sendPresenceUpdate('composing', targetChatId);
         }
         await delay(1000);
-        await sock.sendPresenceUpdate('paused', chatId);
+        await sock.sendPresenceUpdate('paused', targetChatId);
         return true;
     } catch (e) {
         return false;
@@ -737,6 +761,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
         return;
     }
 
+    const targetChatId = await resolveTargetChatJid(sock, chatId, message);
     const current = await syncAutotypingFromSupabaseIfAvailable(sock, true);
     const effectiveArgs = Array.isArray(userArgs) && userArgs.length ? userArgs : args;
     const first = resolveAutotypingSubcommand(effectiveArgs[0], langCode);
@@ -783,8 +808,8 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
             { text: formatStatusCard(updated, false, langCode) },
             { quoted: message }
         );
-        if (updated.infinite && shouldShowTypingWithConfig(sock, chatId, null, updated)) {
-            await startInfiniteTyping(sock, chatId);
+        if (updated.infinite && shouldShowTypingWithConfig(sock, targetChatId, null, updated)) {
+            await startInfiniteTyping(sock, targetChatId);
         }
         return;
     }
@@ -884,8 +909,8 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                 { text: formatStatusCard(updated, false, langCode) },
                 { quoted: message }
             );
-            if (updated.enabled && shouldShowTypingWithConfig(sock, chatId, null, updated)) {
-                await startInfiniteTyping(sock, chatId);
+            if (updated.enabled && shouldShowTypingWithConfig(sock, targetChatId, null, updated)) {
+                await startInfiniteTyping(sock, targetChatId);
             }
             return;
         }
@@ -898,7 +923,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                     text: formatUsageCard(
                         'INVALID DURATION',
                         'Use 5, 10, 20, 30, or infinite',
-                        `.${cmd} duration 5|10|20|30|infinite`,
+                        `.${cmd} duration 5|10|20|30`,
                         langCode
                     ),
                 },
