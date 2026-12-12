@@ -97,7 +97,7 @@ async function updateViaGit() {
     if (fs.existsSync(lockFile)) {
         try { fs.unlinkSync(lockFile); } catch {}
     }
-    const oldRev = (await run('git rev-parse --short HEAD')).trim().catch(() => 'unknown');
+    const oldRev = (await run('git rev-parse --short HEAD').catch(() => 'unknown')).trim();
     await run('git fetch --all --prune');
     const targetRef = await resolveGitTargetRef();
     const newRevFull = (await run(`git rev-parse ${targetRef}`)).trim();
