@@ -436,6 +436,7 @@ function getCommandListSection(langCode = 'en') {
     const clearCmd = getAutoreadText(langCode, 'cmdClear');
     const listCmd = getAutoreadText(langCode, 'cmdList');
     const statusCmd = getAutoreadText(langCode, 'cmdStatus');
+    const numsHint = getAutoreadText(langCode, 'numsHint');
 
     return {
         title: getAutoreadText(langCode, 'cmdsTitle'),
@@ -445,9 +446,9 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} ${allCmd}`,
             `• .${cmd} ${groupsCmd}`,
             `• .${cmd} ${dmsCmd}`,
-            `• .${cmd} +${incCmd} <nums>`,
-            `• .${cmd} +${excCmd} <nums>`,
-            `• .${cmd} ${addCmd}/${removeCmd}/${clearCmd}`,
+            `• .${cmd} +${incCmd} ${numsHint}`,
+            `• .${cmd} +${excCmd} ${numsHint}`,
+            `• .${cmd} ${addCmd} / ${removeCmd} / ${clearCmd}`,
             `• .${cmd} ${listCmd} [${incCmd}|${excCmd}]`,
             `• .${cmd} ${statusCmd}`,
         ],
@@ -693,7 +694,11 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     const incCmd = getAutoreadText(langCode, 'cmdInc');
     const excCmd = getAutoreadText(langCode, 'cmdExc');
     const addCmd = getAutoreadText(langCode, 'cmdAdd');
+    const removeCmd = getAutoreadText(langCode, 'cmdRemove');
+    const clearCmd = getAutoreadText(langCode, 'cmdClear');
     const statusCmd = getAutoreadText(langCode, 'cmdStatus');
+    const numsHint = getAutoreadText(langCode, 'numsHint');
+    const numHint = getAutoreadText(langCode, 'numHint');
 
     if (!first) {
         await sock.sendMessage(
@@ -978,7 +983,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: `❌ .${cmd} +${incCmd} <num1,num2>` },
+                { text: `❌ .${cmd} +${incCmd} ${numsHint}` },
                 { quoted: message }
             );
             return;
@@ -1029,7 +1034,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: `❌ .${cmd} +${excCmd} <num1,num2>` },
+                { text: `❌ .${cmd} +${excCmd} ${numsHint}` },
                 { quoted: message }
             );
             return;
@@ -1091,7 +1096,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                         text: formatAlreadyCard(
                             getAutoreadText(langCode, 'alreadySetTitle'),
                             `*${label}*`,
-                            `.${cmd} ${addCmd} <num>`,
+                            `.${cmd} ${addCmd} ${numHint}`,
                             langCode
                         ),
                     },
@@ -1164,7 +1169,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: `❌ .${cmd} ${addCmd} [${incCmd}|${excCmd}] <num1,num2>` },
+                { text: `❌ .${cmd} ${addCmd} [${incCmd}|${excCmd}] ${numsHint}` },
                 { quoted: message }
             );
             return;
@@ -1220,7 +1225,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: `❌ .${cmd} ${getAutoreadText(langCode, 'cmdRemove')} [${incCmd}|${excCmd}] <num>` },
+                { text: `❌ .${cmd} ${removeCmd} [${incCmd}|${excCmd}] ${numHint}` },
                 { quoted: message }
             );
             return;
@@ -1281,7 +1286,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadyEmptyTitle'),
                         getAutoreadText(langCode, 'listEmptyTip'),
-                        `.${cmd} ${addCmd} <num>`,
+                        `.${cmd} ${addCmd} ${numHint}`,
                         langCode
                     ),
                 },
@@ -1308,7 +1313,6 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
 
 module.exports = {
     DEFAULT_CONFIG,
-    getAllAutoreadCommandNames,
     normalizeAutoreadConfig,
     readAutoreadConfig,
     isAutoreadEnabled,
