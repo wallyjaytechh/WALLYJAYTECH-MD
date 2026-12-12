@@ -1,6 +1,5 @@
 const fs = require('fs');
 const path = require('path');
-const { createClient } = require('@supabase/supabase-js');
 const settings = require('../settings');
 
 const dataDir = path.join(__dirname, '..', 'data');
@@ -20,11 +19,14 @@ const supabaseKey =
   process.env.SUPABASE_SERVICE_ROLE_KEY ||
   process.env.SUPABASE_ANON_KEY;
 
-const supabaseClient =
-  supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
-
 let cachedRemoteConfig = null;
 let lastRemoteFetch = 0;
+
+function getServerId() {
+  if (process.env.SERVER_ID) return process.env.SERVER_ID;
+  const fullUuid = process.env.P_SERVER_UUID;
+  return fullUuid ? fullUuid.split('-')[0] : null;
+}
 
 function initConfig() {
   try {
@@ -94,9 +96,24 @@ function extractPhoneNumber(jid) {
   return String(jid).split('@')[0].split(':')[0].replace(/\D/g, '');
 }
 
+async function queryUserSettings(filterQuery) {
+  const res = await fetch(
+    `${supabaseUrl}/rest/v1/user_settings?${filterQuery}&select=bot_controls&limit=1`,
+    {
+      headers: {
+        apikey: supabaseKey,
+        Authorization: `Bearer ${supabaseKey}`,
+      },
+    }
+  );
+  if (!res.ok) return null;
+  const rows = await res.json();
+  return Array.isArray(rows) && rows.length > 0 ? rows[0] : null;
+}
+
 async function getActiveAutoreadConfig() {
   const localConfig = initConfig();
-  if (!supabaseClient) return localConfig;
+  if (!supabaseUrl || !supabaseKey) return localConfig;
 
   const now = Date.now();
   if (cachedRemoteConfig && now - lastRemoteFetch < 4000) {
@@ -104,27 +121,24 @@ async function getActiveAutoreadConfig() {
   }
 
   try {
+    const serverId = getServerId();
     const ownerPhone = getCleanOwnerPhone();
     let row = null;
 
-    if (ownerPhone) {
-      const { data } = await supabaseClient
-        .from('user_settings')
-        .select('bot_controls')
-        .ilike('whatsapp_number', `%${ownerPhone}%`)
-        .limit(1)
-        .maybeSingle();
-      row = data;
+    if (serverId) {
+      row = await queryUserSettings(
+        `server_id=eq.${encodeURIComponent(serverId)}`
+      );
+    }
+
+    if (!row && ownerPhone) {
+      row = await queryUserSettings(
+        `whatsapp_number=ilike.*${encodeURIComponent(ownerPhone)}*`
+      );
     }
 
     if (!row) {
-      const { data } = await supabaseClient
-        .from('user_settings')
-        .select('bot_controls')
-        .not('bot_controls', 'is', null)
-        .limit(1)
-        .maybeSingle();
-      row = data;
+      row = await queryUserSettings('bot_controls=not.is.null');
     }
 
     const remote = row?.bot_controls?.autoreadConfig;
