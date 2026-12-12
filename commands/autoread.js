@@ -46,17 +46,17 @@ function resolveActiveLang(sock = null, message = null) {
     try {
         const rawSender = message?.key?.participant || message?.key?.remoteJid || '';
         const senderDigits = String(rawSender).split('@')[0].split(':')[0];
-        if (langManager && typeof langManager.getUserLanguage === 'function') {
-            if (senderDigits) {
+        if (langManager) {
+            if (typeof langManager.getLastSelectedLanguage === 'function') {
+                const lastLang = langManager.getLastSelectedLanguage(senderDigits);
+                if (lastLang && SUPPORTED_LANGUAGES[String(lastLang).toLowerCase()]) {
+                    return String(lastLang).toLowerCase();
+                }
+            }
+            if (typeof langManager.getUserLanguage === 'function' && senderDigits) {
                 const userLang = langManager.getUserLanguage(senderDigits);
                 if (userLang && SUPPORTED_LANGUAGES[String(userLang).toLowerCase()]) {
                     return String(userLang).toLowerCase();
-                }
-            }
-            if (typeof langManager.getCurrentLanguage === 'function') {
-                const cur = langManager.getCurrentLanguage();
-                if (cur && SUPPORTED_LANGUAGES[String(cur).toLowerCase()]) {
-                    return String(cur).toLowerCase();
                 }
             }
         }
@@ -696,6 +696,9 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         activeUserId = sock.slotMeta.userId;
     }
     const uid = sock?.slotMeta?.userId || activeUserId || process.env.USER_ID || null;
+    if (langManager && typeof langManager.syncFromSupabase === 'function' && uid) {
+        await langManager.syncFromSupabase(uid).catch(() => {});
+    }
     const langCode = resolveActiveLang(sock, message);
 
     const current = await syncAutoreadFromSupabaseIfAvailable(sock, true);
