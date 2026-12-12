@@ -175,8 +175,13 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
         if (!res.ok) return readAutoreadConfig();
         const rows = await res.json();
         const remoteAr = rows?.[0]?.bot_controls?.autoreadConfig;
-        if (remoteAr && typeof remoteAr === 'object') {
-            return saveAutoreadConfig(remoteAr);
+        if (remoteAr && typeof remoteAr === 'object' && typeof remoteAr.enabled === 'boolean') {
+            const localCfg = readAutoreadConfig();
+            const normalizedRemote = normalizeAutoreadConfig(remoteAr);
+            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
+                return saveAutoreadConfig(normalizedRemote);
+            }
+            return normalizedRemote;
         }
     } catch (e) {}
 
