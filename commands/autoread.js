@@ -4,7 +4,6 @@ const {
     SUPPORTED_LANGUAGES,
     isRtlLang,
     getAutoreadText,
-    getAllAutoreadCommandNames,
     resolveAutoreadSubcommand,
 } = require('../language/autoread_lang');
 
@@ -420,6 +419,29 @@ function formatAlreadyCard(title, statusLine, tipLine, langCode = 'en') {
     );
 }
 
+function formatUsageCard(title, detailLine, syntaxLine, langCode = 'en') {
+    return buildStyledMessage(
+        [
+            {
+                title: `✕ ${title}`,
+                lines: [
+                    detailLine,
+                    `• ${syntaxLine}`,
+                ],
+            },
+        ],
+        null,
+        null,
+        langCode
+    );
+}
+
+function formatBoolWithSign(isOn, langCode = 'en') {
+    const sign = isOn ? getAutoreadText(langCode, 'onSign') : getAutoreadText(langCode, 'offSign');
+    const word = isOn ? getAutoreadText(langCode, 'on') : getAutoreadText(langCode, 'off');
+    return `${sign} ${word}`;
+}
+
 function getCommandListSection(langCode = 'en') {
     const cmd = getAutoreadText(langCode, 'cmdName');
     const onCmd = getAutoreadText(langCode, 'cmdOn');
@@ -437,19 +459,20 @@ function getCommandListSection(langCode = 'en') {
     const listCmd = getAutoreadText(langCode, 'cmdList');
     const statusCmd = getAutoreadText(langCode, 'cmdStatus');
     const numsHint = getAutoreadText(langCode, 'numsHint');
+    const numHint = getAutoreadText(langCode, 'numHint');
 
     return {
         title: getAutoreadText(langCode, 'cmdsTitle'),
         lines: [
-            `• .${cmd} ${onCmd} / ${offCmd}`,
-            `• .${cmd} ${blueCmd} / ${viewedCmd}`,
-            `• .${cmd} ${allCmd}`,
-            `• .${cmd} ${groupsCmd}`,
-            `• .${cmd} ${dmsCmd}`,
+            `• .${cmd} +${onCmd} / -${offCmd}`,
+            `• .${cmd} +${blueCmd} / ✓${viewedCmd}`,
+            `• .${cmd} ✓${allCmd}`,
+            `• .${cmd} ✓${groupsCmd}`,
+            `• .${cmd} ✓${dmsCmd}`,
             `• .${cmd} +${incCmd} ${numsHint}`,
-            `• .${cmd} +${excCmd} ${numsHint}`,
-            `• .${cmd} ${addCmd} / ${removeCmd} / ${clearCmd}`,
-            `• .${cmd} ${listCmd} [${incCmd}|${excCmd}]`,
+            `• .${cmd} -${excCmd} ${numsHint}`,
+            `• +${addCmd} / -${removeCmd} / ✕${clearCmd} ${numHint}`,
+            `• .${cmd} ${listCmd} [+${incCmd}|-${excCmd}]`,
             `• .${cmd} ${statusCmd}`,
         ],
     };
@@ -462,9 +485,6 @@ function formatCompactNums(nums, langCode = 'en') {
 
 function formatStatusCard(config, includeCommands = false, langCode = 'en') {
     const cfg = normalizeAutoreadConfig(config);
-    const statusWord = cfg.enabled
-        ? getAutoreadText(langCode, 'on')
-        : getAutoreadText(langCode, 'off');
     const styleLabel =
         cfg.style === 'blue_tick_only'
             ? getAutoreadText(langCode, 'blueTick')
@@ -478,11 +498,11 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
         {
             title: getAutoreadText(langCode, 'settingsTitle'),
             lines: [
-                `⚡ ${getAutoreadText(langCode, 'status')}: ${statusWord}`,
+                `⚡ ${getAutoreadText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
                 `👁️ ${getAutoreadText(langCode, 'style')}: ${styleLabel}`,
-                `🌐 ${getAutoreadText(langCode, 'allChats')}: ${cfg.allChats ? getAutoreadText(langCode, 'on') : getAutoreadText(langCode, 'off')}`,
-                `👥 ${getAutoreadText(langCode, 'groups')}: ${cfg.groups ? getAutoreadText(langCode, 'on') : getAutoreadText(langCode, 'off')}`,
-                `💬 ${getAutoreadText(langCode, 'dms')}: ${cfg.dms ? getAutoreadText(langCode, 'on') : getAutoreadText(langCode, 'off')}`,
+                `🌐 ${getAutoreadText(langCode, 'allChats')}: ${formatBoolWithSign(cfg.allChats, langCode)}`,
+                `👥 ${getAutoreadText(langCode, 'groups')}: ${formatBoolWithSign(cfg.groups, langCode)}`,
+                `💬 ${getAutoreadText(langCode, 'dms')}: ${formatBoolWithSign(cfg.dms, langCode)}`,
                 `📋 ${getAutoreadText(langCode, 'filter')}: ${filterLabel}`,
                 `➕ ${getAutoreadText(langCode, 'inc')}: ${formatCompactNums(cfg.includeNumbers, langCode)}`,
                 `➖ ${getAutoreadText(langCode, 'exc')}: ${formatCompactNums(cfg.excludeNumbers, langCode)}`,
@@ -506,20 +526,20 @@ function formatNumberListCard(config, target = 'both', langCode = 'en') {
 
     if (target === 'include' || target === 'both') {
         const incLines = cfg.includeNumbers.length
-            ? cfg.includeNumbers.map((n, idx) => `${incTag} ${idx + 1}: +${n}`)
-            : [`${incTag}: ${noneWord}`];
+            ? cfg.includeNumbers.map((n, idx) => `+ ${incTag} ${idx + 1}: +${n}`)
+            : [`+ ${incTag}: ${noneWord}`];
         sections.push({
-            title: `${incTag.toUpperCase()} (${cfg.includeNumbers.length})`,
+            title: `+ ${incTag.toUpperCase()} (${cfg.includeNumbers.length})`,
             lines: incLines,
         });
     }
 
     if (target === 'exclude' || target === 'both') {
         const excLines = cfg.excludeNumbers.length
-            ? cfg.excludeNumbers.map((n, idx) => `${excTag} ${idx + 1}: +${n}`)
-            : [`${excTag}: ${noneWord}`];
+            ? cfg.excludeNumbers.map((n, idx) => `- ${excTag} ${idx + 1}: +${n}`)
+            : [`- ${excTag}: ${noneWord}`];
         sections.push({
-            title: `${excTag.toUpperCase()} (${cfg.excludeNumbers.length})`,
+            title: `- ${excTag.toUpperCase()} (${cfg.excludeNumbers.length})`,
             lines: excLines,
         });
     }
@@ -695,7 +715,6 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     const excCmd = getAutoreadText(langCode, 'cmdExc');
     const addCmd = getAutoreadText(langCode, 'cmdAdd');
     const removeCmd = getAutoreadText(langCode, 'cmdRemove');
-    const clearCmd = getAutoreadText(langCode, 'cmdClear');
     const statusCmd = getAutoreadText(langCode, 'cmdStatus');
     const numsHint = getAutoreadText(langCode, 'numsHint');
     const numHint = getAutoreadText(langCode, 'numHint');
@@ -726,7 +745,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadyEnabledTitle'),
                         getAutoreadText(langCode, 'alreadyEnabledLine'),
-                        `.${cmd} ${offCmd}`,
+                        `.${cmd} -${offCmd}`,
                         langCode
                     ),
                 },
@@ -751,7 +770,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadyDisabledTitle'),
                         getAutoreadText(langCode, 'alreadyDisabledLine'),
-                        `.${cmd} ${onCmd}`,
+                        `.${cmd} +${onCmd}`,
                         langCode
                     ),
                 },
@@ -776,7 +795,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadySetTitle'),
                         getAutoreadText(langCode, 'alreadyBlueTickLine'),
-                        `.${cmd} ${viewedCmd}`,
+                        `.${cmd} ✓${viewedCmd}`,
                         langCode
                     ),
                 },
@@ -806,7 +825,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadySetTitle'),
                         getAutoreadText(langCode, 'alreadyViewedLine'),
-                        `.${cmd} ${blueCmd}`,
+                        `.${cmd} +${blueCmd}`,
                         langCode
                     ),
                 },
@@ -873,7 +892,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadySetTitle'),
                         getAutoreadText(langCode, 'alreadyAllLine'),
-                        `.${cmd} ${dmsCmd}`,
+                        `.${cmd} ✓${dmsCmd}`,
                         langCode
                     ),
                 },
@@ -904,7 +923,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadySetTitle'),
                         getAutoreadText(langCode, 'alreadyGroupsLine'),
-                        `.${cmd} ${allCmd}`,
+                        `.${cmd} ✓${allCmd}`,
                         langCode
                     ),
                 },
@@ -935,7 +954,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadySetTitle'),
                         getAutoreadText(langCode, 'alreadyDmsLine'),
-                        `.${cmd} ${allCmd}`,
+                        `.${cmd} ✓${allCmd}`,
                         langCode
                     ),
                 },
@@ -983,7 +1002,14 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: `❌ .${cmd} +${incCmd} ${numsHint}` },
+                {
+                    text: formatUsageCard(
+                        getAutoreadText(langCode, 'missingNumTitle'),
+                        getAutoreadText(langCode, 'missingNumLine'),
+                        `.${cmd} +${incCmd} ${numsHint}`,
+                        langCode
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -998,7 +1024,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 {
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadyAddedTitle'),
-                        `${formatNumListInline(alreadyNums)}`,
+                        `+ ${formatNumListInline(alreadyNums)}`,
                         getAutoreadText(langCode, 'alreadyInListTip'),
                         langCode
                     ),
@@ -1016,7 +1042,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const suffix = alreadyNums.length
             ? `\n${formatAlreadyCard(
                 getAutoreadText(langCode, 'alreadyAddedTitle'),
-                `${formatNumListInline(alreadyNums)}`,
+                `+ ${formatNumListInline(alreadyNums)}`,
                 getAutoreadText(langCode, 'alreadyInListTip'),
                 langCode
             )}`
@@ -1034,7 +1060,14 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: `❌ .${cmd} +${excCmd} ${numsHint}` },
+                {
+                    text: formatUsageCard(
+                        getAutoreadText(langCode, 'missingNumTitle'),
+                        getAutoreadText(langCode, 'missingNumLine'),
+                        `.${cmd} -${excCmd} ${numsHint}`,
+                        langCode
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -1049,7 +1082,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 {
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadyAddedTitle'),
-                        `${formatNumListInline(alreadyNums)}`,
+                        `- ${formatNumListInline(alreadyNums)}`,
                         getAutoreadText(langCode, 'alreadyInListTip'),
                         langCode
                     ),
@@ -1067,7 +1100,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const suffix = alreadyNums.length
             ? `\n${formatAlreadyCard(
                 getAutoreadText(langCode, 'alreadyAddedTitle'),
-                `${formatNumListInline(alreadyNums)}`,
+                `- ${formatNumListInline(alreadyNums)}`,
                 getAutoreadText(langCode, 'alreadyInListTip'),
                 langCode
             )}`
@@ -1096,7 +1129,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                         text: formatAlreadyCard(
                             getAutoreadText(langCode, 'alreadySetTitle'),
                             `*${label}*`,
-                            `.${cmd} ${addCmd} ${numHint}`,
+                            `+${addCmd} ${numHint}`,
                             langCode
                         ),
                     },
@@ -1127,7 +1160,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 {
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadyAddedTitle'),
-                        `${formatNumListInline(alreadyNums)}`,
+                        `+ ${formatNumListInline(alreadyNums)}`,
                         getAutoreadText(langCode, 'alreadyInListTip'),
                         langCode
                     ),
@@ -1147,7 +1180,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const suffix = alreadyNums.length
             ? `\n${formatAlreadyCard(
                 getAutoreadText(langCode, 'alreadyAddedTitle'),
-                `${formatNumListInline(alreadyNums)}`,
+                `+ ${formatNumListInline(alreadyNums)}`,
                 getAutoreadText(langCode, 'alreadyInListTip'),
                 langCode
             )}`
@@ -1169,7 +1202,14 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: `❌ .${cmd} ${addCmd} [${incCmd}|${excCmd}] ${numsHint}` },
+                {
+                    text: formatUsageCard(
+                        getAutoreadText(langCode, 'missingNumTitle'),
+                        getAutoreadText(langCode, 'missingNumLine'),
+                        `+${addCmd} [+${incCmd}|-${excCmd}] ${numsHint}`,
+                        langCode
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -1185,7 +1225,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 {
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadyAddedTitle'),
-                        `${formatNumListInline(alreadyNums)}`,
+                        `+ ${formatNumListInline(alreadyNums)}`,
                         getAutoreadText(langCode, 'alreadyInListTip'),
                         langCode
                     ),
@@ -1203,7 +1243,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const suffix = alreadyNums.length
             ? `\n${formatAlreadyCard(
                 getAutoreadText(langCode, 'alreadyAddedTitle'),
-                `${formatNumListInline(alreadyNums)}`,
+                `+ ${formatNumListInline(alreadyNums)}`,
                 getAutoreadText(langCode, 'alreadyInListTip'),
                 langCode
             )}`
@@ -1225,7 +1265,14 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: `❌ .${cmd} ${removeCmd} [${incCmd}|${excCmd}] ${numHint}` },
+                {
+                    text: formatUsageCard(
+                        getAutoreadText(langCode, 'missingNumTitle'),
+                        getAutoreadText(langCode, 'missingNumLine'),
+                        `-${removeCmd} [+${incCmd}|-${excCmd}] ${numHint}`,
+                        langCode
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -1242,7 +1289,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 {
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'notInListTitle'),
-                        `${formatNumListInline(missingNums)}`,
+                        `- ${formatNumListInline(missingNums)}`,
                         getAutoreadText(langCode, 'nothingToRemoveTip'),
                         langCode
                     ),
@@ -1261,7 +1308,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const suffix = missingNums.length
             ? `\n${formatAlreadyCard(
                 getAutoreadText(langCode, 'notInListTitle'),
-                `${formatNumListInline(missingNums)}`,
+                `- ${formatNumListInline(missingNums)}`,
                 getAutoreadText(langCode, 'nothingToRemoveTip'),
                 langCode
             )}`
@@ -1286,7 +1333,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadyEmptyTitle'),
                         getAutoreadText(langCode, 'listEmptyTip'),
-                        `.${cmd} ${addCmd} ${numHint}`,
+                        `+${addCmd} ${numHint}`,
                         langCode
                     ),
                 },
