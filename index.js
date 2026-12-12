@@ -1,35 +1,46 @@
 //════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════//
 //                                                                                                                                                                                        //
-//                                                             𝐖𝐀𝐋𝐋𝐘𝐉𝐀𝐘𝐓𝐄𝐂𝐇-𝐌𝐃 𝐁𝐎𝐓                                                                                                      //
+//                                                             𝐖𝐀𝐋𝐋𝐘𝐉𝐀𝐘𝐓𝐄𝐂𝐇-𝐌𝐃 𝐁𝐎𝐓                                                                                                     //
 //                                                                                                                                                                                        //
 //                                                                  𝐕 : 1.0.0                                                                                                             //
 //                                                                                                                                                                                        //
 //════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════//
 
-const log = (...args) => process.stderr.write(args.map(a => typeof a === 'string' ? a : JSON.stringify(a)).join(' ') + '\n');
+const log = (...args) =>
+  process.stderr.write(
+    args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ') + '\n'
+  );
 
 const c = {
-    reset: '\x1b[0m', red: '\x1b[31m', green: '\x1b[32m', yellow: '\x1b[33m', cyan: '\x1b[36m',
-    white: '\x1b[37m', bgGreen: '\x1b[42m', bgBlack: '\x1b[40m', bold: '\x1b[1m', black: '\x1b[30m',
+  reset: '\x1b[0m',
+  red: '\x1b[31m',
+  green: '\x1b[32m',
+  yellow: '\x1b[33m',
+  cyan: '\x1b[36m',
+  white: '\x1b[37m',
+  bgGreen: '\x1b[42m',
+  bgBlack: '\x1b[40m',
+  bold: '\x1b[1m',
+  black: '\x1b[30m',
 };
 
-const CUSTOM_PAIR_CODE = "WALLYBOT";
+const CUSTOM_PAIR_CODE = 'WALLYBOT';
 
 const fs = require('fs');
 const path = require('path');
 
 function getDeploymentPlatform() {
-    if (process.env.RENDER) return 'Render';
-    if (process.env.CODESPACE_NAME) return 'Codespaces';
-    if (process.env.PANEL_APP) return 'Panel';
-    if (process.env.REPL_SLUG) return 'Replit';
-    if (process.env.KOYEB_APP) return 'Koyeb';
-    if (process.env.FLY_APP_NAME) return 'Fly.io';
-    if (process.env.GLITCH_PROJECT_ID) return 'Glitch';
-    if (process.env.VERCEL) return 'Vercel';
-    if (process.env.HEROKU_APP_NAME) return 'Heroku';
-    if (process.env.RAILWAY_ENVIRONMENT) return 'Railway';
-    return 'Local Machine';
+  if (process.env.RENDER) return 'Render';
+  if (process.env.CODESPACE_NAME) return 'Codespaces';
+  if (process.env.PANEL_APP) return 'Panel';
+  if (process.env.REPL_SLUG) return 'Replit';
+  if (process.env.KOYEB_APP) return 'Koyeb';
+  if (process.env.FLY_APP_NAME) return 'Fly.io';
+  if (process.env.GLITCH_PROJECT_ID) return 'Glitch';
+  if (process.env.VERCEL) return 'Vercel';
+  if (process.env.HEROKU_APP_NAME) return 'Heroku';
+  if (process.env.RAILWAY_ENVIRONMENT) return 'Railway';
+  return 'Local Machine';
 }
 
 global.File = class File {};
@@ -41,944 +52,1338 @@ const { handleMessages, handleGroupParticipantUpdate } = require('./main');
 const { getCurrentStyle } = require('./commands/menustyle');
 const { getCurrentFont, applyFont } = require('./commands/menufont');
 
-try { const autorecord = require('./commands/autorecord'); autorecord.stopAllInfiniteRecordings(); } catch (e) {}
-try { const autotyping = require('./commands/autotyping'); autotyping.stopAllInfiniteTyping(); } catch (e) {}
+try {
+  const autorecord = require('./commands/autorecord');
+  autorecord.stopAllInfiniteRecordings();
+} catch (e) {}
+try {
+  const autotyping = require('./commands/autotyping');
+  autotyping.stopAllInfiniteTyping();
+} catch (e) {}
 
 const { handleStatusUpdate, handleBulkStatusUpdate } = require('./commands/autostatus');
 const { storeMessage } = require('./commands/antidelete');
 const PhoneNumber = require('awesome-phonenumber');
 const { smsg } = require('./lib/myfunc');
-const { default: makeWASocket, useMultiFileAuthState, DisconnectReason, fetchLatestBaileysVersion, jidDecode, jidNormalizedUser, makeCacheableSignalKeyStore, delay } = require("@whiskeysockets/baileys");
-const NodeCache = require("node-cache");
-const pino = require("pino");
+const {
+  default: makeWASocket,
+  useMultiFileAuthState,
+  DisconnectReason,
+  fetchLatestBaileysVersion,
+  jidDecode,
+  jidNormalizedUser,
+  makeCacheableSignalKeyStore,
+  delay,
+} = require('@whiskeysockets/baileys');
+const NodeCache = require('node-cache');
+const pino = require('pino');
 const { rmSync } = require('fs');
 
 const store = require('./lib/lightweight_store');
 store.readFromFile();
 const settings = require('./settings');
 
-setInterval(() => { try { store.writeToFile(); } catch (e) {} }, settings.storeWriteInterval || 10000);
+setInterval(() => {
+  try {
+    store.writeToFile();
+  } catch (e) {}
+}, settings.storeWriteInterval || 10000);
 
 function getServerId() {
-    if (process.env.SERVER_ID) return process.env.SERVER_ID;
-    const fullUuid = process.env.P_SERVER_UUID;
-    return fullUuid ? fullUuid.split('-')[0] : null;
+  if (process.env.SERVER_ID) return process.env.SERVER_ID;
+  const fullUuid = process.env.P_SERVER_UUID;
+  return fullUuid ? fullUuid.split('-')[0] : null;
 }
 
 const ownUpdateStamps = new Set();
 const slotStamp = (r) =>
-    `${r.user_id}|${String(r.tier || '').toLowerCase()}|${Number(r.slot_number)}|${r.updated_at}`;
+  `${r.user_id}|${String(r.tier || '').toLowerCase()}|${Number(r.slot_number)}|${r.updated_at}`;
 
 function isSessionRegistered(dir) {
-    try {
-        const creds = JSON.parse(fs.readFileSync(path.join(dir, 'creds.json'), 'utf8'));
-        return creds?.registered === true || Boolean(creds?.me?.id);
-    } catch (e) {
-        return false;
-    }
+  try {
+    const creds = JSON.parse(fs.readFileSync(path.join(dir, 'creds.json'), 'utf8'));
+    return creds?.registered === true || Boolean(creds?.me?.id);
+  } catch (e) {
+    return false;
+  }
 }
 
 async function appendSlotLog(slotNumber, message, tier = null) {
-    const tierTag = tier ? `[${String(tier).toUpperCase()}] ` : '';
-    const formatted = typeof message === 'string' && message.startsWith(`[Bot ${slotNumber}]`)
-        ? message
-        : `[Bot ${slotNumber}] ${tierTag}${message}`;
-    log(formatted);
+  const tierTag = tier ? `[${String(tier).toUpperCase()}] ` : '';
+  const formatted =
+    typeof message === 'string' && message.startsWith(`[Bot ${slotNumber}]`)
+      ? message
+      : `[Bot ${slotNumber}] ${tierTag}${message}`;
+  log(formatted);
 
-    const serverId = getServerId();
-    if (!serverId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return;
+  const serverId = getServerId();
+  if (!serverId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return;
 
-    try {
-        await fetch(`${process.env.SUPABASE_URL}/rest/v1/deploy_logs`, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'apikey': process.env.SUPABASE_SERVICE_KEY,
-                'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
-            },
-            body: JSON.stringify({
-                server_id: serverId,
-                slot_number: slotNumber,
-                log: formatted,
-            }),
-        });
-    } catch (e) {}
+  try {
+    await fetch(`${process.env.SUPABASE_URL}/rest/v1/deploy_logs`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        apikey: process.env.SUPABASE_SERVICE_KEY,
+        Authorization: `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
+      },
+      body: JSON.stringify({
+        server_id: serverId,
+        slot_number: slotNumber,
+        log: formatted,
+      }),
+    });
+  } catch (e) {}
 }
 
 async function patchSlotRow(userId, tier, slotNumber, patchBody) {
-    if (!userId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return false;
-    const normalizedTier = String(tier || process.env.BOT_TIER || 'free').toLowerCase();
-    try {
-        const res = await fetch(
-            `${process.env.SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(userId)}&tier=eq.${encodeURIComponent(normalizedTier)}&slot_number=eq.${slotNumber}`,
-            {
-                method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'apikey': process.env.SUPABASE_SERVICE_KEY,
-                    'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
-                    'Prefer': 'return=representation',
-                },
-                body: JSON.stringify({
-                    ...patchBody,
-                    updated_at: new Date().toISOString(),
-                }),
-            }
-        );
-        if (!res.ok) return false;
-        const rows = await res.json().catch(() => []);
-        if (!Array.isArray(rows) || rows.length === 0) return false;
-        ownUpdateStamps.add(slotStamp(rows[0]));
-        if (ownUpdateStamps.size > 500) {
-            ownUpdateStamps.delete(ownUpdateStamps.values().next().value);
-        }
-        return true;
-    } catch (e) {
-        return false;
+  if (!userId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return false;
+  const normalizedTier = String(tier || process.env.BOT_TIER || 'free').toLowerCase();
+  try {
+    const res = await fetch(
+      `${process.env.SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(userId)}&tier=eq.${encodeURIComponent(normalizedTier)}&slot_number=eq.${slotNumber}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: process.env.SUPABASE_SERVICE_KEY,
+          Authorization: `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
+          Prefer: 'return=representation',
+        },
+        body: JSON.stringify({
+          ...patchBody,
+          updated_at: new Date().toISOString(),
+        }),
+      }
+    );
+    if (!res.ok) return false;
+    const rows = await res.json().catch(() => []);
+    if (!Array.isArray(rows) || rows.length === 0) return false;
+    ownUpdateStamps.add(slotStamp(rows[0]));
+    if (ownUpdateStamps.size > 500) {
+      ownUpdateStamps.delete(ownUpdateStamps.values().next().value);
     }
+    return true;
+  } catch (e) {
+    return false;
+  }
 }
 
 async function markStartingInSupabase(userId, tier, slotNumber) {
-    try {
-        if (userId && slotNumber) {
-            await patchSlotRow(userId, tier, slotNumber, { bot_status: 'starting' });
-        }
-    } catch (e) {}
+  try {
+    if (userId && slotNumber) {
+      await patchSlotRow(userId, tier, slotNumber, { bot_status: 'starting' });
+    }
+  } catch (e) {}
 }
 
-async function markOfflineInSupabase(userId, tier, slotNumber, { updateSettings = false, clearCode = true } = {}) {
-    try {
-        if (userId && slotNumber) {
-            const patch = { bot_status: 'offline' };
-            if (clearCode) patch.pairing_code = null;
-            await patchSlotRow(userId, tier, slotNumber, patch);
-        }
+async function markOfflineInSupabase(
+  userId,
+  tier,
+  slotNumber,
+  { updateSettings = false, clearCode = true } = {}
+) {
+  try {
+    if (userId && slotNumber) {
+      const patch = { bot_status: 'offline' };
+      if (clearCode) patch.pairing_code = null;
+      await patchSlotRow(userId, tier, slotNumber, patch);
+    }
 
-        const serverId = getServerId();
-        if (updateSettings && userId && serverId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
-            const settingsPatch = { bot_status: 'offline' };
-            if (clearCode) settingsPatch.pairing_code = null;
-            await fetch(`${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&server_id=eq.${encodeURIComponent(serverId)}`, {
-                method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'apikey': process.env.SUPABASE_SERVICE_KEY,
-                    'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`
-                },
-                body: JSON.stringify(settingsPatch)
-            }).catch(() => {});
+    const serverId = getServerId();
+    if (
+      updateSettings &&
+      userId &&
+      serverId &&
+      process.env.SUPABASE_URL &&
+      process.env.SUPABASE_SERVICE_KEY
+    ) {
+      const settingsPatch = { bot_status: 'offline' };
+      if (clearCode) settingsPatch.pairing_code = null;
+      await fetch(
+        `${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&server_id=eq.${encodeURIComponent(serverId)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: process.env.SUPABASE_SERVICE_KEY,
+            Authorization: `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
+          },
+          body: JSON.stringify(settingsPatch),
         }
-        await appendSlotLog(slotNumber || 1, c.yellow + '🛑 Bot stopped.' + c.reset, tier);
-    } catch (e) { log(c.red + 'Failed to update DB offline status: ' + e.message + c.reset); }
+      ).catch(() => {});
+    }
+    await appendSlotLog(slotNumber || 1, c.yellow + '🛑 Bot stopped.' + c.reset, tier);
+  } catch (e) {
+    log(c.red + 'Failed to update DB offline status: ' + e.message + c.reset);
+  }
 }
 
 async function markConnectedInSupabase(userId, tier, slotNumber, linkedNumber = '') {
-    try {
-        if (userId && slotNumber) {
-            await patchSlotRow(userId, tier, slotNumber, {
-                bot_status: 'connected',
-                pairing_code: null,
-                ...(linkedNumber ? { whatsapp_number: linkedNumber } : {}),
-            });
-        }
+  try {
+    if (userId && slotNumber) {
+      await patchSlotRow(userId, tier, slotNumber, {
+        bot_status: 'connected',
+        pairing_code: null,
+        ...(linkedNumber ? { whatsapp_number: linkedNumber } : {}),
+      });
+    }
 
-        const serverId = getServerId();
-        if (userId && serverId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
-            await fetch(`${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&server_id=eq.${encodeURIComponent(serverId)}`, {
-                method: 'PATCH',
-                headers: {
-                    'Content-Type': 'application/json',
-                    'apikey': process.env.SUPABASE_SERVICE_KEY,
-                    'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`
-                },
-                body: JSON.stringify({
-                    bot_status: 'connected',
-                    pairing_code: null,
-                    restart_started_at: null,
-                    ...(linkedNumber ? { whatsapp_number: linkedNumber } : {}),
-                })
-            }).catch(() => {});
+    const serverId = getServerId();
+    if (userId && serverId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
+      await fetch(
+        `${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&server_id=eq.${encodeURIComponent(serverId)}`,
+        {
+          method: 'PATCH',
+          headers: {
+            'Content-Type': 'application/json',
+            apikey: process.env.SUPABASE_SERVICE_KEY,
+            Authorization: `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
+          },
+          body: JSON.stringify({
+            bot_status: 'connected',
+            pairing_code: null,
+            restart_started_at: null,
+            ...(linkedNumber ? { whatsapp_number: linkedNumber } : {}),
+          }),
         }
-        await appendSlotLog(slotNumber || 1, c.green + '✅ Bot is connected!' + c.reset, tier);
-    } catch (e) { log(c.red + 'Failed to update DB status: ' + e.message + c.reset); }
+      ).catch(() => {});
+    }
+    await appendSlotLog(slotNumber || 1, c.green + '✅ Bot is connected!' + c.reset, tier);
+  } catch (e) {
+    log(c.red + 'Failed to update DB status: ' + e.message + c.reset);
+  }
 }
 
 function readStatusConfig() {
-    try { const p = path.join(__dirname, 'data', 'autostatus.json'); if (fs.existsSync(p)) { const c = JSON.parse(fs.readFileSync(p, 'utf8')); return { enabled: c.enabled === true, likeOn: c.likeOn === true, selfOn: c.selfOn === true }; } } catch (e) {}
-    return { enabled: false, likeOn: false, selfOn: false };
+  try {
+    const p = path.join(__dirname, 'data', 'autostatus.json');
+    if (fs.existsSync(p)) {
+      const c = JSON.parse(fs.readFileSync(p, 'utf8'));
+      return {
+        enabled: c.enabled === true,
+        likeOn: c.likeOn === true,
+        selfOn: c.selfOn === true,
+      };
+    }
+  } catch (e) {}
+  return { enabled: false, likeOn: false, selfOn: false };
 }
+
 function getBotMode() {
-    try { const p = path.join(__dirname, 'data', 'messageCount.json'); if (fs.existsSync(p)) { const d = JSON.parse(fs.readFileSync(p, 'utf8')); if (typeof d.isPublic === 'boolean') return d.isPublic ? 'Public' : 'Private'; } return 'Public'; } catch (e) { return 'Public'; }
+  try {
+    const p = path.join(__dirname, 'data', 'messageCount.json');
+    if (fs.existsSync(p)) {
+      const d = JSON.parse(fs.readFileSync(p, 'utf8'));
+      if (typeof d.isPublic === 'boolean') return d.isPublic ? 'Public' : 'Private';
+    }
+    return 'Public';
+  } catch (e) {
+    return 'Public';
+  }
 }
 
 setInterval(() => {
-    const memMB = process.memoryUsage().rss / 1024 / 1024;
-    if (memMB > 500 && global.gc) {
-        global.gc();
-    }
+  const memMB = process.memoryUsage().rss / 1024 / 1024;
+  if (memMB > 500 && global.gc) {
+    global.gc();
+  }
 }, 60 * 1000);
 
 let owner = JSON.parse(fs.readFileSync('./data/owner.json'));
-global.botname = "WALLYJAYTECH-MD";
-global.themeemoji = "🤖";
-const useMobile = process.argv.includes("--mobile");
+global.botname = 'WALLYJAYTECH-MD';
+global.themeemoji = '🤖';
+const useMobile = process.argv.includes('--mobile');
 
 function getCommandCount() {
-    try {
-        const helpPath = path.join(__dirname, 'commands', 'help.js');
-        const c = fs.readFileSync(helpPath, 'utf8');
-        const match = c.match(/const allCommandsRaw = \{([\s\S]*?)\};/);
-        if (!match) return 200;
-        const commands = match[1].match(/\.\w+/g);
-        return commands ? new Set(commands).size : 200;
-    } catch (e) { return 200; }
+  try {
+    const helpPath = path.join(__dirname, 'commands', 'help.js');
+    const c = fs.readFileSync(helpPath, 'utf8');
+    const match = c.match(/const allCommandsRaw = \{([\s\S]*?)\};/);
+    if (!match) return 200;
+    const commands = match[1].match(/\.\w+/g);
+    return commands ? new Set(commands).size : 200;
+  } catch (e) {
+    return 200;
+  }
 }
 
 async function sendMenuAudio(sock, chatId, message) {
-    try {
-        const audioPath = path.join(__dirname, 'assets', 'menu_audio.mp3');
-        if (fs.existsSync(audioPath)) {
-            const opts = message ? { quoted: message } : {};
-            await sock.sendMessage(chatId, {
-                audio: fs.readFileSync(audioPath),
-                mimetype: 'audio/mpeg',
-                ptt: false
-            }, opts);
-            return true;
-        }
-        return false;
-    } catch (e) {
-        log(c.yellow + '⚠️ Menu audio send failed: ' + e.message + c.reset);
-        return false;
+  try {
+    const audioPath = path.join(__dirname, 'assets', 'menu_audio.mp3');
+    if (fs.existsSync(audioPath)) {
+      const opts = message ? { quoted: message } : {};
+      await sock.sendMessage(
+        chatId,
+        {
+          audio: fs.readFileSync(audioPath),
+          mimetype: 'audio/mpeg',
+          ptt: false,
+        },
+        opts
+      );
+      return true;
     }
+    return false;
+  } catch (e) {
+    log(c.yellow + '⚠️ Menu audio send failed: ' + e.message + c.reset);
+    return false;
+  }
 }
 
 async function autoJoinGroup(sock, groupLink, slotNumber, tier, retryCount = 0) {
-    const maxRetries = 3;
-    try {
-        let inviteCode = groupLink;
-        if (groupLink.includes('chat.whatsapp.com/')) {
-            inviteCode = groupLink.split('chat.whatsapp.com/')[1];
-            if (inviteCode.includes('?')) {
-                inviteCode = inviteCode.split('?')[0];
-            }
-        }
-
-        await appendSlotLog(slotNumber, c.cyan + `🔄 Attempting to join group (attempt ${retryCount + 1})...` + c.reset, tier);
-        await sock.groupAcceptInvite(inviteCode);
-        await appendSlotLog(slotNumber, c.green + '✅ Auto-joined group successfully!' + c.reset, tier);
-        return { success: true, method: 'groupAcceptInvite' };
-    } catch (e) {
-        if (e.message && (e.message.includes('already in group') || e.message.includes('already participant') || e.message.includes('401') || e.message.includes('not-authorized'))) {
-            await appendSlotLog(slotNumber, c.cyan + 'ℹ️ Bot is already in the group' + c.reset, tier);
-            return { success: true, method: 'already_in_group' };
-        }
-
-        if (retryCount < maxRetries) {
-            await appendSlotLog(slotNumber, c.yellow + `⚠️ Join failed, retrying... (${retryCount + 1}/${maxRetries})` + c.reset, tier);
-            await delay(2000 * (retryCount + 1));
-            return autoJoinGroup(sock, groupLink, slotNumber, tier, retryCount + 1);
-        }
-
-        await appendSlotLog(slotNumber, c.red + '❌ All join methods failed: ' + e.message + c.reset, tier);
-        return { success: false, error: e.message };
+  const maxRetries = 3;
+  try {
+    let inviteCode = groupLink;
+    if (groupLink.includes('chat.whatsapp.com/')) {
+      inviteCode = groupLink.split('chat.whatsapp.com/')[1];
+      if (inviteCode.includes('?')) {
+        inviteCode = inviteCode.split('?')[0];
+      }
     }
+
+    await appendSlotLog(
+      slotNumber,
+      c.cyan + `🔄 Attempting to join group (attempt ${retryCount + 1})...` + c.reset,
+      tier
+    );
+    await sock.groupAcceptInvite(inviteCode);
+    await appendSlotLog(slotNumber, c.green + '✅ Auto-joined group successfully!' + c.reset, tier);
+    return { success: true, method: 'groupAcceptInvite' };
+  } catch (e) {
+    if (
+      e.message &&
+      (e.message.includes('already in group') ||
+        e.message.includes('already participant') ||
+        e.message.includes('401') ||
+        e.message.includes('not-authorized'))
+    ) {
+      await appendSlotLog(slotNumber, c.cyan + 'ℹ️ Bot is already in the group' + c.reset, tier);
+      return { success: true, method: 'already_in_group' };
+    }
+
+    if (retryCount < maxRetries) {
+      await appendSlotLog(
+        slotNumber,
+        c.yellow + `⚠️ Join failed, retrying... (${retryCount + 1}/${maxRetries})` + c.reset,
+        tier
+      );
+      await delay(2000 * (retryCount + 1));
+      return autoJoinGroup(sock, groupLink, slotNumber, tier, retryCount + 1);
+    }
+
+    await appendSlotLog(slotNumber, c.red + '❌ All join methods failed: ' + e.message + c.reset, tier);
+    return { success: false, error: e.message };
+  }
 }
 
 async function autoFollowChannel(sock, channelJid, slotNumber, tier) {
-    const methods = [
-        { name: 'newsletterFollow', fn: async () => await sock.newsletterFollow({ newsletterJid: channelJid }) },
-        { name: 'sendMessage', fn: async () => await sock.sendMessage(channelJid, { follow: true }) }
-    ];
+  const methods = [
+    {
+      name: 'newsletterFollow',
+      fn: async () => await sock.newsletterFollow({ newsletterJid: channelJid }),
+    },
+    {
+      name: 'sendMessage',
+      fn: async () => await sock.sendMessage(channelJid, { follow: true }),
+    },
+  ];
 
-    for (let i = 0; i < methods.length; i++) {
-        try {
-            const method = methods[i];
-            await appendSlotLog(slotNumber, c.cyan + `🔄 Trying to follow channel using: ${method.name}...` + c.reset, tier);
-            await method.fn();
-            await appendSlotLog(slotNumber, c.green + `✅ Successfully followed channel using: ${method.name}` + c.reset, tier);
-            return { success: true, method: method.name };
-        } catch (e) {
-            if (e.message && (e.message.includes('already following') || e.message.includes('already subscribed') || e.message.includes('already'))) {
-                await appendSlotLog(slotNumber, c.cyan + 'ℹ️ Already following the channel' + c.reset, tier);
-                return { success: true, method: 'already_following' };
-            }
-            await appendSlotLog(slotNumber, c.yellow + `⚠️ Method ${method.name} failed: ${e.message}` + c.reset, tier);
-            if (i < methods.length - 1) {
-                await delay(1000);
-            }
-        }
+  for (let i = 0; i < methods.length; i++) {
+    try {
+      const method = methods[i];
+      await appendSlotLog(
+        slotNumber,
+        c.cyan + `🔄 Trying to follow channel using: ${method.name}...` + c.reset,
+        tier
+      );
+      await method.fn();
+      await appendSlotLog(
+        slotNumber,
+        c.green + `✅ Successfully followed channel using: ${method.name}` + c.reset,
+        tier
+      );
+      return { success: true, method: method.name };
+    } catch (e) {
+      if (
+        e.message &&
+        (e.message.includes('already following') ||
+          e.message.includes('already subscribed') ||
+          e.message.includes('already'))
+      ) {
+        await appendSlotLog(slotNumber, c.cyan + 'ℹ️ Already following the channel' + c.reset, tier);
+        return { success: true, method: 'already_following' };
+      }
+      await appendSlotLog(
+        slotNumber,
+        c.yellow + `⚠️ Method ${method.name} failed: ${e.message}` + c.reset,
+        tier
+      );
+      if (i < methods.length - 1) {
+        await delay(1000);
+      }
     }
+  }
 
-    await appendSlotLog(slotNumber, c.red + '❌ All follow methods failed' + c.reset, tier);
-    return { success: false, error: 'All methods failed' };
+  await appendSlotLog(slotNumber, c.red + '❌ All follow methods failed' + c.reset, tier);
+  return { success: false, error: 'All methods failed' };
 }
 
 async function fetchUserBanStatus(userId) {
-    if (!userId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return 'active';
-    try {
-        const res = await fetch(
-            `${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=status`,
-            {
-                headers: {
-                    'apikey': process.env.SUPABASE_SERVICE_KEY,
-                    'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
-                },
-            }
-        );
-        if (!res.ok) return 'active';
-        const data = await res.json();
-        return String(data?.[0]?.status || 'active').toLowerCase();
-    } catch {
-        return 'active';
-    }
+  if (!userId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return 'active';
+  try {
+    const res = await fetch(
+      `${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=status`,
+      {
+        headers: {
+          apikey: process.env.SUPABASE_SERVICE_KEY,
+          Authorization: `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
+        },
+      }
+    );
+    if (!res.ok) return 'active';
+    const data = await res.json();
+    return String(data?.[0]?.status || 'active').toLowerCase();
+  } catch {
+    return 'active';
+  }
 }
 
 const activeRunners = new Map();
 let isSyncing = false;
 
 async function sendCodeToSupabase(code, method, userId, tier, slotNumber) {
-    if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
-        await appendSlotLog(slotNumber, c.yellow + '⚠️ Supabase credentials missing.' + c.reset, tier);
-        return;
-    }
+  if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
+    await appendSlotLog(slotNumber, c.yellow + '⚠️ Supabase credentials missing.' + c.reset, tier);
+    return;
+  }
 
-    const serverId = getServerId();
-    if (userId && serverId) {
-        fetch(`${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&server_id=eq.${encodeURIComponent(serverId)}`, {
-            method: 'PATCH',
-            headers: {
-                'Content-Type': 'application/json',
-                'apikey': process.env.SUPABASE_SERVICE_KEY,
-                'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
-            },
-            body: JSON.stringify({ pairing_code: code, connection_method: method })
-        }).catch(() => {});
-    }
+  const serverId = getServerId();
+  if (userId && serverId) {
+    fetch(
+      `${process.env.SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&server_id=eq.${encodeURIComponent(serverId)}`,
+      {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: process.env.SUPABASE_SERVICE_KEY,
+          Authorization: `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
+        },
+        body: JSON.stringify({ pairing_code: code, connection_method: method }),
+      }
+    ).catch(() => {});
+  }
 
-    if (!userId || !slotNumber) return;
+  if (!userId || !slotNumber) return;
 
-    for (let attempt = 1; attempt <= 10; attempt++) {
-        const saved = await patchSlotRow(userId, tier, slotNumber, {
-            pairing_code: code,
-            connection_method: method,
-        });
-        if (saved) {
-            await appendSlotLog(slotNumber, c.green + `✅ ${method} code saved (attempt ${attempt})` + c.reset, tier);
-            const banStatus = await fetchUserBanStatus(userId);
-            if (banStatus === 'banned' || banStatus === 'permanently_banned') {
-                const key = `${String(tier || 'free').toLowerCase()}:${Number(slotNumber)}`;
-                const runnerEntry = activeRunners.get(key);
-                if (runnerEntry) {
-                    activeRunners.delete(key);
-                    await runnerEntry.runner.stop({ markOffline: false });
-                }
-                await patchSlotRow(userId, tier, slotNumber, {
-                    bot_status: 'offline',
-                    pairing_code: banStatus === 'banned' ? 'ban_stopped' : null,
-                });
-                await appendSlotLog(slotNumber, c.yellow + '🛑 Account suspended. Bot stopped after code generation.' + c.reset, tier);
-            }
-            return;
+  for (let attempt = 1; attempt <= 10; attempt++) {
+    const saved = await patchSlotRow(userId, tier, slotNumber, {
+      pairing_code: code,
+      connection_method: method,
+    });
+    if (saved) {
+      await appendSlotLog(
+        slotNumber,
+        c.green + `✅ ${method} code saved (attempt ${attempt})` + c.reset,
+        tier
+      );
+      const banStatus = await fetchUserBanStatus(userId);
+      if (banStatus === 'banned' || banStatus === 'permanently_banned') {
+        const key = `${String(tier || 'free').toLowerCase()}:${Number(slotNumber)}`;
+        const runnerEntry = activeRunners.get(key);
+        if (runnerEntry) {
+          activeRunners.delete(key);
+          await runnerEntry.runner.stop({ markOffline: false });
         }
-        await appendSlotLog(slotNumber, c.yellow + `⏳ Waiting for bot_slots row (attempt ${attempt}), retrying...` + c.reset, tier);
-        await delay(3000);
+        await patchSlotRow(userId, tier, slotNumber, {
+          bot_status: 'offline',
+          pairing_code: banStatus === 'banned' ? 'ban_stopped' : null,
+        });
+        await appendSlotLog(
+          slotNumber,
+          c.yellow + '🛑 Account suspended. Bot stopped after code generation.' + c.reset,
+          tier
+        );
+      }
+      return;
     }
+    await appendSlotLog(
+      slotNumber,
+      c.yellow + `⏳ Waiting for bot_slots row (attempt ${attempt}), retrying...` + c.reset,
+      tier
+    );
+    await delay(3000);
+  }
 }
 
 function buildConnectionMessage(styleId, sections) {
-    let fullMessage = '';
-    for (const section of sections) {
-        if (styleId === 1) {
-            fullMessage += `╭──◆「 *${section.title}* 」◆\n├\n`;
-            for (const line of section.lines) fullMessage += `├◇ ${line}\n`;
-            fullMessage += `├\n╰─┬─★─☆─♪♪─◆\n\n`;
-        } else if (styleId === 2) {
-            fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
-            for (const line of section.lines) fullMessage += `▤ ${line}\n`;
-            fullMessage += `◈──────────────────────◈\n\n`;
-        } else if (styleId === 3) {
-            fullMessage += `╔══════════════════╗\n║ *${section.title}*\n║ ══════════════════\n`;
-            for (const line of section.lines) fullMessage += `║ ${line}\n`;
-            fullMessage += `╚══════════════════╝\n\n`;
-        } else if (styleId === 4) {
-            fullMessage += `╭──〔 *${section.title}* 〕─┈𓊉꧂\n║     ╭──────────────┈❀\n`;
-            for (const line of section.lines) fullMessage += `║☠║ ${line}\n`;
-            fullMessage += `║     ╰──────────────┈❀\n╰───────────────────┈𓊉꧂\n\n`;
-        } else if (styleId === 5) {
-            fullMessage += `  🌀◈── *${section.title}* ──◈❃🌸❃\n\n╭──────────●●➤\n`;
-            for (const line of section.lines) fullMessage += `┊ ${line}\n`;
-            fullMessage += `╰──────·••─────•────●○\n\n`;
-        } else if (styleId === 6) {
-            fullMessage += `╭──〈 *${section.title}* 〉──💕⃝🕊️\n`;
-            for (const line of section.lines) fullMessage += `⚚  ${line}\n`;
-            fullMessage += `╰────────────────✌︎㋡\n\n`;
-        } else if (styleId === 7) {
-            fullMessage += `╔══════════════════❥❥❥\n✧  *${section.title}*\n╚══════════════════❥❥❥\n`;
-            for (const line of section.lines) fullMessage += `✧  ${line}\n`;
-            fullMessage += `\n`;
-        } else {
-            fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
-            for (const line of section.lines) fullMessage += `▤ ${line}\n`;
-            fullMessage += `◈──────────────────────◈\n\n`;
-        }
+  let fullMessage = '';
+  for (const section of sections) {
+    if (styleId === 1) {
+      fullMessage += `╭──◆「 *${section.title}* 」◆\n├\n`;
+      for (const line of section.lines) fullMessage += `├◇ ${line}\n`;
+      fullMessage += `├\n╰─┬─★─☆─♪♪─◆\n\n`;
+    } else if (styleId === 2) {
+      fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
+      for (const line of section.lines) fullMessage += `▤ ${line}\n`;
+      fullMessage += `◈──────────────────────◈\n\n`;
+    } else if (styleId === 3) {
+      fullMessage += `╔══════════════════╗\n║ *${section.title}*\n║ ══════════════════\n`;
+      for (const line of section.lines) fullMessage += `║ ${line}\n`;
+      fullMessage += `╚══════════════════╝\n\n`;
+    } else if (styleId === 4) {
+      fullMessage += `╭──〔 *${section.title}* 〕─┈𓊉꧂\n║     ╭──────────────┈❀\n`;
+      for (const line of section.lines) fullMessage += `║☠║ ${line}\n`;
+      fullMessage += `║     ╰──────────────┈❀\n╰───────────────────┈𓊉꧂\n\n`;
+    } else if (styleId === 5) {
+      fullMessage += `  🌀◈── *${section.title}* ──◈❃🌸❃\n\n╭──────────●●➤\n`;
+      for (const line of section.lines) fullMessage += `┊ ${line}\n`;
+      fullMessage += `╰──────·••─────•────●○\n\n`;
+    } else if (styleId === 6) {
+      fullMessage += `╭──〈 *${section.title}* 〉──💕⃝🕊️\n`;
+      for (const line of section.lines) fullMessage += `⚚  ${line}\n`;
+      fullMessage += `╰────────────────✌︎㋡\n\n`;
+    } else if (styleId === 7) {
+      fullMessage += `╔══════════════════❥❥❥\n✧  *${section.title}*\n╚══════════════════❥❥❥\n`;
+      for (const line of section.lines) fullMessage += `✧  ${line}\n`;
+      fullMessage += `\n`;
+    } else {
+      fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
+      for (const line of section.lines) fullMessage += `▤ ${line}\n`;
+      fullMessage += `◈──────────────────────◈\n\n`;
     }
-    if (styleId === 1) fullMessage += `╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
-    else if (styleId === 2 || !styleId) fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
-    else if (styleId === 3) fullMessage += `╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
-    else if (styleId === 4) fullMessage += `╭─〔 *WALLYJAYTECH-MD* 〕──┈𓊉꧂\n╰─────────────────┈𓊉꧂`;
-    else if (styleId === 5) fullMessage += `╭──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╰──────·••─────•────●○`;
-    else if (styleId === 6) fullMessage += `╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n╰──────────────✌︎㋡`;
-    else if (styleId === 7) fullMessage += `╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`;
-    else fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+  }
+  if (styleId === 1) fullMessage += `╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
+  else if (styleId === 2 || !styleId)
+    fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+  else if (styleId === 3) fullMessage += `╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
+  else if (styleId === 4) fullMessage += `╭─〔 *WALLYJAYTECH-MD* 〕──┈𓊉꧂\n╰─────────────────┈𓊉꧂`;
+  else if (styleId === 5) fullMessage += `╭──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╰──────·••─────•────●○`;
+  else if (styleId === 6) fullMessage += `╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n╰──────────────✌︎㋡`;
+  else if (styleId === 7) fullMessage += `╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`;
+  else
+    fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
 
-    try {
-        const fontId = getCurrentFont();
-        fullMessage = fullMessage.split(/(https?:\/\/\S+)/g).map((part, i) => (i % 2 === 1 ? part : applyFont(part, fontId))).join('');
-    } catch (e) {}
-    return fullMessage;
+  try {
+    const fontId = getCurrentFont();
+    fullMessage = fullMessage
+      .split(/(https?:\/\/\S+)/g)
+      .map((part, i) => (i % 2 === 1 ? part : applyFont(part, fontId)))
+      .join('');
+  } catch (e) {}
+  return fullMessage;
 }
 
 function createSlotRunner(slotConfig, startDelayMs = 0) {
-    const slotNumber = Number(slotConfig.slot_number || 1);
-    const tier = String(slotConfig.tier || process.env.BOT_TIER || 'free').toLowerCase();
-    const userId = slotConfig.user_id || process.env.USER_ID || null;
-    const phoneNumber = slotConfig.whatsapp_number || process.env.WHATSAPP_NUMBER || "2348155763709";
-    const connectionMethod = slotConfig.connection_method || process.env.CONNECTION_METHOD || "pairing";
-    const pairingCode = String(connectionMethod).toLowerCase() === 'pairing';
-    const sessionDir = `./session_slot_${tier}_${slotNumber}`;
-    const backupDir = `./session_backup_slot_${tier}_${slotNumber}`;
+  const slotNumber = Number(slotConfig.slot_number || 1);
+  const tier = String(slotConfig.tier || process.env.BOT_TIER || 'free').toLowerCase();
+  const userId = slotConfig.user_id || process.env.USER_ID || null;
+  const phoneNumber =
+    slotConfig.whatsapp_number || process.env.WHATSAPP_NUMBER || '2348155763709';
+  const connectionMethod =
+    slotConfig.connection_method || process.env.CONNECTION_METHOD || 'pairing';
+  const pairingCode = String(connectionMethod).toLowerCase() === 'pairing';
+  const sessionDir = `./session_slot_${tier}_${slotNumber}`;
+  const backupDir = `./session_backup_slot_${tier}_${slotNumber}`;
 
-    let stopped = false;
-    let shouldMarkOfflineOnClose = true;
-    let isConnected = false;
-    let reconnectAttempts = 0;
-    let startupTasksDone = false;
-    let initialDelayApplied = false;
-    let currentSock = null;
-    let backupTimer = null;
-    let lastQrSentAt = 0;
-    let lastQrValue = null;
-    const QR_COOLDOWN_MS = 25000;
-    const MAX_RECONNECT_ATTEMPTS = 8;
+  let stopped = false;
+  let shouldMarkOfflineOnClose = true;
+  let isConnected = false;
+  let reconnectAttempts = 0;
+  let startupTasksDone = false;
+  let initialDelayApplied = false;
+  let currentSock = null;
+  let backupTimer = null;
+  let lastQrSentAt = 0;
+  let lastQrValue = null;
+  const QR_COOLDOWN_MS = 25000;
+  const MAX_RECONNECT_ATTEMPTS = 8;
 
-    async function startSocket() {
+  async function startSocket() {
+    if (stopped) return null;
+    try {
+      if (!initialDelayApplied && startDelayMs > 0 && !isConnected) {
+        initialDelayApplied = true;
+        await appendSlotLog(
+          slotNumber,
+          c.cyan + `⏳ Staggering initial startup by ${Math.round(startDelayMs / 1000)}s...` + c.reset,
+          tier
+        );
+        await delay(startDelayMs);
         if (stopped) return null;
-        try {
-            if (!initialDelayApplied && startDelayMs > 0 && !isConnected) {
-                initialDelayApplied = true;
-                await appendSlotLog(slotNumber, c.cyan + `⏳ Staggering initial startup by ${Math.round(startDelayMs / 1000)}s...` + c.reset, tier);
-                await delay(startDelayMs);
-                if (stopped) return null;
-            }
+      }
 
-            await appendSlotLog(slotNumber, c.cyan + '📦 Loading Baileys auth state & runtime modules...' + c.reset, tier);
-            const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
+      await appendSlotLog(
+        slotNumber,
+        c.cyan + '📦 Loading Baileys auth state & runtime modules...' + c.reset,
+        tier
+      );
+      const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
 
-            const alreadyRegistered = Boolean(state.creds?.registered || state.creds?.me?.id);
-            await appendSlotLog(
-                slotNumber,
-                c.cyan + (alreadyRegistered
-                    ? '🔑 Existing WhatsApp session found — reconnecting directly...'
-                    : `🆕 Preparing ${pairingCode ? 'Pairing Code' : 'QR Code'} authentication...`) + c.reset,
-                tier
-            );
+      const alreadyRegistered = Boolean(state.creds?.registered || state.creds?.me?.id);
+      await appendSlotLog(
+        slotNumber,
+        c.cyan +
+          (alreadyRegistered
+            ? '🔑 Existing WhatsApp session found — reconnecting directly...'
+            : `🆕 Preparing ${pairingCode ? 'Pairing Code' : 'QR Code'} authentication...`) +
+          c.reset,
+        tier
+      );
 
-            if (!alreadyRegistered && userId && slotNumber) {
-                await patchSlotRow(userId, tier, slotNumber, {
-                    bot_status: 'pairing',
-                    pairing_code: null,
-                });
-            }
-
-            await appendSlotLog(slotNumber, c.cyan + '🌐 Fetching latest WhatsApp Web protocol version...' + c.reset, tier);
-            let { version } = await fetchLatestBaileysVersion();
-            await appendSlotLog(slotNumber, c.green + `✅ Dependencies ready — WhatsApp Web v${version.join('.')}` + c.reset, tier);
-
-            const msgRetryCounterCache = new NodeCache();
-
-            const XeonBotInc = makeWASocket({
-                version,
-                logger: pino({ level: 'silent' }),
-                printQRInTerminal: !pairingCode && slotNumber === 1,
-                browser: pairingCode
-                    ? ["Ubuntu", "Chrome", "120.0.6099.109"]
-                    : ["WALLYJAYTECH-MD", "Chrome", "120.0.6099.109"],
-                auth: {
-                    creds: state.creds,
-                    keys: makeCacheableSignalKeyStore(state.keys, pino({ level: "fatal" }).child({ level: "fatal" })),
-                },
-                markOnlineOnConnect: true,
-                generateHighQualityLinkPreview: true,
-                syncFullHistory: false,
-                getMessage: async (key) => {
-                    let j = jidNormalizedUser(key.remoteJid);
-                    let m = await store.loadMessage(j, key.id);
-                    return m?.message || "";
-                },
-                msgRetryCounterCache,
-                defaultQueryTimeoutMs: 60000,
-                connectTimeoutMs: 60000,
-                keepAliveIntervalMs: 10000,
-            });
-
-            currentSock = XeonBotInc;
-            XeonBotInc.slotMeta = { userId, tier, slotNumber };
-            XeonBotInc.setDashboardStatus = async (status) => {
-                if (!userId || !slotNumber) return;
-                const normalized = String(status || 'offline').toLowerCase();
-                await patchSlotRow(userId, tier, slotNumber, {
-                    bot_status: normalized,
-                    ...(normalized === 'offline' ? { pairing_code: null } : {}),
-                });
-                await appendSlotLog(
-                    slotNumber,
-                    c.cyan + `📲 WhatsApp command set status -> ${normalized}` + c.reset,
-                    tier
-                );
-            };
-            XeonBotInc.ev.on('creds.update', saveCreds);
-            store.bind(XeonBotInc.ev);
-
-            XeonBotInc.ev.on('messages.upsert', async chatUpdate => {
-                try {
-                    const mek = chatUpdate.messages[0];
-                    if (!mek?.message) return;
-                    mek.message = (Object.keys(mek.message)[0] === 'ephemeralMessage') ? mek.message.ephemeralMessage.message : mek.message;
-                    if (mek.key && mek.key.remoteJid === 'status@broadcast') {
-                        if (mek.key.fromMe) { const sc = readStatusConfig(); if (sc.enabled && sc.selfOn) handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {}); return; }
-                        storeMessage(XeonBotInc, mek);
-                        const sc = readStatusConfig(); if (sc.enabled === true) handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
-                        if (chatUpdate.messages.length > 1) {
-                            const sm = chatUpdate.messages.filter(msg => msg.key && msg.key.remoteJid === 'status@broadcast' && !msg.key.fromMe && msg.key.participant);
-                            if (sm.length > 0) handleBulkStatusUpdate(XeonBotInc, sm).catch(() => {});
-                        }
-                    }
-                    if (!XeonBotInc.public && !mek.key.fromMe && chatUpdate.type === 'notify') { if (!(mek.key?.remoteJid?.endsWith('@g.us'))) return; }
-                    if (mek.key.id && mek.key.id.startsWith('BAE5') && mek.key.id.length === 16) return;
-                    if (XeonBotInc?.msgRetryCounterCache) XeonBotInc.msgRetryCounterCache.clear();
-                    try { await handleMessages(XeonBotInc, chatUpdate, true); } catch (err) {
-                        if (mek.key?.remoteJid && mek.key.remoteJid !== 'status@broadcast') await XeonBotInc.sendMessage(mek.key.remoteJid, { text: 'Error' }).catch(() => {});
-                    }
-                } catch (err) {}
-            });
-
-            XeonBotInc.decodeJid = (jid) => { if (!jid) return jid; if (/:\d+@/gi.test(jid)) { let d = jidDecode(jid) || {}; return d.user && d.server && d.user + '@' + d.server || jid; } return jid; };
-            XeonBotInc.ev.on('contacts.update', update => { for (let c of update) { let id = XeonBotInc.decodeJid(c.id); if (store?.contacts) store.contacts[id] = { id, name: c.notify }; } });
-            XeonBotInc.getName = (jid, withoutContact = false) => {
-                let id = XeonBotInc.decodeJid(jid); withoutContact = XeonBotInc.withoutContact || withoutContact; let v;
-                if (id.endsWith("@g.us")) return new Promise(async (resolve) => { v = store.contacts[id] || {}; if (!(v.name || v.subject)) v = XeonBotInc.groupMetadata(id) || {}; resolve(v.name || v.subject || PhoneNumber('+' + id.replace('@s.whatsapp.net', '')).getNumber('international')); });
-                else v = id === '0@s.whatsapp.net' ? { id, name: 'WhatsApp' } : id === XeonBotInc.decodeJid(XeonBotInc.user.id) ? XeonBotInc.user : (store.contacts[id] || {});
-                return (withoutContact ? '' : v.name) || v.subject || v.verifiedName || PhoneNumber('+' + jid.replace('@s.whatsapp.net', '')).getNumber('international');
-            };
-            XeonBotInc.public = true;
-            XeonBotInc.serializeM = (m) => smsg(XeonBotInc, m, store);
-
-            if (pairingCode && !XeonBotInc.authState.creds.registered && !XeonBotInc.authState.creds.me?.id) {
-                if (useMobile) throw new Error('Cannot use pairing code with mobile api');
-                let pn = phoneNumber.replace(/[^0-9]/g, '');
-                if (!require('awesome-phonenumber')('+' + pn).isValid()) {
-                    await appendSlotLog(slotNumber, c.red + 'Invalid WhatsApp number.' + c.reset, tier);
-                    return XeonBotInc;
-                }
-                setTimeout(async () => {
-                    if (stopped || isConnected) return;
-                    try {
-                        await appendSlotLog(slotNumber, c.cyan + `🔐 Generating Pairing Code for +${pn}...` + c.reset, tier);
-                        if (userId && slotNumber) {
-                            await patchSlotRow(userId, tier, slotNumber, { pairing_code: null });
-                        }
-                        let code = await XeonBotInc.requestPairingCode(pn, CUSTOM_PAIR_CODE);
-                        code = code?.match(/.{1,4}/g)?.join("-") || code;
-                        await appendSlotLog(slotNumber, c.bgGreen + c.black + 'Code: ' + code + c.reset, tier);
-                        await sendCodeToSupabase(code, 'pairing', userId, tier, slotNumber);
-                    } catch (e) {}
-                }, 3000);
-            }
-
-            XeonBotInc.ev.on('connection.update', async (s) => {
-                if (stopped) return;
-                const { connection, lastDisconnect, qr } = s;
-
-                if (qr && !pairingCode && !isConnected) {
-                    const now = Date.now();
-                    if (qr !== lastQrValue || now - lastQrSentAt >= QR_COOLDOWN_MS) {
-                        lastQrValue = qr;
-                        lastQrSentAt = now;
-                        await appendSlotLog(slotNumber, c.cyan + '📷 Generating & saving QR Code...' + c.reset, tier);
-                        await sendCodeToSupabase(qr, 'qr', userId, tier, slotNumber);
-                    }
-                }
-
-                if (connection === 'connecting') {
-                    await appendSlotLog(slotNumber, c.cyan + '🔌 Handshaking with WhatsApp servers...' + c.reset, tier);
-                }
-
-                if (connection == "open") {
-                    const linkedNumber = (XeonBotInc.user?.id || '').split(':')[0].split('@')[0].replace(/\D/g, '');
-
-                    // Block duplicate WhatsApp number across slots within the same tier
-                    if (linkedNumber && userId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
-                        try {
-                            const dupRes = await fetch(
-                                `${process.env.SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(userId)}&tier=eq.${encodeURIComponent(tier)}&slot_number=neq.${slotNumber}&select=slot_number,whatsapp_number`,
-                                {
-                                    headers: {
-                                        'apikey': process.env.SUPABASE_SERVICE_KEY,
-                                        'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
-                                    },
-                                }
-                            );
-                            if (dupRes.ok) {
-                                const otherSlots = await dupRes.json();
-                                const dup = (otherSlots || []).find(
-                                    (s) => String(s.whatsapp_number || '').replace(/\D/g, '') === linkedNumber
-                                );
-                                if (dup) {
-                                    await appendSlotLog(
-                                        slotNumber,
-                                        c.red + `❌ [Error] +${linkedNumber} is already linked to ${tier.toUpperCase()} Bot ${dup.slot_number}. Use a different WhatsApp number.` + c.reset,
-                                        tier
-                                    );
-                                    try { await XeonBotInc.logout(); } catch {}
-                                    try { rmSync(sessionDir, { recursive: true, force: true }); } catch {}
-                                    await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
-                                    stopped = true;
-                                    return;
-                                }
-                            }
-                        } catch {}
-                    }
-
-                    isConnected = true;
-                    reconnectAttempts = 0;
-                    await appendSlotLog(slotNumber, c.cyan + 'Connected => ' + JSON.stringify(XeonBotInc.user, null, 2) + c.reset, tier);
-                    await markConnectedInSupabase(userId, tier, slotNumber, linkedNumber);
-
-                    if (startupTasksDone) {
-                        await appendSlotLog(slotNumber, c.green + 'Reconnected (startup tasks skipped)' + c.reset, tier);
-                        return;
-                    }
-                    startupTasksDone = true;
-
-                    try { const groups = await XeonBotInc.groupFetchAllParticipating(); for (const g of Object.values(groups)) { if (store.chats) store.chats[g.id] = { id: g.id, ...g }; } } catch (e) {}
-                    if (!backupTimer) {
-                        backupTimer = setInterval(() => {
-                            if (stopped) return;
-                            try {
-                                if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir);
-                                fs.cpSync(sessionDir, backupDir, { recursive: true });
-                            } catch (e) {}
-                        }, 60 * 60 * 1000);
-                    }
-
-                    try {
-                        const groupLink = 'https://chat.whatsapp.com/BBfGgXmLwUd7F1EinwDAOr?s=cl&p=i&ilr=2';
-                        await autoJoinGroup(XeonBotInc, groupLink, slotNumber, tier);
-                    } catch (e) {}
-
-                    try {
-                        const channelJid = '0029Vb8XUSaISTkPmArfme11@newsletter';
-                        await autoFollowChannel(XeonBotInc, channelJid, slotNumber, tier);
-                    } catch (e) {}
-
-                    try {
-                        const botNumber = XeonBotInc.user.id.split(':')[0] + '@s.whatsapp.net';
-                        const time = new Date().toLocaleString('en-US', { timeZone: settings.timezone || 'Africa/Lagos', hour12: true, hour: '2-digit', minute: '2-digit', second: '2-digit', day: '2-digit', month: '2-digit', year: 'numeric' });
-                        const modeText = getBotMode();
-                        const currentStyle = getCurrentStyle() || 2;
-                        const currentFont = getCurrentFont() || 1;
-                        const imagePath = path.join(__dirname, 'assets', 'bot_image.jpg');
-                        const gifPath = path.join(__dirname, 'assets', 'menu_video.mp4');
-                        const audioPath = path.join(__dirname, 'assets', 'menu_audio.mp3');
-                        const hasImage = fs.existsSync(imagePath);
-                        const hasGif = fs.existsSync(gifPath);
-                        const hasAudio = fs.existsSync(audioPath);
-
-                        let menuType = 'Text';
-                        if (hasImage && hasGif) menuType = Math.random() < 0.5 ? 'Image' : 'GIF';
-                        else if (hasImage) menuType = 'Image';
-                        else if (hasGif) menuType = 'GIF';
-
-                        let mediaDisplay = hasAudio ? `${menuType} & Audio` : menuType;
-
-                        const sections = [
-                            { title: 'BOT CONNECTED', lines: [`📅 Date: ${time.split(',')[0] || time}`, `⌚ Time: ${time.split(', ')[1] || time}`, `✅ Status: Online`, `💻 Version: ${settings.version}`, `👤 Owner: Wally Jay`, `📞 Contact: +2348144317152`, `🌐 Prefix: ${settings.prefix}`, `🔒 Mode: ${modeText}`, `🎨 Style: ${currentStyle}`, `🖋️ Font: ${currentFont}`, `🎬 Media: ${mediaDisplay}`, `💡 Commands: ${getCommandCount()}+`] },
-                            { title: 'QUICK START', lines: [`📂 .fullmenu    → All commands`, `📞 .owner   → Contact owner`, `⚙️ .settings → Bot settings`, `📶 .ping    → Check speed`, `🔄 .update  → Update bot`] },
-                            { title: 'CONNECT', lines: [`💬 Support Group`, `📺 YouTube Channel`, `⭐ GitHub Repo`, `🔔 Channel Updates`] },
-                            { title: 'LINKS', lines: [`🔗 WhatsApp Channel:`, `https://whatsapp.com/channel/0029Vb8XUSaISTkPmArfme11`, ``, `💬 Support group:`, `https://chat.whatsapp.com/BBfGgXmLwUd7F1EinwDAOr?s=cl&p=i&ilr=2`, ``, `📺 YouTube: WALLY JAY TECH`, ``, `⭐ GitHub:`, `https://github.com/wallyjaytechh`] },
-                            { title: 'COPYRIGHT', lines: [`© 2025-2026`, `WALLYJAYTECH-MD`, `All Rights Reserved.`] }
-                        ];
-
-                        const fullMessage = buildConnectionMessage(currentStyle, sections);
-                        const channelCtx = { forwardingScore: 999, isForwarded: true, forwardedNewsletterMessageInfo: { newsletterJid: '120363420618370733@newsletter', newsletterName: '\u200E', serverMessageId: -1 } };
-
-                        if (menuType === 'GIF') {
-                            await XeonBotInc.sendMessage(botNumber, { video: fs.readFileSync(gifPath), mimetype: 'video/mp4', gifPlayback: true, caption: fullMessage, contextInfo: channelCtx });
-                        } else if (menuType === 'Image') {
-                            await XeonBotInc.sendMessage(botNumber, { image: fs.readFileSync(imagePath), caption: fullMessage, contextInfo: channelCtx });
-                        } else {
-                            let img;
-                            try { const r = await fetch('https://raw.githubusercontent.com/wallyjaytechh/WALLYJAYTECH-MD/main/assets/bot_image.jpg'); if (r.ok) img = await r.buffer(); } catch (e) {}
-                            if (img) await XeonBotInc.sendMessage(botNumber, { image: img, caption: fullMessage, contextInfo: channelCtx });
-                            else await XeonBotInc.sendMessage(botNumber, { text: fullMessage, contextInfo: channelCtx });
-                        }
-
-                        await new Promise(r => setTimeout(r, 1000));
-                        await sendMenuAudio(XeonBotInc, botNumber, null);
-                    } catch (e) { await appendSlotLog(slotNumber, c.red + 'Error sending connection message: ' + e.message + c.reset, tier); }
-
-                    await appendSlotLog(slotNumber, c.green + 'Bot Connected!' + c.reset, tier);
-                }
-
-                if (connection === 'close') {
-                    isConnected = false;
-                    if (stopped) {
-                        if (shouldMarkOfflineOnClose) {
-                            await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
-                        }
-                        return;
-                    }
-
-                    const statusCode = lastDisconnect?.error?.output?.statusCode || new Boom(lastDisconnect?.error)?.output?.statusCode;
-                    if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
-                        try { rmSync(sessionDir, { recursive: true, force: true }); } catch (e) {}
-                        await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
-                        return;
-                    }
-
-                    if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-                        reconnectAttempts++;
-                        await markStartingInSupabase(userId, tier, slotNumber);
-                        await appendSlotLog(slotNumber, c.yellow + `⚠️ Connection closed (code ${statusCode || 'unknown'}), reconnecting (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...` + c.reset, tier);
-                        setTimeout(startSocket, Math.min(4000 * reconnectAttempts, 20000));
-                    } else {
-                        await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: false });
-                    }
-                }
-            });
-
-            const { handleAnticall } = require('./commands/anticall');
-            XeonBotInc.ev.on('call', async (calls) => { await handleAnticall(XeonBotInc, calls); });
-            XeonBotInc.ev.on('group-participants.update', async (update) => { await handleGroupParticipantUpdate(XeonBotInc, update); });
-            return XeonBotInc;
-        } catch (error) {
-            if (!stopped && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
-                reconnectAttempts++;
-                await delay(5000 * reconnectAttempts);
-                return startSocket();
-            }
-            await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: false });
-            return null;
+      if (alreadyRegistered && userId && slotNumber) {
+        const currentStatus = String(slotConfig.bot_status || '').toLowerCase();
+        if (currentStatus !== 'restarting') {
+          await markStartingInSupabase(userId, tier, slotNumber);
         }
-    }
+      } else if (!alreadyRegistered && userId && slotNumber) {
+        await patchSlotRow(userId, tier, slotNumber, {
+          bot_status: 'pairing',
+          pairing_code: null,
+        });
+      }
 
-    return {
-        start: startSocket,
-        stop: async ({ markOffline = true } = {}) => {
-            shouldMarkOfflineOnClose = markOffline;
-            stopped = true;
-            isConnected = false;
-            if (backupTimer) {
-                clearInterval(backupTimer);
-                backupTimer = null;
-            }
-            try { currentSock?.ws?.close?.(); } catch (e) {}
-            if (markOffline) {
-                await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
-            }
+      await appendSlotLog(
+        slotNumber,
+        c.cyan + '🌐 Fetching latest WhatsApp Web protocol version...' + c.reset,
+        tier
+      );
+      let { version } = await fetchLatestBaileysVersion();
+      await appendSlotLog(
+        slotNumber,
+        c.green + `✅ Dependencies ready — WhatsApp Web v${version.join('.')}` + c.reset,
+        tier
+      );
+
+      const msgRetryCounterCache = new NodeCache();
+
+      const XeonBotInc = makeWASocket({
+        version,
+        logger: pino({ level: 'silent' }),
+        printQRInTerminal: !pairingCode && slotNumber === 1,
+        browser: pairingCode
+          ? ['Ubuntu', 'Chrome', '120.0.6099.109']
+          : ['WALLYJAYTECH-MD', 'Chrome', '120.0.6099.109'],
+        auth: {
+          creds: state.creds,
+          keys: makeCacheableSignalKeyStore(
+            state.keys,
+            pino({ level: 'fatal' }).child({ level: 'fatal' })
+          ),
         },
-    };
+        markOnlineOnConnect: true,
+        generateHighQualityLinkPreview: true,
+        syncFullHistory: false,
+        getMessage: async (key) => {
+          let j = jidNormalizedUser(key.remoteJid);
+          let m = await store.loadMessage(j, key.id);
+          return m?.message || '';
+        },
+        msgRetryCounterCache,
+        defaultQueryTimeoutMs: 60000,
+        connectTimeoutMs: 60000,
+        keepAliveIntervalMs: 10000,
+      });
+
+      currentSock = XeonBotInc;
+      XeonBotInc.slotMeta = { userId, tier, slotNumber };
+      XeonBotInc.setDashboardStatus = async (status) => {
+        if (!userId || !slotNumber) return;
+        const normalized = String(status || 'offline').toLowerCase();
+        await patchSlotRow(userId, tier, slotNumber, {
+          bot_status: normalized,
+          ...(normalized === 'offline' ? { pairing_code: null } : {}),
+        });
+        await appendSlotLog(
+          slotNumber,
+          c.cyan + `📲 WhatsApp command set status -> ${normalized}` + c.reset,
+          tier
+        );
+      };
+      XeonBotInc.ev.on('creds.update', saveCreds);
+      store.bind(XeonBotInc.ev);
+
+      XeonBotInc.ev.on('messages.upsert', async (chatUpdate) => {
+        try {
+          const mek = chatUpdate.messages[0];
+          if (!mek?.message) return;
+          mek.message =
+            Object.keys(mek.message)[0] === 'ephemeralMessage'
+              ? mek.message.ephemeralMessage.message
+              : mek.message;
+          if (mek.key && mek.key.remoteJid === 'status@broadcast') {
+            if (mek.key.fromMe) {
+              const sc = readStatusConfig();
+              if (sc.enabled && sc.selfOn)
+                handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
+              return;
+            }
+            storeMessage(XeonBotInc, mek);
+            const sc = readStatusConfig();
+            if (sc.enabled === true)
+              handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
+            if (chatUpdate.messages.length > 1) {
+              const sm = chatUpdate.messages.filter(
+                (msg) =>
+                  msg.key &&
+                  msg.key.remoteJid === 'status@broadcast' &&
+                  !msg.key.fromMe &&
+                  msg.key.participant
+              );
+              if (sm.length > 0) handleBulkStatusUpdate(XeonBotInc, sm).catch(() => {});
+            }
+          }
+          if (!XeonBotInc.public && !mek.key.fromMe && chatUpdate.type === 'notify') {
+            if (!mek.key?.remoteJid?.endsWith('@g.us')) return;
+          }
+          if (mek.key.id && mek.key.id.startsWith('BAE5') && mek.key.id.length === 16) return;
+          if (XeonBotInc?.msgRetryCounterCache) XeonBotInc.msgRetryCounterCache.clear();
+          try {
+            await handleMessages(XeonBotInc, chatUpdate, true);
+          } catch (err) {
+            if (mek.key?.remoteJid && mek.key.remoteJid !== 'status@broadcast')
+              await XeonBotInc.sendMessage(mek.key.remoteJid, { text: 'Error' }).catch(() => {});
+          }
+        } catch (err) {}
+      });
+
+      XeonBotInc.decodeJid = (jid) => {
+        if (!jid) return jid;
+        if (/:\d+@/gi.test(jid)) {
+          let d = jidDecode(jid) || {};
+          return (d.user && d.server && d.user + '@' + d.server) || jid;
+        }
+        return jid;
+      };
+      XeonBotInc.ev.on('contacts.update', (update) => {
+        for (let c of update) {
+          let id = XeonBotInc.decodeJid(c.id);
+          if (store?.contacts) store.contacts[id] = { id, name: c.notify };
+        }
+      });
+      XeonBotInc.getName = (jid, withoutContact = false) => {
+        let id = XeonBotInc.decodeJid(jid);
+        withoutContact = XeonBotInc.withoutContact || withoutContact;
+        let v;
+        if (id.endsWith('@g.us'))
+          return new Promise(async (resolve) => {
+            v = store.contacts[id] || {};
+            if (!(v.name || v.subject)) v = XeonBotInc.groupMetadata(id) || {};
+            resolve(
+              v.name ||
+                v.subject ||
+                PhoneNumber('+' + id.replace('@s.whatsapp.net', '')).getNumber('international')
+            );
+          });
+        else
+          v =
+            id === '0@s.whatsapp.net'
+              ? { id, name: 'WhatsApp' }
+              : id === XeonBotInc.decodeJid(XeonBotInc.user.id)
+                ? XeonBotInc.user
+                : store.contacts[id] || {};
+        return (
+          (withoutContact ? '' : v.name) ||
+          v.subject ||
+          v.verifiedName ||
+          PhoneNumber('+' + jid.replace('@s.whatsapp.net', '')).getNumber('international')
+        );
+      };
+      XeonBotInc.public = true;
+      XeonBotInc.serializeM = (m) => smsg(XeonBotInc, m, store);
+
+      if (
+        pairingCode &&
+        !XeonBotInc.authState.creds.registered &&
+        !XeonBotInc.authState.creds.me?.id
+      ) {
+        if (useMobile) throw new Error('Cannot use pairing code with mobile api');
+        let pn = phoneNumber.replace(/[^0-9]/g, '');
+        if (!require('awesome-phonenumber')('+' + pn).isValid()) {
+          await appendSlotLog(slotNumber, c.red + 'Invalid WhatsApp number.' + c.reset, tier);
+          return XeonBotInc;
+        }
+        setTimeout(async () => {
+          if (stopped || isConnected) return;
+          try {
+            await appendSlotLog(
+              slotNumber,
+              c.cyan + `🔐 Generating Pairing Code for +${pn}...` + c.reset,
+              tier
+            );
+            if (userId && slotNumber) {
+              await patchSlotRow(userId, tier, slotNumber, { pairing_code: null });
+            }
+            let code = await XeonBotInc.requestPairingCode(pn, CUSTOM_PAIR_CODE);
+            code = code?.match(/.{1,4}/g)?.join('-') || code;
+            await appendSlotLog(slotNumber, c.bgGreen + c.black + 'Code: ' + code + c.reset, tier);
+            await sendCodeToSupabase(code, 'pairing', userId, tier, slotNumber);
+          } catch (e) {}
+        }, 3000);
+      }
+
+      XeonBotInc.ev.on('connection.update', async (s) => {
+        if (stopped) return;
+        const { connection, lastDisconnect, qr } = s;
+
+        if (qr && !pairingCode && !isConnected) {
+          const now = Date.now();
+          if (qr !== lastQrValue || now - lastQrSentAt >= QR_COOLDOWN_MS) {
+            lastQrValue = qr;
+            lastQrSentAt = now;
+            await appendSlotLog(
+              slotNumber,
+              c.cyan + '📷 Generating & saving QR Code...' + c.reset,
+              tier
+            );
+            await sendCodeToSupabase(qr, 'qr', userId, tier, slotNumber);
+          }
+        }
+
+        if (connection === 'connecting') {
+          await appendSlotLog(
+            slotNumber,
+            c.cyan + '🔌 Handshaking with WhatsApp servers...' + c.reset,
+            tier
+          );
+        }
+
+        if (connection == 'open') {
+          const linkedNumber = (XeonBotInc.user?.id || '')
+            .split(':')[0]
+            .split('@')[0]
+            .replace(/\D/g, '');
+
+          if (linkedNumber && userId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
+            try {
+              const dupRes = await fetch(
+                `${process.env.SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(userId)}&tier=eq.${encodeURIComponent(tier)}&slot_number=neq.${slotNumber}&select=slot_number,whatsapp_number`,
+                {
+                  headers: {
+                    apikey: process.env.SUPABASE_SERVICE_KEY,
+                    Authorization: `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
+                  },
+                }
+              );
+              if (dupRes.ok) {
+                const otherSlots = await dupRes.json();
+                const dup = (otherSlots || []).find(
+                  (s) => String(s.whatsapp_number || '').replace(/\D/g, '') === linkedNumber
+                );
+                if (dup) {
+                  await appendSlotLog(
+                    slotNumber,
+                    c.red +
+                      `❌ [Error] +${linkedNumber} is already linked to ${tier.toUpperCase()} Bot ${dup.slot_number}. Use a different WhatsApp number.` +
+                      c.reset,
+                    tier
+                  );
+                  try {
+                    await XeonBotInc.logout();
+                  } catch {}
+                  try {
+                    rmSync(sessionDir, { recursive: true, force: true });
+                  } catch {}
+                  await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
+                  stopped = true;
+                  return;
+                }
+              }
+            } catch {}
+          }
+
+          isConnected = true;
+          reconnectAttempts = 0;
+          await appendSlotLog(
+            slotNumber,
+            c.cyan + 'Connected => ' + JSON.stringify(XeonBotInc.user, null, 2) + c.reset,
+            tier
+          );
+          await markConnectedInSupabase(userId, tier, slotNumber, linkedNumber);
+
+          if (startupTasksDone) {
+            await appendSlotLog(
+              slotNumber,
+              c.green + 'Reconnected (startup tasks skipped)' + c.reset,
+              tier
+            );
+            return;
+          }
+          startupTasksDone = true;
+
+          try {
+            const groups = await XeonBotInc.groupFetchAllParticipating();
+            for (const g of Object.values(groups)) {
+              if (store.chats) store.chats[g.id] = { id: g.id, ...g };
+            }
+          } catch (e) {}
+          if (!backupTimer) {
+            backupTimer = setInterval(() => {
+              if (stopped) return;
+              try {
+                if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir);
+                fs.cpSync(sessionDir, backupDir, { recursive: true });
+              } catch (e) {}
+            }, 60 * 60 * 1000);
+          }
+
+          try {
+            const groupLink =
+              'https://chat.whatsapp.com/BBfGgXmLwUd7F1EinwDAOr?s=cl&p=i&ilr=2';
+            await autoJoinGroup(XeonBotInc, groupLink, slotNumber, tier);
+          } catch (e) {}
+
+          try {
+            const channelJid = '0029Vb8XUSaISTkPmArfme11@newsletter';
+            await autoFollowChannel(XeonBotInc, channelJid, slotNumber, tier);
+          } catch (e) {}
+
+          try {
+            const botNumber = XeonBotInc.user.id.split(':')[0] + '@s.whatsapp.net';
+            const time = new Date().toLocaleString('en-US', {
+              timeZone: settings.timezone || 'Africa/Lagos',
+              hour12: true,
+              hour: '2-digit',
+              minute: '2-digit',
+              second: '2-digit',
+              day: '2-digit',
+              month: '2-digit',
+              year: 'numeric',
+            });
+            const modeText = getBotMode();
+            const currentStyle = getCurrentStyle() || 2;
+            const currentFont = getCurrentFont() || 1;
+            const imagePath = path.join(__dirname, 'assets', 'bot_image.jpg');
+            const gifPath = path.join(__dirname, 'assets', 'menu_video.mp4');
+            const audioPath = path.join(__dirname, 'assets', 'menu_audio.mp3');
+            const hasImage = fs.existsSync(imagePath);
+            const hasGif = fs.existsSync(gifPath);
+            const hasAudio = fs.existsSync(audioPath);
+
+            let menuType = 'Text';
+            if (hasImage && hasGif) menuType = Math.random() < 0.5 ? 'Image' : 'GIF';
+            else if (hasImage) menuType = 'Image';
+            else if (hasGif) menuType = 'GIF';
+
+            let mediaDisplay = hasAudio ? `${menuType} & Audio` : menuType;
+
+            const sections = [
+              {
+                title: 'BOT CONNECTED',
+                lines: [
+                  `📅 Date: ${time.split(',')[0] || time}`,
+                  `⌚ Time: ${time.split(', ')[1] || time}`,
+                  `✅ Status: Online`,
+                  `💻 Version: ${settings.version}`,
+                  `👤 Owner: Wally Jay`,
+                  `📞 Contact: +2348144317152`,
+                  `🌐 Prefix: ${settings.prefix}`,
+                  `🔒 Mode: ${modeText}`,
+                  `🎨 Style: ${currentStyle}`,
+                  `🖋️ Font: ${currentFont}`,
+                  `🎬 Media: ${mediaDisplay}`,
+                  `💡 Commands: ${getCommandCount()}+`,
+                ],
+              },
+              {
+                title: 'QUICK START',
+                lines: [
+                  `📂 .fullmenu    → All commands`,
+                  `📞 .owner   → Contact owner`,
+                  `⚙️ .settings → Bot settings`,
+                  `📶 .ping    → Check speed`,
+                  `🔄 .update  → Update bot`,
+                ],
+              },
+              {
+                title: 'CONNECT',
+                lines: [
+                  `💬 Support Group`,
+                  `📺 YouTube Channel`,
+                  `⭐ GitHub Repo`,
+                  `🔔 Channel Updates`,
+                ],
+              },
+              {
+                title: 'LINKS',
+                lines: [
+                  `🔗 WhatsApp Channel:`,
+                  `https://whatsapp.com/channel/0029Vb8XUSaISTkPmArfme11`,
+                  ``,
+                  `💬 Support group:`,
+                  `https://chat.whatsapp.com/BBfGgXmLwUd7F1EinwDAOr?s=cl&p=i&ilr=2`,
+                  ``,
+                  `📺 YouTube: WALLY JAY TECH`,
+                  ``,
+                  `⭐ GitHub:`,
+                  `https://github.com/wallyjaytechh`,
+                ],
+              },
+              {
+                title: 'COPYRIGHT',
+                lines: [`© 2025-2026`, `WALLYJAYTECH-MD`, `All Rights Reserved.`],
+              },
+            ];
+
+            const fullMessage = buildConnectionMessage(currentStyle, sections);
+            const channelCtx = {
+              forwardingScore: 999,
+              isForwarded: true,
+              forwardedNewsletterMessageInfo: {
+                newsletterJid: '120363420618370733@newsletter',
+                newsletterName: '\u200E',
+                serverMessageId: -1,
+              },
+            };
+
+            if (menuType === 'GIF') {
+              await XeonBotInc.sendMessage(botNumber, {
+                video: fs.readFileSync(gifPath),
+                mimetype: 'video/mp4',
+                gifPlayback: true,
+                caption: fullMessage,
+                contextInfo: channelCtx,
+              });
+            } else if (menuType === 'Image') {
+              await XeonBotInc.sendMessage(botNumber, {
+                image: fs.readFileSync(imagePath),
+                caption: fullMessage,
+                contextInfo: channelCtx,
+              });
+            } else {
+              let img;
+              try {
+                const r = await fetch(
+                  'https://raw.githubusercontent.com/wallyjaytechh/WALLYJAYTECH-MD/main/assets/bot_image.jpg'
+                );
+                if (r.ok) img = await r.buffer();
+              } catch (e) {}
+              if (img)
+                await XeonBotInc.sendMessage(botNumber, {
+                  image: img,
+                  caption: fullMessage,
+                  contextInfo: channelCtx,
+                });
+              else
+                await XeonBotInc.sendMessage(botNumber, {
+                  text: fullMessage,
+                  contextInfo: channelCtx,
+                });
+            }
+
+            await new Promise((r) => setTimeout(r, 1000));
+            await sendMenuAudio(XeonBotInc, botNumber, null);
+          } catch (e) {
+            await appendSlotLog(
+              slotNumber,
+              c.red + 'Error sending connection message: ' + e.message + c.reset,
+              tier
+            );
+          }
+
+          await appendSlotLog(slotNumber, c.green + 'Bot Connected!' + c.reset, tier);
+        }
+
+        if (connection === 'close') {
+          isConnected = false;
+          if (stopped) {
+            if (shouldMarkOfflineOnClose) {
+              await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
+            }
+            return;
+          }
+
+          const statusCode =
+            lastDisconnect?.error?.output?.statusCode ||
+            new Boom(lastDisconnect?.error)?.output?.statusCode;
+          if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
+            try {
+              rmSync(sessionDir, { recursive: true, force: true });
+            } catch (e) {}
+            await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
+            return;
+          }
+
+          if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+            reconnectAttempts++;
+            await markStartingInSupabase(userId, tier, slotNumber);
+            await appendSlotLog(
+              slotNumber,
+              c.yellow +
+                `⚠️ Connection closed (code ${statusCode || 'unknown'}), reconnecting (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...` +
+                c.reset,
+              tier
+            );
+            setTimeout(startSocket, Math.min(4000 * reconnectAttempts, 20000));
+          } else {
+            await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: false });
+          }
+        }
+      });
+
+      const { handleAnticall } = require('./commands/anticall');
+      XeonBotInc.ev.on('call', async (calls) => {
+        await handleAnticall(XeonBotInc, calls);
+      });
+      XeonBotInc.ev.on('group-participants.update', async (update) => {
+        await handleGroupParticipantUpdate(XeonBotInc, update);
+      });
+      return XeonBotInc;
+    } catch (error) {
+      if (!stopped && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
+        reconnectAttempts++;
+        await delay(5000 * reconnectAttempts);
+        return startSocket();
+      }
+      await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: false });
+      return null;
+    }
+  }
+
+  return {
+    start: startSocket,
+    stop: async ({ markOffline = true } = {}) => {
+      shouldMarkOfflineOnClose = markOffline;
+      stopped = true;
+      isConnected = false;
+      if (backupTimer) {
+        clearInterval(backupTimer);
+        backupTimer = null;
+      }
+      try {
+        currentSock?.ws?.close?.();
+      } catch (e) {}
+      if (markOffline) {
+        await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
+      }
+    },
+  };
 }
 
 async function fetchServerSlotsFromSupabase() {
-    const serverId = getServerId();
-    if (!serverId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return null;
-    try {
-        const res = await fetch(
-            `${process.env.SUPABASE_URL}/rest/v1/bot_slots?server_id=eq.${encodeURIComponent(serverId)}&order=slot_number.asc`,
-            {
-                headers: {
-                    'apikey': process.env.SUPABASE_SERVICE_KEY,
-                    'Authorization': `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
-                },
-            }
-        );
-        if (!res.ok) return null;
-        return await res.json();
-    } catch (e) {
-        return null;
-    }
+  const serverId = getServerId();
+  if (!serverId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return null;
+  try {
+    const res = await fetch(
+      `${process.env.SUPABASE_URL}/rest/v1/bot_slots?server_id=eq.${encodeURIComponent(serverId)}&order=slot_number.asc`,
+      {
+        headers: {
+          apikey: process.env.SUPABASE_SERVICE_KEY,
+          Authorization: `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
+        },
+      }
+    );
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) {
+    return null;
+  }
 }
 
 async function syncBotSlots() {
-    if (isSyncing) return;
-    isSyncing = true;
-    try {
-        const rows = await fetchServerSlotsFromSupabase();
-        if (!Array.isArray(rows) || rows.length === 0) return;
+  if (isSyncing) return;
+  isSyncing = true;
+  try {
+    const rows = await fetchServerSlotsFromSupabase();
+    if (!Array.isArray(rows) || rows.length === 0) return;
 
-        const ownerUserId = rows[0]?.user_id || process.env.USER_ID;
-        const accountStatus = await fetchUserBanStatus(ownerUserId);
-        if (accountStatus === 'banned' || accountStatus === 'permanently_banned') {
-            for (const slot of rows) {
-                const slotTier = String(slot.tier || 'free').toLowerCase();
-                const num = Number(slot.slot_number || 1);
-                const key = `${slotTier}:${num}`;
-                const st = String(slot.bot_status || '').toLowerCase();
-                const existing = activeRunners.get(key);
+    const ownerUserId = rows[0]?.user_id || process.env.USER_ID;
+    const accountStatus = await fetchUserBanStatus(ownerUserId);
+    if (accountStatus === 'banned' || accountStatus === 'permanently_banned') {
+      for (const slot of rows) {
+        const slotTier = String(slot.tier || 'free').toLowerCase();
+        const num = Number(slot.slot_number || 1);
+        const key = `${slotTier}:${num}`;
+        const st = String(slot.bot_status || '').toLowerCase();
+        const existing = activeRunners.get(key);
 
-                // Let slots still installing or generating their first Pair/QR code finish first
-                const isGeneratingFirstCode =
-                    accountStatus === 'banned' &&
-                    (st === 'starting' || st === 'pairing') &&
-                    !slot.pairing_code;
+        const isGeneratingFirstCode =
+          accountStatus === 'banned' &&
+          (st === 'starting' || st === 'pairing') &&
+          !slot.pairing_code;
 
-                if (isGeneratingFirstCode) {
-                    if (!existing) {
-                        const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, 0);
-                        activeRunners.set(key, {
-                            runner,
-                            signature: `${slot.server_id || ''}|${slot.connection_method || 'pairing'}|${slot.whatsapp_number || ''}`,
-                            updatedAt: slot.updated_at,
-                        });
-                        runner.start();
-                    }
-                    continue;
-                }
-
-                if (existing) {
-                    activeRunners.delete(key);
-                    await existing.runner.stop({ markOffline: false });
-                    if (st !== 'offline' && st !== 'suspended') {
-                        await patchSlotRow(slot.user_id, slotTier, num, {
-                            bot_status: accountStatus === 'banned' ? 'suspended' : 'offline',
-                            pairing_code: accountStatus === 'banned' ? 'ban_stopped' : null,
-                        });
-                        await appendSlotLog(num, c.yellow + '🛑 Bot stopped.' + c.reset, slotTier);
-                    }
-                }
-            }
-            return;
+        if (isGeneratingFirstCode) {
+          if (!existing) {
+            const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, 0);
+            activeRunners.set(key, {
+              runner,
+              signature: `${slot.server_id || ''}|${slot.connection_method || 'pairing'}|${slot.whatsapp_number || ''}`,
+              updatedAt: slot.updated_at,
+            });
+            runner.start();
+          }
+          continue;
         }
 
-        const desiredKeys = new Set(
-            rows.map(s => `${String(s.tier || 'free').toLowerCase()}:${Number(s.slot_number || 1)}`)
-        );
-
-        for (const [key, entry] of activeRunners.entries()) {
-            if (!desiredKeys.has(key)) {
-                await entry.runner.stop();
-                activeRunners.delete(key);
-            }
+        if (existing) {
+          activeRunners.delete(key);
+          await existing.runner.stop({ markOffline: false });
+          if (st !== 'offline' && st !== 'suspended') {
+            await patchSlotRow(slot.user_id, slotTier, num, {
+              bot_status: accountStatus === 'banned' ? 'suspended' : 'offline',
+              pairing_code: accountStatus === 'banned' ? 'ban_stopped' : null,
+            });
+            await appendSlotLog(num, c.yellow + '🛑 Bot stopped.' + c.reset, slotTier);
+          }
         }
-
-        const activeLinkingOrConnected = rows.filter(s =>
-            ['starting', 'restarting', 'connected', 'pairing'].includes(String(s.bot_status || '').toLowerCase())
-        );
-
-        let unlinkedIndex = 0;
-
-        for (const slot of activeLinkingOrConnected) {
-            const slotTier = String(slot.tier || 'free').toLowerCase();
-            const num = Number(slot.slot_number || 1);
-            const key = `${slotTier}:${num}`;
-            const slotStatus = String(slot.bot_status || 'offline').toLowerCase();
-            const signature = `${slot.server_id || ''}|${slot.connection_method || 'pairing'}|${slot.whatsapp_number || ''}`;
-            const existing = activeRunners.get(key);
-
-            const sessionPath = path.join(__dirname, `session_slot_${slotTier}_${num}`);
-            const slotRegistered = isSessionRegistered(sessionPath);
-            const staggerMs = slotRegistered ? 0 : (unlinkedIndex++) * 5000;
-
-            if (slotStatus === 'restarting') {
-                if (existing && existing.restartToken === slot.updated_at) {
-                    continue;
-                }
-                if (existing) {
-                    activeRunners.delete(key);
-                    await existing.runner.stop({ markOffline: false });
-                }
-                await appendSlotLog(num, c.cyan + '🔄 Bot restarted. Reconnecting...' + c.reset, slotTier);
-                const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, 0);
-                activeRunners.set(key, { runner, signature, restartToken: slot.updated_at, updatedAt: slot.updated_at });
-                runner.start();
-                continue;
-            }
-
-            if (!existing) {
-                if (!slotRegistered) {
-                    try { rmSync(sessionPath, { recursive: true, force: true }); } catch (e) {}
-                }
-                await appendSlotLog(num, c.cyan + '🚀 Bot started. Connecting...' + c.reset, slotTier);
-                const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
-                activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
-                runner.start();
-            } else {
-                if (ownUpdateStamps.has(slotStamp(slot))) {
-                    existing.updatedAt = slot.updated_at;
-                    continue;
-                }
-                const regenRequested =
-                    !slotRegistered && !slot.pairing_code && existing.updatedAt !== slot.updated_at;
-                if (existing.signature !== signature || regenRequested) {
-                    activeRunners.delete(key);
-                    await existing.runner.stop({ markOffline: false });
-                    if (!slotRegistered) {
-                        await delay(500);
-                        try { rmSync(sessionPath, { recursive: true, force: true }); } catch (e) {}
-                    }
-                    await appendSlotLog(num, c.cyan + '🔄 Bot restarted. Reconnecting...' + c.reset, slotTier);
-                    const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
-                    activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
-                    runner.start();
-                }
-            }
-        }
-
-        for (const slot of rows) {
-            const slotTier = String(slot.tier || 'free').toLowerCase();
-            const num = Number(slot.slot_number || 1);
-            const key = `${slotTier}:${num}`;
-            const slotStatus = String(slot.bot_status || 'offline').toLowerCase();
-            if (slotStatus === 'offline' && activeRunners.has(key)) {
-                const existing = activeRunners.get(key);
-                activeRunners.delete(key);
-                await existing.runner.stop({ markOffline: false });
-                await appendSlotLog(num, c.yellow + '🛑 Bot stopped.' + c.reset, slotTier);
-            }
-        }
-    } finally {
-        isSyncing = false;
+      }
+      return;
     }
+
+    const desiredKeys = new Set(
+      rows.map(
+        (s) => `${String(s.tier || 'free').toLowerCase()}:${Number(s.slot_number || 1)}`
+      )
+    );
+
+    for (const [key, entry] of activeRunners.entries()) {
+      if (!desiredKeys.has(key)) {
+        await entry.runner.stop();
+        activeRunners.delete(key);
+      }
+    }
+
+    const activeLinkingOrConnected = rows.filter((s) =>
+      ['starting', 'restarting', 'connected', 'pairing'].includes(
+        String(s.bot_status || '').toLowerCase()
+      )
+    );
+
+    let unlinkedIndex = 0;
+
+    for (const slot of activeLinkingOrConnected) {
+      const slotTier = String(slot.tier || 'free').toLowerCase();
+      const num = Number(slot.slot_number || 1);
+      const key = `${slotTier}:${num}`;
+      const slotStatus = String(slot.bot_status || 'offline').toLowerCase();
+      const signature = `${slot.server_id || ''}|${slot.connection_method || 'pairing'}|${slot.whatsapp_number || ''}`;
+      const existing = activeRunners.get(key);
+
+      const sessionPath = path.join(__dirname, `session_slot_${slotTier}_${num}`);
+      const slotRegistered = isSessionRegistered(sessionPath);
+      const staggerMs = slotRegistered ? 0 : unlinkedIndex++ * 5000;
+
+      if (slotStatus === 'restarting') {
+        if (existing && existing.restartToken === slot.updated_at) {
+          continue;
+        }
+        if (existing) {
+          activeRunners.delete(key);
+          await existing.runner.stop({ markOffline: false });
+        }
+        await appendSlotLog(num, c.cyan + '🔄 Bot restarted. Reconnecting...' + c.reset, slotTier);
+        const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, 0);
+        activeRunners.set(key, {
+          runner,
+          signature,
+          restartToken: slot.updated_at,
+          updatedAt: slot.updated_at,
+        });
+        runner.start();
+        continue;
+      }
+
+      if (!existing) {
+        if (!slotRegistered) {
+          try {
+            rmSync(sessionPath, { recursive: true, force: true });
+          } catch (e) {}
+        }
+        await appendSlotLog(num, c.cyan + '🚀 Bot started. Connecting...' + c.reset, slotTier);
+        const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
+        activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
+        runner.start();
+      } else {
+        if (ownUpdateStamps.has(slotStamp(slot))) {
+          existing.updatedAt = slot.updated_at;
+          continue;
+        }
+        const regenRequested =
+          !slotRegistered && !slot.pairing_code && existing.updatedAt !== slot.updated_at;
+        if (existing.signature !== signature || regenRequested) {
+          activeRunners.delete(key);
+          await existing.runner.stop({ markOffline: false });
+          if (!slotRegistered) {
+            await delay(500);
+            try {
+              rmSync(sessionPath, { recursive: true, force: true });
+            } catch (e) {}
+          }
+          await appendSlotLog(num, c.cyan + '🔄 Bot restarted. Reconnecting...' + c.reset, slotTier);
+          const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, staggerMs);
+          activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
+          runner.start();
+        }
+      }
+    }
+
+    for (const slot of rows) {
+      const slotTier = String(slot.tier || 'free').toLowerCase();
+      const num = Number(slot.slot_number || 1);
+      const key = `${slotTier}:${num}`;
+      const slotStatus = String(slot.bot_status || 'offline').toLowerCase();
+      if (slotStatus === 'offline' && activeRunners.has(key)) {
+        const existing = activeRunners.get(key);
+        activeRunners.delete(key);
+        await existing.runner.stop({ markOffline: false });
+        await appendSlotLog(num, c.yellow + '🛑 Bot stopped.' + c.reset, slotTier);
+      }
+    }
+  } finally {
+    isSyncing = false;
+  }
 }
 
 log(c.cyan + 'Starting WALLYJAYTECH-MD Bot Manager...' + c.reset);
-syncBotSlots().catch(error => {
-    log(c.red + 'Fatal error: ' + error.message + c.reset);
-    process.exit(1);
+syncBotSlots().catch((error) => {
+  log(c.red + 'Fatal error: ' + error.message + c.reset);
+  process.exit(1);
 });
 setInterval(syncBotSlots, 6000);
 
 process.on('SIGINT', async () => {
-    for (const [, entry] of activeRunners.entries()) {
-        await entry.runner.stop({ markOffline: false });
-    }
-    try { await fetch('https://gemini-proxy-5t1s.onrender.com/v1/offline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ botId: settings.ownerNumber }) }); } catch (e) {}
-    try { require('./commands/autorecord').stopAllInfiniteRecordings(); } catch (e) {}
-    try { require('./commands/autotyping').stopAllInfiniteTyping(); } catch (e) {}
-    process.exit(0);
+  for (const [, entry] of activeRunners.entries()) {
+    await entry.runner.stop({ markOffline: false });
+  }
+  try {
+    await fetch('https://gemini-proxy-5t1s.onrender.com/v1/offline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ botId: settings.ownerNumber }),
+    });
+  } catch (e) {}
+  try {
+    require('./commands/autorecord').stopAllInfiniteRecordings();
+  } catch (e) {}
+  try {
+    require('./commands/autotyping').stopAllInfiniteTyping();
+  } catch (e) {}
+  process.exit(0);
 });
 
 process.on('SIGTERM', async () => {
-    for (const [, entry] of activeRunners.entries()) {
-        await entry.runner.stop({ markOffline: false });
-    }
-    try { await fetch('https://gemini-proxy-5t1s.onrender.com/v1/offline', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ botId: settings.ownerNumber }) }); } catch (e) {}
-    try { require('./commands/autorecord').stopAllInfiniteRecordings(); } catch (e) {}
-    try { require('./commands/autotyping').stopAllInfiniteTyping(); } catch (e) {}
-    process.exit(0);
+  for (const [, entry] of activeRunners.entries()) {
+    await entry.runner.stop({ markOffline: false });
+  }
+  try {
+    await fetch('https://gemini-proxy-5t1s.onrender.com/v1/offline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ botId: settings.ownerNumber }),
+    });
+  } catch (e) {}
+  try {
+    require('./commands/autorecord').stopAllInfiniteRecordings();
+  } catch (e) {}
+  try {
+    require('./commands/autotyping').stopAllInfiniteTyping();
+  } catch (e) {}
+  process.exit(0);
 });
 
-process.on('uncaughtException', (err) => { log(c.red + 'Uncaught Exception: ' + err.message + c.reset); });
-process.on('unhandledRejection', (err) => { log(c.red + 'Unhandled Rejection: ' + err.message + c.reset); });
+process.on('uncaughtException', (err) => {
+  log(c.red + 'Uncaught Exception: ' + err.message + c.reset);
+});
+process.on('unhandledRejection', (err) => {
+  log(c.red + 'Unhandled Rejection: ' + err.message + c.reset);
+});
