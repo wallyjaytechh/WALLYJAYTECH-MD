@@ -362,9 +362,17 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
             return false;
         }
 
-        // Keep chat marked unread on your side when Blue Tick Only is selected
+        // For Blue Tick Only, wait for iOS/Android to finish processing the read receipt,
+        // then mark the exact same JID unread so iPhone doesn't drop the app-state patch.
         if (cfg.style === 'blue_tick_only' && typeof sock.chatModify === 'function') {
-            const targetJid = msg.key.remoteJidAlt || remoteJid;
+            const ts = Number(msg.messageTimestamp?.low ?? msg.messageTimestamp ?? Math.floor(Date.now() / 1000));
+            const cleanKey = {
+                remoteJid,
+                fromMe: false,
+                id: msg.key.id,
+                ...(msg.key.participant ? { participant: msg.key.participant } : {}),
+            };
+
             setTimeout(async () => {
                 try {
                     await sock.chatModify(
@@ -372,16 +380,15 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
                             markRead: false,
                             lastMessages: [
                                 {
-                                    key: msg.key,
-                                    messageTimestamp:
-                                        msg.messageTimestamp || Math.floor(Date.now() / 1000),
+                                    key: cleanKey,
+                                    messageTimestamp: ts,
                                 },
                             ],
                         },
-                        targetJid
+                        remoteJid
                     );
                 } catch (e) {}
-            }, 350);
+            }, 1500);
         }
 
         return true;
