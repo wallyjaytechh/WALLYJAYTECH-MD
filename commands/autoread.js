@@ -290,7 +290,6 @@ async function extractSenderNumber(sock, msg, remoteJid) {
         }
     }
 
-    // Attempt LID -> PN lookup if Baileys signalRepository exposes lidMapping
     for (const jid of candidates) {
         const str = String(jid);
         if (str.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
@@ -325,7 +324,6 @@ function numberMatchesList(senderNumber, list) {
 
 function matchesFilter(senderNumber, cfg) {
     if (cfg.filterType === 'include') {
-        // When Include list is empty, read all matching chats instead of blocking everything
         if (!cfg.includeNumbers.length) return true;
         return numberMatchesList(senderNumber, cfg.includeNumbers);
     }
@@ -351,25 +349,37 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
         const senderNumber = await extractSenderNumber(sock, msg, remoteJid);
         if (!matchesFilter(senderNumber, cfg)) return false;
 
-        if (cfg.style === 'viewed') {
-            if (typeof sock.readMessages === 'function') {
-                await sock.readMessages([msg.key]);
-                return true;
-            }
-        }
-
-        const participant = msg.key.participant || undefined;
-        if (typeof sock.sendReceipt === 'function') {
-            await sock.sendReceipt(remoteJid, participant, [msg.key.id], 'read');
-            return true;
-        }
-
+        // Send read receipt (gives the sender blue ticks)
         if (typeof sock.readMessages === 'function') {
             await sock.readMessages([msg.key]);
-            return true;
+        } else if (typeof sock.sendReceipt === 'function') {
+            await sock.sendReceipt(remoteJid, msg.key.participant || undefined, [msg.key.id], 'read');
+        } else {
+            return false;
         }
 
-        return false;
+        // For "Blue Tick Only", flip the chat back to unread on your phone
+        if (cfg.style === 'blue_tick_only' && typeof sock.chatModify === 'function') {
+            const targetJid = msg.key.remoteJidAlt || remoteJid;
+            setTimeout(async () => {
+                try {
+                    await sock.chatModify(
+                        {
+                            markRead: false,
+                            lastMessages: [
+                                {
+                                    key: msg.key,
+                                    messageTimestamp: msg.messageTimestamp || Math.floor(Date.now() / 1000),
+                                },
+                            ],
+                        },
+                        targetJid
+                    );
+                } catch (e) {}
+            }, 400);
+        }
+
+        return true;
     } catch (e) {
         return false;
     }
@@ -394,7 +404,6 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     const second = String(effectiveArgs[1] || '').toLowerCase().trim();
     const restArgs = effectiveArgs.slice(1);
 
-    // .autoread (no args) -> show current status + full command list
     if (!first) {
         await sock.sendMessage(
             chatId,
