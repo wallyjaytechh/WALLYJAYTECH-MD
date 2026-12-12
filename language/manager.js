@@ -11,6 +11,7 @@ function getSupabaseCreds() {
     const key = (
         process.env.SUPABASE_SERVICE_KEY ||
         process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.SUPABASE_ANON_KEY ||
         process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
         ''
     ).trim();
@@ -24,6 +25,7 @@ class LanguageManager {
         this.ownerLangFile = path.join(__dirname, '../data/owner_lang.json');
         this.lastSelectedFile = path.join(__dirname, '../data/last_lang.json');
         this.ownerNumber = String(settings.ownerNumber || '2348144317152').replace(/\D/g, '');
+        this.resolvedUserId = process.env.USER_ID || null;
         this.ensureFiles();
         this.syncFromSupabase().catch(() => {});
     }
@@ -117,9 +119,45 @@ class LanguageManager {
         fs.writeFileSync(this.userLangFile, JSON.stringify(data, null, 2));
     }
 
+    async resolveTargetUserId(userIdOverride = null) {
+        if (userIdOverride) {
+            this.resolvedUserId = userIdOverride;
+            return userIdOverride;
+        }
+        if (process.env.USER_ID) {
+            this.resolvedUserId = process.env.USER_ID;
+            return process.env.USER_ID;
+        }
+        if (this.resolvedUserId) return this.resolvedUserId;
+
+        const { url, key } = getSupabaseCreds();
+        if (!url || !key || !this.ownerNumber) return null;
+
+        try {
+            const res = await fetch(
+                `${url}/rest/v1/user_settings?phone=ilike.*${encodeURIComponent(this.ownerNumber)}*&select=user_id&limit=1`,
+                {
+                    headers: {
+                        apikey: key,
+                        Authorization: `Bearer ${key}`,
+                    },
+                }
+            );
+            if (!res.ok) return null;
+            const rows = await res.json();
+            const foundId = rows?.[0]?.user_id || null;
+            if (foundId) {
+                this.resolvedUserId = foundId;
+            }
+            return foundId;
+        } catch (e) {
+            return null;
+        }
+    }
+
     async syncFromSupabase(userIdOverride = null) {
         const { url, key } = getSupabaseCreds();
-        const userId = userIdOverride || process.env.USER_ID;
+        const userId = await this.resolveTargetUserId(userIdOverride);
         if (!url || !key || !userId) return null;
 
         try {
@@ -132,7 +170,10 @@ class LanguageManager {
                     },
                 }
             );
-            if (!res.ok) return null;
+            if (!res.ok) {
+                console.error('LanguageManager syncFromSupabase HTTP:', res.status);
+                return null;
+            }
             const rows = await res.json();
             const remoteLang = rows?.[0]?.bot_controls?.language;
             if (remoteLang && typeof remoteLang === 'string') {
@@ -140,13 +181,15 @@ class LanguageManager {
                 this.writeLocalLanguage(this.ownerNumber || userId, cleanCode, true);
                 return cleanCode;
             }
-        } catch (e) {}
+        } catch (e) {
+            console.error('LanguageManager syncFromSupabase error:', e.message);
+        }
         return null;
     }
 
     async pushToSupabase(langCode, userIdOverride = null) {
         const { url, key } = getSupabaseCreds();
-        const userId = userIdOverride || process.env.USER_ID;
+        const userId = await this.resolveTargetUserId(userIdOverride);
         if (!url || !key || !userId) return;
 
         try {
@@ -159,14 +202,17 @@ class LanguageManager {
                     },
                 }
             );
-            if (!getRes.ok) return;
+            if (!getRes.ok) {
+                console.error('LanguageManager pushToSupabase GET HTTP:', getRes.status);
+                return;
+            }
             const rows = await getRes.json();
             const existingControls =
                 rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
                     ? rows[0].bot_controls
                     : {};
 
-            await fetch(
+            const patchRes = await fetch(
                 `${url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`,
                 {
                     method: 'PATCH',
@@ -183,7 +229,12 @@ class LanguageManager {
                     }),
                 }
             );
-        } catch (e) {}
+            if (!patchRes.ok) {
+                console.error('LanguageManager pushToSupabase PATCH HTTP:', patchRes.status);
+            }
+        } catch (e) {
+            console.error('LanguageManager pushToSupabase error:', e.message);
+        }
     }
 
     getLastSelectedLanguage(userId = null) {
