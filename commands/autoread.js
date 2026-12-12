@@ -107,6 +107,10 @@ function readAutoreadConfig() {
     return { ...DEFAULT_CONFIG };
 }
 
+function isAutoreadEnabled() {
+    return Boolean(readAutoreadConfig().enabled);
+}
+
 function saveAutoreadConfig(nextConfig) {
     const normalized = normalizeAutoreadConfig(nextConfig);
     try {
@@ -255,7 +259,6 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
             }
         }
 
-        // 'blue_tick_only': send read receipt without calling sock.readMessages()
         const participant = msg.key.participant || undefined;
         if (typeof sock.sendReceipt === 'function') {
             await sock.sendReceipt(remoteJid, participant, [msg.key.id], 'read');
@@ -271,6 +274,10 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
     } catch (e) {
         return false;
     }
+}
+
+async function handleAutoread(sock, message, overrideConfig = null) {
+    return handleAutoreadMessage(sock, message, overrideConfig);
 }
 
 async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) {
@@ -381,9 +388,11 @@ module.exports = {
     DEFAULT_CONFIG,
     normalizeAutoreadConfig,
     readAutoreadConfig,
+    isAutoreadEnabled,
     saveAutoreadConfig,
     buildStyledMessage,
     formatStatusCard,
     handleAutoreadMessage,
+    handleAutoread,
     autoreadCommand,
 };
