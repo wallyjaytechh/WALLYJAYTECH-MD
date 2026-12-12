@@ -9,7 +9,7 @@ const PROTECTED = [
     'session',
     'sessions',
     'auth_info_baileys',
-    'data', 
+    'data',
     '.env',
     'baileys_store.json'
 ];
@@ -65,6 +65,14 @@ function run(cmd) {
     });
 }
 
+function readPackageJsonRaw() {
+    try {
+        return fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8');
+    } catch {
+        return '';
+    }
+}
+
 async function hasGitRepo() {
     const gitDir = path.join(process.cwd(), '.git');
     if (!fs.existsSync(gitDir)) return false;
@@ -104,9 +112,6 @@ async function updateViaGit() {
     await run('git fetch --all --prune');
     const targetRef = await resolveGitTargetRef();
     const newRevFull = (await run(`git rev-parse ${targetRef}`)).trim();
-    await run('git checkout -B main ' + targetRef).catch(async () => {
-        await run(`git reset --hard ${newRevFull}`);
-    });
     await run(`git reset --hard ${newRevFull}`);
     const newRev = newRevFull.slice(0, 7);
     return { method: 'git', oldRev, newRev, ref: targetRef };
@@ -268,14 +273,18 @@ function clearSettingsCache() {
 async function executeSharedUpdate(sock, chatId, message, zipOverride) {
     if (!global.__wjtUpdatePromise) {
         global.__wjtUpdatePromise = (async () => {
+            const pkgBefore = readPackageJsonRaw();
             backupProtected();
             try {
                 let info;
                 if (await hasGitRepo()) {
                     info = await updateViaGit();
-                    await run('npm install --no-audit --no-fund').catch(() => {});
                 } else {
                     info = await updateViaZip(sock, chatId, message, zipOverride);
+                }
+                const pkgAfter = readPackageJsonRaw();
+                if (pkgBefore && pkgAfter && pkgBefore !== pkgAfter) {
+                    await run('npm install --no-audit --no-fund --omit=dev').catch(() => {});
                 }
                 clearSettingsCache();
                 return info;
@@ -294,10 +303,10 @@ async function executeSharedUpdate(sock, chatId, message, zipOverride) {
 }
 
 async function updateCommand(sock, chatId, message, zipOverride) {
-    const senderId = message.key.participant || message.key.remoteJid;
+    const senderId = message?.key?.participant || message?.key?.remoteJid;
     const isOwner = await isOwnerOrSudo(senderId, sock, chatId);
 
-    if (!message.key.fromMe && !isOwner) {
+    if (!message?.key?.fromMe && !isOwner) {
         await sock.sendMessage(
             chatId,
             { text: 'Only bot owner or sudo can use .update' },
@@ -315,7 +324,7 @@ async function updateCommand(sock, chatId, message, zipOverride) {
 
         const info = await executeSharedUpdate(sock, chatId, message, zipOverride);
 
-        if (typeof sock.setDashboardStatus === 'function') {
+        if (typeof sock?.setDashboardStatus === 'function') {
             await sock.setDashboardStatus('restarting').catch(() => {});
         }
 
@@ -334,7 +343,7 @@ async function updateCommand(sock, chatId, message, zipOverride) {
 
         if (!global.__wjtRestartScheduled) {
             global.__wjtRestartScheduled = true;
-            setTimeout(() => process.exit(0), 2500);
+            setTimeout(() => process.exit(0), 2000);
         }
     } catch (err) {
         console.error('Update failed:', err);
