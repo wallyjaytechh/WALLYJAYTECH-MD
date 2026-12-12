@@ -120,6 +120,7 @@ function getSupabaseCredentials() {
     const key = (
         process.env.SUPABASE_SERVICE_KEY ||
         process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.SUPABASE_ANON_KEY ||
         process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
         ''
     ).trim();
@@ -227,9 +228,29 @@ function isAutoreadEnabled() {
     return Boolean(readAutoreadConfig().enabled);
 }
 
+async function resolveTargetUserId(userIdOverride = null) {
+    if (userIdOverride) {
+        activeUserId = userIdOverride;
+        return userIdOverride;
+    }
+    if (process.env.USER_ID) {
+        activeUserId = process.env.USER_ID;
+        return process.env.USER_ID;
+    }
+    if (activeUserId) return activeUserId;
+    if (langManager && typeof langManager.resolveTargetUserId === 'function') {
+        const found = await langManager.resolveTargetUserId().catch(() => null);
+        if (found) {
+            activeUserId = found;
+            return found;
+        }
+    }
+    return null;
+}
+
 async function pushAutoreadToSupabase(normalized, userIdOverride = null) {
     const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
-    const userId = userIdOverride || activeUserId || process.env.USER_ID;
+    const userId = await resolveTargetUserId(userIdOverride);
 
     if (!supabaseUrl || !supabaseKey || !userId) return;
 
@@ -243,7 +264,10 @@ async function pushAutoreadToSupabase(normalized, userIdOverride = null) {
                 },
             }
         );
-        if (!getRes.ok) return;
+        if (!getRes.ok) {
+            console.error('autoread push GET HTTP:', getRes.status);
+            return;
+        }
         const rows = await getRes.json();
         const existingControls =
             rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
@@ -257,7 +281,7 @@ async function pushAutoreadToSupabase(normalized, userIdOverride = null) {
             autoreadConfig: normalized,
         };
 
-        await fetch(
+        const patchRes = await fetch(
             `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`,
             {
                 method: 'PATCH',
@@ -269,7 +293,12 @@ async function pushAutoreadToSupabase(normalized, userIdOverride = null) {
                 body: JSON.stringify({ bot_controls: nextControls }),
             }
         );
-    } catch (e) {}
+        if (!patchRes.ok) {
+            console.error('autoread push PATCH HTTP:', patchRes.status);
+        }
+    } catch (e) {
+        console.error('autoread push error:', e.message);
+    }
 }
 
 function writeConfigDiskOnly(normalized) {
@@ -305,7 +334,7 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null, force = false) {
     lastRemoteSyncAt = now;
 
     const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
-    const userId = activeUserId || process.env.USER_ID;
+    const userId = await resolveTargetUserId(sock?.slotMeta?.userId || null);
 
     if (!supabaseUrl || !supabaseKey || !userId) {
         return localCfg;
@@ -321,7 +350,10 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null, force = false) {
                 },
             }
         );
-        if (!res.ok) return localCfg;
+        if (!res.ok) {
+            console.error('autoread sync HTTP:', res.status);
+            return localCfg;
+        }
         const rows = await res.json();
         const remoteControls = rows?.[0]?.bot_controls;
         const remoteAr = remoteControls?.autoreadConfig;
@@ -342,7 +374,9 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null, force = false) {
             }
             return normalizedRemote;
         }
-    } catch (e) {}
+    } catch (e) {
+        console.error('autoread sync error:', e.message);
+    }
 
     return localCfg;
 }
@@ -718,8 +752,8 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     if (sock?.slotMeta?.userId) {
         activeUserId = sock.slotMeta.userId;
     }
-    const uid = sock?.slotMeta?.userId || activeUserId || process.env.USER_ID || null;
-    if (langManager && typeof langManager.syncFromSupabase === 'function' && uid) {
+    const uid = await resolveTargetUserId(sock?.slotMeta?.userId || null);
+    if (langManager && typeof langManager.syncFromSupabase === 'function') {
         await langManager.syncFromSupabase(uid).catch(() => {});
     }
     const langCode = resolveActiveLang(sock, message);
