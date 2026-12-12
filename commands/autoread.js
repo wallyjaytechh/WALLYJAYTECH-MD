@@ -32,6 +32,7 @@ const DEFAULT_CONFIG = {
     allChats: true,
     groups: true,
     dms: true,
+    mode: 'all',
     filterType: 'include', // 'include' | 'exclude'
     includeMode: true,
     numberList: [],
@@ -120,6 +121,13 @@ function normalizeAutoreadConfig(raw = {}) {
         }
     }
 
+    const mode =
+        !allChats && groups && !dms
+            ? 'groups'
+            : !allChats && !groups && dms
+                ? 'dms'
+                : 'all';
+
     return {
         enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled,
         style,
@@ -127,6 +135,7 @@ function normalizeAutoreadConfig(raw = {}) {
         allChats,
         groups,
         dms,
+        mode,
         filterType,
         includeMode: filterType === 'include',
         numberList: filterType === 'include' ? includeNumbers : excludeNumbers,
@@ -332,9 +341,9 @@ function getCommandListSection() {
         lines: [
             '• .autoread on / off',
             '• .autoread bluetick / viewed',
-            '• .autoread all on / off',
-            '• .autoread groups on / off',
-            '• .autoread dms on / off',
+            '• .autoread all',
+            '• .autoread groups',
+            '• .autoread dms',
             '• .autoread +inc <num1,num2>',
             '• .autoread +exc <num1,num2>',
             '• .autoread include / exclude',
@@ -386,20 +395,20 @@ function formatNumberListCard(config, target = 'both') {
 
     if (target === 'include' || target === 'both') {
         const incLines = cfg.includeNumbers.length
-            ? cfg.includeNumbers.map((n, idx) => `${idx + 1}. +${n}`)
-            : ['Empty'];
+            ? cfg.includeNumbers.map((n, idx) => `inc ${idx + 1}: +${n}`)
+            : ['inc: None'];
         sections.push({
-            title: `INCLUDE (${cfg.includeNumbers.length})`,
+            title: `INC (${cfg.includeNumbers.length})`,
             lines: incLines,
         });
     }
 
     if (target === 'exclude' || target === 'both') {
         const excLines = cfg.excludeNumbers.length
-            ? cfg.excludeNumbers.map((n, idx) => `${idx + 1}. +${n}`)
-            : ['Empty'];
+            ? cfg.excludeNumbers.map((n, idx) => `exc ${idx + 1}: +${n}`)
+            : ['exc: None'];
         sections.push({
-            title: `EXCLUDE (${cfg.excludeNumbers.length})`,
+            title: `EXC (${cfg.excludeNumbers.length})`,
             lines: excLines,
         });
     }
@@ -439,7 +448,7 @@ async function extractSenderNumber(sock, msg, remoteJid) {
 }
 
 function matchesChatTarget(remoteJid, cfg) {
-    if (cfg.allChats) return true;
+    if (cfg.allChats || (cfg.groups && cfg.dms)) return true;
     const isGroup = String(remoteJid || '').endsWith('@g.us');
     if (isGroup) return Boolean(cfg.groups);
     return Boolean(cfg.dms);
@@ -547,13 +556,6 @@ function resolveListTarget(token) {
     return null;
 }
 
-function parseBoolToken(token) {
-    const t = String(token || '').toLowerCase().trim();
-    if (['on', 'true', '1', 'yes', 'enable'].includes(t)) return true;
-    if (['off', 'false', '0', 'no', 'disable'].includes(t)) return false;
-    return null;
-}
-
 async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) {
     if (sock?.slotMeta?.userId) {
         activeUserId = sock.slotMeta.userId;
@@ -584,11 +586,46 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         return;
     }
 
-    if (['all', 'groups', 'dms'].includes(first)) {
-        const flagKey = first === 'all' ? 'allChats' : first;
-        const parsedBool = parseBoolToken(second);
-        const nextVal = parsedBool !== null ? parsedBool : !current[flagKey];
-        const updated = saveAutoreadConfig({ ...current, [flagKey]: nextVal }, uid);
+    if (first === 'all') {
+        const updated = saveAutoreadConfig({
+            ...current,
+            allChats: true,
+            groups: true,
+            dms: true,
+            mode: 'all',
+        }, uid);
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'groups') {
+        const updated = saveAutoreadConfig({
+            ...current,
+            allChats: false,
+            groups: true,
+            dms: false,
+            mode: 'groups',
+        }, uid);
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'dms') {
+        const updated = saveAutoreadConfig({
+            ...current,
+            allChats: false,
+            groups: false,
+            dms: true,
+            mode: 'dms',
+        }, uid);
         await sock.sendMessage(
             chatId,
             { text: formatStatusCard(updated, false) },
