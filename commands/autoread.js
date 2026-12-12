@@ -8,8 +8,10 @@ const configPath = path.join(dataDir, 'autoread.json');
 const defaultConfig = {
   enabled: false,
   mode: 'all',
-  includeMode: false,
+  includeMode: true,
   numberList: [],
+  includeNumbers: [],
+  excludeNumbers: [],
 };
 
 const supabaseUrl =
@@ -28,52 +30,84 @@ function getServerId() {
   return fullUuid ? fullUuid.split('-')[0] : null;
 }
 
+function sanitizeNumberArray(arr) {
+  if (!Array.isArray(arr)) return [];
+  return Array.from(
+    new Set(
+      arr
+        .map((n) => String(n).replace(/\D/g, ''))
+        .filter((n) => n.length >= 7)
+    )
+  );
+}
+
+function normalizeConfigShape(raw = {}) {
+  const includeMode =
+    raw.filterType === 'exclude'
+      ? false
+      : raw.filterType === 'include'
+        ? true
+        : typeof raw.includeMode === 'boolean'
+          ? raw.includeMode
+          : true;
+
+  const explicitInclude = sanitizeNumberArray(raw.includeNumbers);
+  const explicitExclude = sanitizeNumberArray(raw.excludeNumbers);
+  const legacyList = sanitizeNumberArray(raw.numberList);
+
+  const includeNumbers =
+    explicitInclude.length > 0 || Array.isArray(raw.includeNumbers)
+      ? explicitInclude
+      : includeMode
+        ? legacyList
+        : [];
+
+  const excludeNumbers =
+    explicitExclude.length > 0 || Array.isArray(raw.excludeNumbers)
+      ? explicitExclude
+      : !includeMode
+        ? legacyList
+        : [];
+
+  const activeList = includeMode ? includeNumbers : excludeNumbers;
+
+  return {
+    enabled: Boolean(raw.enabled),
+    mode: ['all', 'dms', 'groups'].includes(raw.mode) ? raw.mode : 'all',
+    includeMode,
+    numberList: activeList,
+    includeNumbers,
+    excludeNumbers,
+  };
+}
+
 function initConfig() {
   try {
     if (!fs.existsSync(dataDir)) {
       fs.mkdirSync(dataDir, { recursive: true });
     }
+    const expectedHash = JSON.stringify(defaultConfig);
+
     if (!fs.existsSync(configPath)) {
       const initial = {
         ...defaultConfig,
-        _hash: JSON.stringify(defaultConfig),
+        _hash: expectedHash,
       };
       fs.writeFileSync(configPath, JSON.stringify(initial, null, 2));
       return { ...defaultConfig };
     }
 
     const raw = JSON.parse(fs.readFileSync(configPath, 'utf8'));
-    const expectedHash = JSON.stringify(defaultConfig);
+    const normalized = normalizeConfigShape(raw);
+
     if (raw._hash !== expectedHash) {
-      const migrated = {
-        ...defaultConfig,
-        ...(typeof raw.enabled === 'boolean' ? { enabled: raw.enabled } : {}),
-        ...(typeof raw.mode === 'string' ? { mode: raw.mode } : {}),
-        ...(typeof raw.includeMode === 'boolean'
-          ? { includeMode: raw.includeMode }
-          : {}),
-        ...(Array.isArray(raw.numberList) ? { numberList: raw.numberList } : {}),
-        _hash: expectedHash,
-      };
-      fs.writeFileSync(configPath, JSON.stringify(migrated, null, 2));
-      return {
-        enabled: Boolean(migrated.enabled),
-        mode: ['all', 'dms', 'groups'].includes(migrated.mode)
-          ? migrated.mode
-          : 'all',
-        includeMode: Boolean(migrated.includeMode),
-        numberList: Array.isArray(migrated.numberList)
-          ? migrated.numberList
-          : [],
-      };
+      fs.writeFileSync(
+        configPath,
+        JSON.stringify({ ...normalized, _hash: expectedHash }, null, 2)
+      );
     }
 
-    return {
-      enabled: Boolean(raw.enabled),
-      mode: ['all', 'dms', 'groups'].includes(raw.mode) ? raw.mode : 'all',
-      includeMode: Boolean(raw.includeMode),
-      numberList: Array.isArray(raw.numberList) ? raw.numberList : [],
-    };
+    return normalized;
   } catch {
     return { ...defaultConfig };
   }
@@ -144,16 +178,7 @@ async function getActiveAutoreadConfig() {
     const remote = row?.bot_controls?.autoreadConfig;
     if (!remote) return localConfig;
 
-    cachedRemoteConfig = {
-      enabled: Boolean(remote.enabled),
-      mode: ['all', 'dms', 'groups'].includes(remote.mode) ? remote.mode : 'all',
-      includeMode: Boolean(remote.includeMode),
-      numberList: Array.isArray(remote.numberList)
-        ? remote.numberList
-            .map((n) => String(n).replace(/\D/g, ''))
-            .filter((n) => n.length >= 7)
-        : [],
-    };
+    cachedRemoteConfig = normalizeConfigShape(remote);
     lastRemoteFetch = now;
     return cachedRemoteConfig;
   } catch {
@@ -162,7 +187,8 @@ async function getActiveAutoreadConfig() {
 }
 
 function isNumberAllowedByConfig(chatId, message, config) {
-  if (!Array.isArray(config.numberList) || config.numberList.length === 0) {
+  const list = config.includeMode ? config.includeNumbers : config.excludeNumbers;
+  if (!Array.isArray(list) || list.length === 0) {
     return null;
   }
 
@@ -192,7 +218,7 @@ function isNumberAllowedByConfig(chatId, message, config) {
 
   if (!phone || phone.length < 7) return null;
 
-  const found = config.numberList.some(
+  const found = list.some(
     (num) => phone === num || phone.endsWith(num) || num.endsWith(phone)
   );
 
@@ -248,18 +274,38 @@ async function autoreadCommand(sock, chatId, message, args = []) {
   const current = initConfig();
 
   if (sub === 'on' || sub === 'enable') {
-    const next = { ...current, enabled: true, _hash: JSON.stringify(defaultConfig) };
+    const next = {
+      ...current,
+      enabled: true,
+      _hash: JSON.stringify(defaultConfig),
+    };
     fs.writeFileSync(configPath, JSON.stringify(next, null, 2));
     cachedRemoteConfig = null;
-    return sock.sendMessage(chatId, { text: 'Auto-read enabled locally.' }, { quoted: message });
+    return sock.sendMessage(
+      chatId,
+      { text: 'Auto-read enabled locally.' },
+      { quoted: message }
+    );
   }
 
   if (sub === 'off' || sub === 'disable') {
-    const next = { ...current, enabled: false, _hash: JSON.stringify(defaultConfig) };
+    const next = {
+      ...current,
+      enabled: false,
+      _hash: JSON.stringify(defaultConfig),
+    };
     fs.writeFileSync(configPath, JSON.stringify(next, null, 2));
     cachedRemoteConfig = null;
-    return sock.sendMessage(chatId, { text: 'Auto-read disabled locally.' }, { quoted: message });
+    return sock.sendMessage(
+      chatId,
+      { text: 'Auto-read disabled locally.' },
+      { quoted: message }
+    );
   }
+
+  const activeList = config.includeMode
+    ? config.includeNumbers
+    : config.excludeNumbers;
 
   return sock.sendMessage(
     chatId,
@@ -269,7 +315,7 @@ async function autoreadCommand(sock, chatId, message, args = []) {
         `• Enabled: ${config.enabled ? 'ON' : 'OFF'}\n` +
         `• Mode: ${config.mode}\n` +
         `• Filter: ${config.includeMode ? 'Include' : 'Exclude'}\n` +
-        `• Numbers: ${config.numberList.length}`,
+        `• Active Numbers: ${activeList.length}`,
     },
     { quoted: message }
   );
