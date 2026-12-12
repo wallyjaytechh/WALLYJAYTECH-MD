@@ -64,18 +64,25 @@ class LanguageManager {
 
     writeLocalLanguage(userId, langCode, forceOwner = false) {
         this.ensureFiles();
+        const cleanCode = String(langCode || '').toLowerCase().trim();
+        if (!cleanCode) return;
+
         if (forceOwner || this.isOwnerId(userId)) {
             fs.writeFileSync(
                 this.ownerLangFile,
-                JSON.stringify({ language: langCode }, null, 2)
+                JSON.stringify({ language: cleanCode }, null, 2)
             );
-            return;
         }
+
         let data = {};
         if (fs.existsSync(this.userLangFile)) {
             data = JSON.parse(fs.readFileSync(this.userLangFile, 'utf8'));
         }
-        data[userId] = langCode;
+        if (userId) {
+            data[String(userId)] = cleanCode;
+            const digits = String(userId).replace(/\D/g, '');
+            if (digits) data[digits] = cleanCode;
+        }
         fs.writeFileSync(this.userLangFile, JSON.stringify(data, null, 2));
     }
 
@@ -149,9 +156,11 @@ class LanguageManager {
 
     getLastSelectedLanguage(userId = null) {
         try {
-            if (userId && !this.isOwnerId(userId) && fs.existsSync(this.userLangFile)) {
+            const digits = String(userId || '').replace(/\D/g, '');
+            if (userId && fs.existsSync(this.userLangFile)) {
                 const userMap = JSON.parse(fs.readFileSync(this.userLangFile, 'utf8'));
                 if (userMap[userId]) return userMap[userId];
+                if (digits && userMap[digits]) return userMap[digits];
             }
             if (fs.existsSync(this.ownerLangFile)) {
                 const ownerData = JSON.parse(fs.readFileSync(this.ownerLangFile, 'utf8'));
@@ -176,8 +185,9 @@ class LanguageManager {
 
     setUserLanguage(userId, langCode) {
         try {
-            this.writeLocalLanguage(userId, langCode, false);
-            if (this.isOwnerId(userId)) {
+            const isOwner = this.isOwnerId(userId);
+            this.writeLocalLanguage(userId, langCode, isOwner);
+            if (isOwner) {
                 this.pushToSupabase(langCode).catch(() => {});
             }
             return true;
