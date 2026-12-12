@@ -99,7 +99,8 @@ const { isSudo } = require('./lib/index');
 const isOwnerOrSudo = require('./lib/isOwner');
 const { sendOwnerOnlyNotice } = require('./lib/ownerAccessNotice');
 const { autoreadCommand, isAutoreadEnabled, handleAutoread } = require('./commands/autoread');
-const { getAllAutoreadCommandNames } = require('./language/autoread_lang');
+const { getAutoreadText } = require('./language/autoread_lang');
+const langManager = require('./language/manager');
 
 function normalizeCommandToken(token) {
     return String(token || '')
@@ -109,9 +110,18 @@ function normalizeCommandToken(token) {
         .trim();
 }
 
-const autoreadCommandNames = new Set(
-    getAllAutoreadCommandNames().map((name) => normalizeCommandToken(name))
-);
+function isAutoreadCommandForActiveLang(rawFirstToken, senderId) {
+    const digits = String(senderId || '').split('@')[0].split(':')[0];
+    const activeLang =
+        (typeof langManager?.getLastSelectedLanguage === 'function' &&
+            langManager.getLastSelectedLanguage(digits)) ||
+        (typeof langManager?.getUserLanguage === 'function' &&
+            langManager.getUserLanguage(digits)) ||
+        settings?.botLanguage ||
+        'en';
+    const expectedCmd = getAutoreadText(activeLang, 'cmdName');
+    return normalizeCommandToken(rawFirstToken) === normalizeCommandToken(expectedCmd);
+}
 
 // Command imports
 const {
@@ -285,7 +295,6 @@ const commandAliases = {
 
 function resolveCommand(input) {
     const cmd = normalizeCommandToken(String(input || '').replace(/^\./, ''));
-    if (autoreadCommandNames.has(cmd)) return 'autoread';
     for (const [command, aliases] of Object.entries(commandAliases)) {
         if (aliases.some((a) => normalizeCommandToken(a) === cmd)) return command;
     }
@@ -499,7 +508,7 @@ if (!isCommand) {
   // If we get here, it's a command
 const rawText = commandWithoutPrefix;
 const rawFirstToken = normalizeCommandToken(rawText.trim().split(/\s+/)[0] || '');
-const isAutoreadAlias = autoreadCommandNames.has(rawFirstToken);
+const isAutoreadAlias = isAutoreadCommandForActiveLang(rawFirstToken, senderId);
 const resolvedCommand = isAutoreadAlias ? 'autoread' : resolveCommand(rawFirstToken);
 const args = rawText.replace(/^[^\s]*\s?/, '');
 const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
@@ -1623,7 +1632,7 @@ case userMessage.startsWith('.autorecord'):
                 await autotypingCommand(sock, chatId, message);
                 commandExecuted = true;
                 break;
-            case isAutoreadAlias || userMessage.startsWith('.autoread'):
+            case isAutoreadAlias:
                 {
                     const autoreadRawArgs = rawText.replace(/^[^\s]+\s*/i, '').trim();
                     const autoreadSplit = autoreadRawArgs ? autoreadRawArgs.split(/\s+/) : [];
