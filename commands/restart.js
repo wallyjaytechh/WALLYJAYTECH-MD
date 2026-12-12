@@ -63,14 +63,14 @@ async function execute(sock, chatId, message, args = []) {
             return;
         }
 
-        if (global.__wjtRestartInProgress || global.__wjtRestartScheduled) {
+        if (global.__wjtBusy) {
             await sock.sendMessage(chatId, {
-                text: '⏳ A restart is already in progress. Please wait…'
+                text: '⏳ An update or restart is already in progress. Please wait…'
             }, { quoted: message });
             return;
         }
 
-        global.__wjtRestartInProgress = true;
+        global.__wjtBusy = 'restart';
 
         const reason = Array.isArray(args) && args.length > 0 ? args.join(' ') : 'Restart requested by owner';
         const settings = require('../settings');
@@ -105,12 +105,16 @@ async function execute(sock, chatId, message, args = []) {
             await sock.setDashboardStatus('restarting').catch(() => {});
         }
 
-        if (!global.__wjtRestartScheduled) {
-            global.__wjtRestartScheduled = true;
-            setTimeout(() => process.exit(0), 2000);
-        }
+        // Release lock after index.js syncBotSlots picks up the restarting status
+        setTimeout(() => {
+            if (global.__wjtBusy === 'restart') {
+                global.__wjtBusy = null;
+            }
+        }, 12000);
     } catch (error) {
-        global.__wjtRestartInProgress = false;
+        if (global.__wjtBusy === 'restart') {
+            global.__wjtBusy = null;
+        }
         console.error('Error in restart command:', error);
         await sock.sendMessage(chatId, {
             text: '❌ Failed to restart bot. Please restart manually.'
