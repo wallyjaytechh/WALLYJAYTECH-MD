@@ -63,6 +63,15 @@ async function execute(sock, chatId, message, args = []) {
             return;
         }
 
+        if (global.__wjtRestartInProgress || global.__wjtRestartScheduled) {
+            await sock.sendMessage(chatId, {
+                text: '⏳ A restart is already in progress. Please wait…'
+            }, { quoted: message });
+            return;
+        }
+
+        global.__wjtRestartInProgress = true;
+
         const reason = Array.isArray(args) && args.length > 0 ? args.join(' ') : 'Restart requested by owner';
         const settings = require('../settings');
         const botTime = formatBotTime();
@@ -101,6 +110,7 @@ async function execute(sock, chatId, message, args = []) {
             setTimeout(() => process.exit(0), 2000);
         }
     } catch (error) {
+        global.__wjtRestartInProgress = false;
         console.error('Error in restart command:', error);
         await sock.sendMessage(chatId, {
             text: '❌ Failed to restart bot. Please restart manually.'
