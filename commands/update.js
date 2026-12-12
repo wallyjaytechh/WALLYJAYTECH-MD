@@ -65,7 +65,31 @@ function run(cmd) {
 async function hasGitRepo() {
     const gitDir = path.join(process.cwd(), '.git');
     if (!fs.existsSync(gitDir)) return false;
-    try { await run('git --version'); return true; } catch { return false; }
+    try {
+        await run('git --version');
+        await run('git rev-parse --is-inside-work-tree');
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+async function resolveGitTargetRef() {
+    const candidates = ['origin/main', 'origin/master'];
+    for (const ref of candidates) {
+        try {
+            await run(`git rev-parse --verify ${ref}`);
+            return ref;
+        } catch {}
+    }
+    try {
+        const headBranch = (await run('git symbolic-ref --short HEAD')).trim();
+        if (headBranch) {
+            await run(`git rev-parse --verify origin/${headBranch}`);
+            return `origin/${headBranch}`;
+        }
+    } catch {}
+    throw new Error('Could not find origin/main or origin/master branch.');
 }
 
 async function updateViaGit() {
@@ -73,9 +97,13 @@ async function updateViaGit() {
     if (fs.existsSync(lockFile)) {
         try { fs.unlinkSync(lockFile); } catch {}
     }
+    const oldRev = (await run('git rev-parse --short HEAD')).trim().catch(() => 'unknown');
     await run('git fetch --all --prune');
-    const newRev = (await run('git rev-parse origin/main')).trim();
-    await run(`git reset --hard ${newRev}`);
+    const targetRef = await resolveGitTargetRef();
+    const newRevFull = (await run(`git rev-parse ${targetRef}`)).trim();
+    await run(`git reset --hard ${newRevFull}`);
+    const newRev = newRevFull.slice(0, 7);
+    return { method: 'git', oldRev, newRev, ref: targetRef };
 }
 
 function downloadFile(url, dest, visited = new Set()) {
@@ -136,7 +164,7 @@ function copyRecursive(src, dest, ignore = [], relative = '', outList = []) {
 
 async function updateViaZip(sock, chatId, message, zipOverride) {
     const zipUrl = (zipOverride || settings.updateZipUrl || process.env.UPDATE_ZIP_URL || '').trim();
-    if (!zipUrl) throw new Error('No ZIP URL configured.');
+    if (!zipUrl) throw new Error('No ZIP URL configured. Set UPDATE_ZIP_URL or settings.updateZipUrl.');
     const tmpDir = path.join(process.cwd(), 'tmp');
     if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
     const zipPath = path.join(tmpDir, 'update.zip');
@@ -145,8 +173,11 @@ async function updateViaZip(sock, chatId, message, zipOverride) {
     if (fs.existsSync(extractTo)) fs.rmSync(extractTo, { recursive: true, force: true });
     await extractZip(zipPath, extractTo);
 
-    const [root] = fs.readdirSync(extractTo).map(n => path.join(extractTo, n));
-    const srcRoot = fs.existsSync(root) && fs.lstatSync(root).isDirectory() ? root : extractTo;
+    const entries = fs.readdirSync(extractTo);
+    const [root] = entries.map(n => path.join(extractTo, n));
+    const srcRoot = entries.length === 1 && fs.existsSync(root) && fs.lstatSync(root).isDirectory()
+        ? root
+        : extractTo;
 
     const ignore = ['node_modules', '.git', 'tmp', 'tmp/', 'temp', '.update_backup', ...getProtectedList()];
     const copied = [];
@@ -173,7 +204,14 @@ async function updateViaZip(sock, chatId, message, zipOverride) {
     }
     try { fs.rmSync(extractTo, { recursive: true, force: true }); } catch {}
     try { fs.rmSync(zipPath, { force: true }); } catch {}
-    return { copiedFiles: copied };
+    return { method: 'zip', copiedFiles: copied };
+}
+
+function clearSettingsCache() {
+    try {
+        const resolved = require.resolve('../settings');
+        delete require.cache[resolved];
+    } catch {}
 }
 
 async function executeSharedUpdate(sock, chatId, message, zipOverride) {
@@ -181,21 +219,24 @@ async function executeSharedUpdate(sock, chatId, message, zipOverride) {
         global.__wjtUpdatePromise = (async () => {
             backupProtected();
             try {
+                let info;
                 if (await hasGitRepo()) {
-                    await updateViaGit();
+                    info = await updateViaGit();
                     await run('npm install --no-audit --no-fund');
                 } else {
-                    await updateViaZip(sock, chatId, message, zipOverride);
+                    info = await updateViaZip(sock, chatId, message, zipOverride);
                 }
+                clearSettingsCache();
+                return info;
             } finally {
                 restoreProtected();
+                clearSettingsCache();
             }
-            return true;
         })();
     }
 
     try {
-        await global.__wjtUpdatePromise;
+        return await global.__wjtUpdatePromise;
     } finally {
         global.__wjtUpdatePromise = null;
     }
@@ -213,13 +254,19 @@ async function updateCommand(sock, chatId, message, zipOverride) {
     try {
         await sock.sendMessage(chatId, { text: '🔄 Updating the bot, please wait…' }, { quoted: message });
 
-        await executeSharedUpdate(sock, chatId, message, zipOverride);
+        const info = await executeSharedUpdate(sock, chatId, message, zipOverride);
 
         if (typeof sock.setDashboardStatus === 'function') {
             await sock.setDashboardStatus('restarting').catch(() => {});
         }
 
-        await sock.sendMessage(chatId, { text: '✅ Update done. Restarting…' }, { quoted: message });
+        const detail = info?.method === 'git'
+            ? ` (git ${info.oldRev} → ${info.newRev})`
+            : info?.method === 'zip'
+                ? ` (zip: ${info.copiedFiles?.length || 0} files)`
+                : '';
+
+        await sock.sendMessage(chatId, { text: `✅ Update done${detail}. Restarting…` }, { quoted: message });
 
         if (!global.__wjtRestartScheduled) {
             global.__wjtRestartScheduled = true;
