@@ -349,37 +349,27 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
         const senderNumber = await extractSenderNumber(sock, msg, remoteJid);
         if (!matchesFilter(senderNumber, cfg)) return false;
 
-        // Send read receipt (gives the sender blue ticks)
-        if (typeof sock.readMessages === 'function') {
-            await sock.readMessages([msg.key]);
-        } else if (typeof sock.sendReceipt === 'function') {
-            await sock.sendReceipt(remoteJid, msg.key.participant || undefined, [msg.key.id], 'read');
-        } else {
+        // "Blue Tick Only": send 'read' receipt to sender only (no read-self, no chatModify)
+        if (cfg.style === 'blue_tick_only') {
+            if (typeof sock.sendReceipt === 'function') {
+                await sock.sendReceipt(
+                    remoteJid,
+                    msg.key.participant || undefined,
+                    [msg.key.id],
+                    'read'
+                );
+                return true;
+            }
             return false;
         }
 
-        // For "Blue Tick Only", flip the chat back to unread on your phone
-        if (cfg.style === 'blue_tick_only' && typeof sock.chatModify === 'function') {
-            const targetJid = msg.key.remoteJidAlt || remoteJid;
-            setTimeout(async () => {
-                try {
-                    await sock.chatModify(
-                        {
-                            markRead: false,
-                            lastMessages: [
-                                {
-                                    key: msg.key,
-                                    messageTimestamp: msg.messageTimestamp || Math.floor(Date.now() / 1000),
-                                },
-                            ],
-                        },
-                        targetJid
-                    );
-                } catch (e) {}
-            }, 400);
+        // "Mark as Viewed": full readMessages (blue ticks + clears unread on your phone)
+        if (typeof sock.readMessages === 'function') {
+            await sock.readMessages([msg.key]);
+            return true;
         }
 
-        return true;
+        return false;
     } catch (e) {
         return false;
     }
