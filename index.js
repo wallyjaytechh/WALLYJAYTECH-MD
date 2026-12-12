@@ -895,6 +895,9 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
 
           isConnected = true;
           reconnectAttempts = 0;
+          if (global.__wjtBusy === 'restart') {
+            global.__wjtBusy = null;
+          }
           await appendSlotLog(
             slotNumber,
             c.cyan + 'Connected => ' + JSON.stringify(XeonBotInc.user, null, 2) + c.reset,
@@ -1265,6 +1268,9 @@ async function syncBotSlots() {
         slot.bot_status = 'starting';
       }
       activeLinkingOrConnected = offlineSlots;
+      if (offlineSlots.length > 0) {
+        await delay(2500);
+      }
     }
     isInitialBoot = false;
 
@@ -1392,4 +1398,3 @@ process.on('uncaughtException', (err) => {
 process.on('unhandledRejection', (err) => {
   log(c.red + 'Unhandled Rejection: ' + err.message + c.reset);
 });
-
