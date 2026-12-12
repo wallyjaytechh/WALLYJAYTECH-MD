@@ -346,6 +346,20 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null)
     return fullMessage;
 }
 
+function formatAlreadyCard(title, statusLine, tipLine) {
+    return buildStyledMessage([
+        {
+            title: `⚠️ ${title}`,
+            lines: [
+                '━━━━━━━━━━━━━━',
+                statusLine,
+                '',
+                `💡 ${tipLine}`,
+            ],
+        },
+    ]);
+}
+
 function getCommandListSection() {
     return {
         title: 'AUTOREAD CMDS',
@@ -605,7 +619,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (current.enabled) {
             await sock.sendMessage(
                 chatId,
-                { text: 'ℹ️ Auto-Read is already On.' },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY ENABLED',
+                        '👁️ Auto-Read is already *ON*.',
+                        'Use .autoread off to disable.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -623,7 +643,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!current.enabled) {
             await sock.sendMessage(
                 chatId,
-                { text: 'ℹ️ Auto-Read is already Off.' },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY DISABLED',
+                        '👁️ Auto-Read is already *OFF*.',
+                        'Use .autoread on to enable.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -641,7 +667,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (current.enabled && current.style === 'blue_tick_only') {
             await sock.sendMessage(
                 chatId,
-                { text: 'ℹ️ Auto-Read is already set to Blue Tick Only.' },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY SET',
+                        '💙 Style is *Blue Tick Only*.',
+                        'Use .autoread viewed for normal.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -664,7 +696,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (current.enabled && current.style === 'viewed') {
             await sock.sendMessage(
                 chatId,
-                { text: 'ℹ️ Auto-Read is already set to Mark as Viewed.' },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY SET',
+                        '👁️ Style is *Mark as Viewed*.',
+                        'Use .autoread bluetick for ticks.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -692,7 +730,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             const label = nextStyle === 'blue_tick_only' ? 'Blue Tick Only' : 'Mark as Viewed';
             await sock.sendMessage(
                 chatId,
-                { text: `ℹ️ Receipt style is already ${label}.` },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY SET',
+                        `👁️ Style is already *${label}*.`,
+                        'Use .autoread status to view.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -714,7 +758,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (current.allChats && current.groups && current.dms) {
             await sock.sendMessage(
                 chatId,
-                { text: 'ℹ️ Auto-Read is already set to All Chats (Groups & DMs On).' },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY SET',
+                        '🌐 *All Chats* is already *ON*.',
+                        'Use .autoread dms or groups.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -738,7 +788,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!current.allChats && current.groups && !current.dms) {
             await sock.sendMessage(
                 chatId,
-                { text: 'ℹ️ Auto-Read is already set to Groups Only (DMs Off).' },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY SET',
+                        '👥 *Groups Only* is already *ON*.',
+                        'Use .autoread all or dms.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -762,7 +818,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!current.allChats && !current.groups && current.dms) {
             await sock.sendMessage(
                 chatId,
-                { text: 'ℹ️ Auto-Read is already set to DMs Only (Groups Off).' },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY SET',
+                        '💬 *DMs Only* is already *ON*.',
+                        'Use .autoread all or groups.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -819,7 +881,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (newNums.length === 0) {
             await sock.sendMessage(
                 chatId,
-                { text: `ℹ️ Already in Include list: ${formatNumListInline(alreadyNums)}` },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY ADDED',
+                        `➕ ${formatNumListInline(alreadyNums)} in Inc.`,
+                        'Use .autoread list inc.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -831,7 +899,11 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
 
         const suffix = alreadyNums.length
-            ? `\nℹ️ Already in Include: ${formatNumListInline(alreadyNums)}`
+            ? `\n${formatAlreadyCard(
+                'ALREADY ADDED',
+                `➕ ${formatNumListInline(alreadyNums)} in Inc.`,
+                'Skipped duplicates.'
+            )}`
             : '';
         await sock.sendMessage(
             chatId,
@@ -858,7 +930,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (newNums.length === 0) {
             await sock.sendMessage(
                 chatId,
-                { text: `ℹ️ Already in Exclude list: ${formatNumListInline(alreadyNums)}` },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY ADDED',
+                        `➖ ${formatNumListInline(alreadyNums)} in Exc.`,
+                        'Use .autoread list exc.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -870,7 +948,11 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
 
         const suffix = alreadyNums.length
-            ? `\nℹ️ Already in Exclude: ${formatNumListInline(alreadyNums)}`
+            ? `\n${formatAlreadyCard(
+                'ALREADY ADDED',
+                `➖ ${formatNumListInline(alreadyNums)} in Exc.`,
+                'Skipped duplicates.'
+            )}`
             : '';
         await sock.sendMessage(
             chatId,
@@ -889,7 +971,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             if (current.filterType === first) {
                 await sock.sendMessage(
                     chatId,
-                    { text: `ℹ️ Filter is already set to ${label}.` },
+                    {
+                        text: formatAlreadyCard(
+                            'ALREADY SET',
+                            `📋 Filter is *${label}*.`,
+                            'Use .autoread add <num>.'
+                        ),
+                    },
                     { quoted: message }
                 );
                 return;
@@ -914,7 +1002,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (current.filterType === first && newNums.length === 0) {
             await sock.sendMessage(
                 chatId,
-                { text: `ℹ️ Filter is already ${label} and ${formatNumListInline(alreadyNums)} is already in the list.` },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY ADDED',
+                        `📋 ${label}: ${formatNumListInline(alreadyNums)}`,
+                        'Number already present.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -928,7 +1022,11 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
 
         const suffix = alreadyNums.length
-            ? `\nℹ️ Already in ${label}: ${formatNumListInline(alreadyNums)}`
+            ? `\n${formatAlreadyCard(
+                'ALREADY ADDED',
+                `📋 ${label}: ${formatNumListInline(alreadyNums)}`,
+                'Skipped duplicates.'
+            )}`
             : '';
         await sock.sendMessage(
             chatId,
@@ -961,7 +1059,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (newNums.length === 0) {
             await sock.sendMessage(
                 chatId,
-                { text: `ℹ️ Already in ${label} list: ${formatNumListInline(alreadyNums)}` },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY ADDED',
+                        `📋 ${label}: ${formatNumListInline(alreadyNums)}`,
+                        'Use .autoread list.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -973,7 +1077,11 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
 
         const suffix = alreadyNums.length
-            ? `\nℹ️ Already in ${label}: ${formatNumListInline(alreadyNums)}`
+            ? `\n${formatAlreadyCard(
+                'ALREADY ADDED',
+                `📋 ${label}: ${formatNumListInline(alreadyNums)}`,
+                'Skipped duplicates.'
+            )}`
             : '';
         await sock.sendMessage(
             chatId,
@@ -1007,7 +1115,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (foundNums.length === 0) {
             await sock.sendMessage(
                 chatId,
-                { text: `ℹ️ Not found in ${label} list: ${formatNumListInline(missingNums)}` },
+                {
+                    text: formatAlreadyCard(
+                        'NOT IN LIST',
+                        `📋 ${label}: ${formatNumListInline(missingNums)}`,
+                        'Nothing to remove.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
@@ -1020,7 +1134,11 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
 
         const suffix = missingNums.length
-            ? `\nℹ️ Not in ${label}: ${formatNumListInline(missingNums)}`
+            ? `\n${formatAlreadyCard(
+                'NOT IN LIST',
+                `📋 ${label}: ${formatNumListInline(missingNums)}`,
+                'Skipped missing.'
+            )}`
             : '';
         await sock.sendMessage(
             chatId,
@@ -1039,7 +1157,13 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         if (!(current[listKey] || []).length) {
             await sock.sendMessage(
                 chatId,
-                { text: `ℹ️ ${label} list is already empty.` },
+                {
+                    text: formatAlreadyCard(
+                        'ALREADY EMPTY',
+                        `📋 ${label} list is *EMPTY*.`,
+                        'Use .autoread add <num>.'
+                    ),
+                },
                 { quoted: message }
             );
             return;
