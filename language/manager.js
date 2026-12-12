@@ -22,6 +22,7 @@ class LanguageManager {
         this.defaultLanguage = settings.botLanguage || 'en';
         this.userLangFile = path.join(__dirname, '../data/user_langs.json');
         this.ownerLangFile = path.join(__dirname, '../data/owner_lang.json');
+        this.lastSelectedFile = path.join(__dirname, '../data/last_lang.json');
         this.ownerNumber = String(settings.ownerNumber || '2348144317152').replace(/\D/g, '');
         this.ensureFiles();
         this.syncFromSupabase().catch(() => {});
@@ -29,27 +30,52 @@ class LanguageManager {
 
     ensureFiles() {
         try {
+            const dataDir = path.dirname(this.userLangFile);
+            if (!fs.existsSync(dataDir)) {
+                fs.mkdirSync(dataDir, { recursive: true });
+            }
+
             if (!fs.existsSync(this.userLangFile)) {
-                const dir = path.dirname(this.userLangFile);
-                if (!fs.existsSync(dir)) {
-                    fs.mkdirSync(dir, { recursive: true });
-                }
                 fs.writeFileSync(this.userLangFile, JSON.stringify({}, null, 2));
             }
 
             if (!fs.existsSync(this.ownerLangFile)) {
-                const dir = path.dirname(this.ownerLangFile);
-                if (!fs.existsSync(dir)) {
-                    fs.mkdirSync(dir, { recursive: true });
-                }
                 fs.writeFileSync(
                     this.ownerLangFile,
                     JSON.stringify({ language: this.defaultLanguage }, null, 2)
                 );
             }
+
+            if (!fs.existsSync(this.lastSelectedFile)) {
+                const ownerLang = this.readOwnerLangFile() || this.defaultLanguage;
+                fs.writeFileSync(
+                    this.lastSelectedFile,
+                    JSON.stringify({ language: ownerLang, updatedAt: Date.now() }, null, 2)
+                );
+            }
         } catch (e) {
             console.error('Error creating language files:', e);
         }
+    }
+
+    readOwnerLangFile() {
+        try {
+            if (fs.existsSync(this.ownerLangFile)) {
+                const data = JSON.parse(fs.readFileSync(this.ownerLangFile, 'utf8'));
+                if (data?.language) return String(data.language).toLowerCase().trim();
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    readLastSelectedFile() {
+        try {
+            if (fs.existsSync(this.lastSelectedFile)) {
+                const data = JSON.parse(fs.readFileSync(this.lastSelectedFile, 'utf8'));
+                if (data?.language) return String(data.language).toLowerCase().trim();
+            }
+        } catch (e) {}
+        return null;
     }
 
     isOwnerId(userId) {
@@ -62,12 +88,17 @@ class LanguageManager {
         );
     }
 
-    writeLocalLanguage(userId, langCode, forceOwner = false) {
+    writeLocalLanguage(userId, langCode, updateOwner = false) {
         this.ensureFiles();
         const cleanCode = String(langCode || '').toLowerCase().trim();
         if (!cleanCode) return;
 
-        if (forceOwner || this.isOwnerId(userId)) {
+        fs.writeFileSync(
+            this.lastSelectedFile,
+            JSON.stringify({ language: cleanCode, updatedAt: Date.now() }, null, 2)
+        );
+
+        if (updateOwner || this.isOwnerId(userId)) {
             fs.writeFileSync(
                 this.ownerLangFile,
                 JSON.stringify({ language: cleanCode }, null, 2)
@@ -113,7 +144,7 @@ class LanguageManager {
     }
 
     async pushToSupabase(langCode, userIdOverride = null) {
-        const { url, key } = getSupabaseCredentials();
+        const { url, key } = getSupabaseCreds();
         const userId = userIdOverride || process.env.USER_ID;
         if (!url || !key || !userId) return;
 
@@ -162,15 +193,20 @@ class LanguageManager {
                 if (userMap[userId]) return userMap[userId];
                 if (digits && userMap[digits]) return userMap[digits];
             }
-            if (fs.existsSync(this.ownerLangFile)) {
-                const ownerData = JSON.parse(fs.readFileSync(this.ownerLangFile, 'utf8'));
-                if (ownerData.language) return ownerData.language;
-            }
+
+            const lastLang = this.readLastSelectedFile();
+            if (lastLang) return lastLang;
+
+            const ownerLang = this.readOwnerLangFile();
+            if (ownerLang && ownerLang !== 'en') return ownerLang;
+
             if (fs.existsSync(this.userLangFile)) {
                 const userMap = JSON.parse(fs.readFileSync(this.userLangFile, 'utf8'));
                 const values = Object.values(userMap || {});
                 if (values.length > 0) return values[values.length - 1];
             }
+
+            if (ownerLang) return ownerLang;
         } catch (e) {}
         return this.defaultLanguage;
     }
@@ -185,11 +221,11 @@ class LanguageManager {
 
     setUserLanguage(userId, langCode) {
         try {
-            const isOwner = this.isOwnerId(userId);
-            this.writeLocalLanguage(userId, langCode, isOwner);
-            if (isOwner) {
-                this.pushToSupabase(langCode).catch(() => {});
-            }
+            const cleanCode = String(langCode || '').toLowerCase().trim();
+            if (!cleanCode) return false;
+            const isOwner = this.isOwnerId(userId) || Boolean(userId);
+            this.writeLocalLanguage(userId, cleanCode, isOwner);
+            this.pushToSupabase(cleanCode).catch(() => {});
             return true;
         } catch (e) {
             console.error('Error saving language:', e);
