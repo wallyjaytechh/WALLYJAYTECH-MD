@@ -459,10 +459,6 @@ async function updateCommand(sock, chatId, message, zipOverride) {
             { quoted: message }
         );
 
-        if (typeof sock?.setDashboardStatus === 'function') {
-            await sock.setDashboardStatus('restarting').catch(() => {});
-        }
-
         const info = await executeSharedUpdate(sock, chatId, message, zipOverride);
 
         if (typeof sock?.setDashboardStatus === 'function') {
