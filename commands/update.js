@@ -55,8 +55,11 @@ function restoreProtected() {
 
 function run(cmd) {
     return new Promise((resolve, reject) => {
-        exec(cmd, { windowsHide: true }, (err, stdout, stderr) => {
-            if (err) return reject(new Error((stderr || stdout || err.message || '').toString()));
+        exec(cmd, { windowsHide: true, maxBuffer: 10 * 1024 * 1024 }, (err, stdout, stderr) => {
+            if (err) {
+                const msg = (stderr || stdout || err.message || 'Command failed').toString().trim();
+                return reject(new Error(msg));
+            }
             resolve((stdout || '').toString());
         });
     });
@@ -89,7 +92,7 @@ async function resolveGitTargetRef() {
             return `origin/${headBranch}`;
         }
     } catch {}
-    throw new Error('Could not find origin/main or origin/master branch.');
+    throw new Error('Could not find origin/main or origin/master on remote.');
 }
 
 async function updateViaGit() {
@@ -101,6 +104,9 @@ async function updateViaGit() {
     await run('git fetch --all --prune');
     const targetRef = await resolveGitTargetRef();
     const newRevFull = (await run(`git rev-parse ${targetRef}`)).trim();
+    await run('git checkout -B main ' + targetRef).catch(async () => {
+        await run(`git reset --hard ${newRevFull}`);
+    });
     await run(`git reset --hard ${newRevFull}`);
     const newRev = newRevFull.slice(0, 7);
     return { method: 'git', oldRev, newRev, ref: targetRef };
@@ -113,37 +119,61 @@ function downloadFile(url, dest, visited = new Set()) {
             visited.add(url);
             const useHttps = url.startsWith('https://');
             const client = useHttps ? require('https') : require('http');
-            const req = client.get(url, { headers: { 'User-Agent': 'Bot-Updater', 'Accept': '*/*' } }, res => {
-                if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
-                    const location = res.headers.location;
-                    if (!location) return reject(new Error(`HTTP ${res.statusCode} without Location`));
-                    const nextUrl = new URL(location, url).toString();
-                    res.resume();
-                    return downloadFile(nextUrl, dest, visited).then(resolve).catch(reject);
+            const req = client.get(
+                url,
+                { headers: { 'User-Agent': 'Bot-Updater', Accept: '*/*' } },
+                (res) => {
+                    if ([301, 302, 303, 307, 308].includes(res.statusCode)) {
+                        const location = res.headers.location;
+                        if (!location) {
+                            return reject(new Error(`HTTP ${res.statusCode} without Location`));
+                        }
+                        const nextUrl = new URL(location, url).toString();
+                        res.resume();
+                        return downloadFile(nextUrl, dest, visited).then(resolve).catch(reject);
+                    }
+                    if (res.statusCode !== 200) return reject(new Error(`HTTP ${res.statusCode}`));
+                    const file = fs.createWriteStream(dest);
+                    res.pipe(file);
+                    file.on('finish', () => file.close(resolve));
+                    file.on('error', (err) => {
+                        try { file.close(() => {}); } catch {}
+                        fs.unlink(dest, () => reject(err));
+                    });
                 }
-                if (res.statusCode !== 200) return reject(new Error(`HTTP ${res.statusCode}`));
-                const file = fs.createWriteStream(dest);
-                res.pipe(file);
-                file.on('finish', () => file.close(resolve));
-                file.on('error', err => {
-                    try { file.close(() => {}); } catch {}
-                    fs.unlink(dest, () => reject(err));
-                });
+            );
+            req.on('error', (err) => {
+                fs.unlink(dest, () => reject(err));
             });
-            req.on('error', err => { fs.unlink(dest, () => reject(err)); });
-        } catch (e) { reject(e); }
+        } catch (e) {
+            reject(e);
+        }
     });
 }
 
 async function extractZip(zipPath, outDir) {
     if (process.platform === 'win32') {
-        await run(`powershell -NoProfile -Command "Expand-Archive -Path '${zipPath}' -DestinationPath '${outDir.replace(/\\/g, '/')}' -Force"`);
+        await run(
+            `powershell -NoProfile -Command "Expand-Archive -Path '${zipPath}' -DestinationPath '${outDir.replace(/\\/g, '/')}' -Force"`
+        );
         return;
     }
-    try { await run('command -v unzip'); await run(`unzip -o '${zipPath}' -d '${outDir}'`); return; } catch {}
-    try { await run('command -v 7z'); await run(`7z x -y '${zipPath}' -o'${outDir}'`); return; } catch {}
-    try { await run('busybox unzip -h'); await run(`busybox unzip -o '${zipPath}' -d '${outDir}'`); return; } catch {}
-    throw new Error("No system unzip tool found.");
+    try {
+        await run('command -v unzip');
+        await run(`unzip -o '${zipPath}' -d '${outDir}'`);
+        return;
+    } catch {}
+    try {
+        await run('command -v 7z');
+        await run(`7z x -y '${zipPath}' -o'${outDir}'`);
+        return;
+    } catch {}
+    try {
+        await run('busybox unzip -h');
+        await run(`busybox unzip -o '${zipPath}' -d '${outDir}'`);
+        return;
+    } catch {}
+    throw new Error('No system unzip tool found.');
 }
 
 function copyRecursive(src, dest, ignore = [], relative = '', outList = []) {
@@ -163,32 +193,52 @@ function copyRecursive(src, dest, ignore = [], relative = '', outList = []) {
 }
 
 async function updateViaZip(sock, chatId, message, zipOverride) {
-    const zipUrl = (zipOverride || settings.updateZipUrl || process.env.UPDATE_ZIP_URL || '').trim();
-    if (!zipUrl) throw new Error('No ZIP URL configured. Set UPDATE_ZIP_URL or settings.updateZipUrl.');
+    const zipUrl = (
+        zipOverride ||
+        settings.updateZipUrl ||
+        process.env.UPDATE_ZIP_URL ||
+        'https://github.com/wallyjaytechh/WALLYJAYTECH-MD/archive/refs/heads/main.zip'
+    ).trim();
+    if (!zipUrl) throw new Error('No ZIP URL configured.');
+
     const tmpDir = path.join(process.cwd(), 'tmp');
     if (!fs.existsSync(tmpDir)) fs.mkdirSync(tmpDir, { recursive: true });
     const zipPath = path.join(tmpDir, 'update.zip');
     await downloadFile(zipUrl, zipPath);
+
     const extractTo = path.join(tmpDir, 'update_extract');
     if (fs.existsSync(extractTo)) fs.rmSync(extractTo, { recursive: true, force: true });
     await extractZip(zipPath, extractTo);
 
     const entries = fs.readdirSync(extractTo);
-    const [root] = entries.map(n => path.join(extractTo, n));
-    const srcRoot = entries.length === 1 && fs.existsSync(root) && fs.lstatSync(root).isDirectory()
-        ? root
-        : extractTo;
+    const [root] = entries.map((n) => path.join(extractTo, n));
+    const srcRoot =
+        entries.length === 1 && fs.existsSync(root) && fs.lstatSync(root).isDirectory()
+            ? root
+            : extractTo;
 
-    const ignore = ['node_modules', '.git', 'tmp', 'tmp/', 'temp', '.update_backup', ...getProtectedList()];
+    const ignore = [
+        'node_modules',
+        '.git',
+        'tmp',
+        'tmp/',
+        'temp',
+        '.update_backup',
+        ...getProtectedList(),
+    ];
     const copied = [];
     let preservedOwner = null;
     let preservedBotOwner = null;
     try {
         const currentSettings = require('../settings');
-        preservedOwner = currentSettings && currentSettings.ownerNumber ? String(currentSettings.ownerNumber) : null;
-        preservedBotOwner = currentSettings && currentSettings.botOwner ? String(currentSettings.botOwner) : null;
+        preservedOwner =
+            currentSettings && currentSettings.ownerNumber ? String(currentSettings.ownerNumber) : null;
+        preservedBotOwner =
+            currentSettings && currentSettings.botOwner ? String(currentSettings.botOwner) : null;
     } catch {}
+
     copyRecursive(srcRoot, process.cwd(), ignore, '', copied);
+
     if (preservedOwner) {
         try {
             const settingsPath = path.join(process.cwd(), 'settings.js');
@@ -202,6 +252,7 @@ async function updateViaZip(sock, chatId, message, zipOverride) {
             }
         } catch {}
     }
+
     try { fs.rmSync(extractTo, { recursive: true, force: true }); } catch {}
     try { fs.rmSync(zipPath, { force: true }); } catch {}
     return { method: 'zip', copiedFiles: copied };
@@ -222,7 +273,7 @@ async function executeSharedUpdate(sock, chatId, message, zipOverride) {
                 let info;
                 if (await hasGitRepo()) {
                     info = await updateViaGit();
-                    await run('npm install --no-audit --no-fund');
+                    await run('npm install --no-audit --no-fund').catch(() => {});
                 } else {
                     info = await updateViaZip(sock, chatId, message, zipOverride);
                 }
@@ -247,12 +298,20 @@ async function updateCommand(sock, chatId, message, zipOverride) {
     const isOwner = await isOwnerOrSudo(senderId, sock, chatId);
 
     if (!message.key.fromMe && !isOwner) {
-        await sock.sendMessage(chatId, { text: 'Only bot owner or sudo can use .update' }, { quoted: message });
+        await sock.sendMessage(
+            chatId,
+            { text: 'Only bot owner or sudo can use .update' },
+            { quoted: message }
+        );
         return;
     }
 
     try {
-        await sock.sendMessage(chatId, { text: '🔄 Updating the bot, please wait…' }, { quoted: message });
+        await sock.sendMessage(
+            chatId,
+            { text: '🔄 Updating the bot, please wait…' },
+            { quoted: message }
+        );
 
         const info = await executeSharedUpdate(sock, chatId, message, zipOverride);
 
@@ -260,13 +319,18 @@ async function updateCommand(sock, chatId, message, zipOverride) {
             await sock.setDashboardStatus('restarting').catch(() => {});
         }
 
-        const detail = info?.method === 'git'
-            ? ` (git ${info.oldRev} → ${info.newRev})`
-            : info?.method === 'zip'
-                ? ` (zip: ${info.copiedFiles?.length || 0} files)`
-                : '';
+        const detail =
+            info?.method === 'git'
+                ? ` (git ${info.oldRev} → ${info.newRev})`
+                : info?.method === 'zip'
+                    ? ` (zip: ${info.copiedFiles?.length || 0} files)`
+                    : '';
 
-        await sock.sendMessage(chatId, { text: `✅ Update done${detail}. Restarting…` }, { quoted: message });
+        await sock.sendMessage(
+            chatId,
+            { text: `✅ Update done${detail}. Restarting…` },
+            { quoted: message }
+        );
 
         if (!global.__wjtRestartScheduled) {
             global.__wjtRestartScheduled = true;
@@ -274,7 +338,11 @@ async function updateCommand(sock, chatId, message, zipOverride) {
         }
     } catch (err) {
         console.error('Update failed:', err);
-        await sock.sendMessage(chatId, { text: `❌ Update failed:\n${String(err.message || err)}` }, { quoted: message });
+        await sock.sendMessage(
+            chatId,
+            { text: `❌ Update failed:\n${String(err.message || err)}` },
+            { quoted: message }
+        );
     }
 }
 
