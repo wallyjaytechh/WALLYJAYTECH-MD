@@ -582,6 +582,24 @@ async function resolveTargetChatJid(sock, chatId, message) {
     return target;
 }
 
+async function sendPresenceToTargets(sock, jids, state) {
+    for (const jid of jids) {
+        try {
+            await sock.sendPresenceUpdate(state, jid);
+        } catch (e) {}
+    }
+}
+
+function getPresenceTargets(targetChatId, message) {
+    const set = new Set();
+    if (targetChatId) set.add(String(targetChatId).trim());
+    const rawRemote = message?.key?.remoteJid;
+    if (rawRemote && rawRemote !== 'status@broadcast' && !String(rawRemote).endsWith('@g.us')) {
+        set.add(String(rawRemote).trim());
+    }
+    return Array.from(set);
+}
+
 function stopInfiniteTyping(chatId) {
     const session = activeInfiniteTypingSessions.get(chatId);
     if (session && session.intervalId) {
@@ -602,18 +620,21 @@ function stopAllInfiniteTyping() {
     return count;
 }
 
-async function startInfiniteTyping(sock, chatId) {
+async function startInfiniteTyping(sock, chatId, message = null) {
     stopInfiniteTyping(chatId);
+    const targets = getPresenceTargets(chatId, message);
     try {
-        await sock.presenceSubscribe(chatId);
+        for (const jid of targets) {
+            try { await sock.presenceSubscribe(jid); } catch (e) {}
+        }
         await delay(200);
-        await sock.sendPresenceUpdate('available', chatId);
+        await sendPresenceToTargets(sock, targets, 'available');
         await delay(300);
-        await sock.sendPresenceUpdate('composing', chatId);
-        const session = { chatId, startTime: Date.now(), refreshCount: 0 };
+        await sendPresenceToTargets(sock, targets, 'composing');
+        const session = { chatId, targets, startTime: Date.now(), refreshCount: 0 };
         session.intervalId = setInterval(async () => {
             try {
-                await sock.sendPresenceUpdate('composing', chatId);
+                await sendPresenceToTargets(sock, targets, 'composing');
                 session.refreshCount++;
             } catch (e) {
                 stopInfiniteTyping(chatId);
@@ -715,20 +736,27 @@ async function handleAutotypingForMessage(sock, chatId, userMessage, message) {
             }
         }
 
-        if (cfg.infinite) return await startInfiniteTyping(sock, targetChatId);
+        if (cfg.infinite) return await startInfiniteTyping(sock, targetChatId, message);
 
+        const targets = getPresenceTargets(targetChatId, message);
         const duration = VALID_DURATIONS.includes(cfg.duration) ? cfg.duration : DEFAULT_DURATION;
         const refreshMs = duration <= 10 ? 2000 : 5000;
         const totalLoops = Math.floor((duration * 1000) / refreshMs);
-        await sock.presenceSubscribe(targetChatId);
+
+        for (const jid of targets) {
+            try { await sock.presenceSubscribe(jid); } catch (e) {}
+        }
         await delay(200);
-        await sock.sendPresenceUpdate('composing', targetChatId);
+        await sendPresenceToTargets(sock, targets, 'available');
+        await delay(200);
+        await sendPresenceToTargets(sock, targets, 'composing');
+
         for (let i = 0; i < totalLoops; i++) {
             await delay(refreshMs);
-            await sock.sendPresenceUpdate('composing', targetChatId);
+            await sendPresenceToTargets(sock, targets, 'composing');
         }
         await delay(1000);
-        await sock.sendPresenceUpdate('paused', targetChatId);
+        await sendPresenceToTargets(sock, targets, 'paused');
         return true;
     } catch (e) {
         return false;
@@ -809,7 +837,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
             { quoted: message }
         );
         if (updated.infinite && shouldShowTypingWithConfig(sock, targetChatId, null, updated)) {
-            await startInfiniteTyping(sock, targetChatId);
+            await startInfiniteTyping(sock, targetChatId, message);
         }
         return;
     }
@@ -910,7 +938,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                 { quoted: message }
             );
             if (updated.enabled && shouldShowTypingWithConfig(sock, targetChatId, null, updated)) {
-                await startInfiniteTyping(sock, targetChatId);
+                await startInfiniteTyping(sock, targetChatId, message);
             }
             return;
         }
