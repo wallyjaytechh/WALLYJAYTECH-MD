@@ -975,7 +975,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                   `⌚ Time: ${time.split(', ')[1] || time}`,
                   `✅ Status: Online`,
                   `💻 Version: ${settings.version}`,
-                  `👤 Owner: Wally Jay`,
+                  `👤 Owner: Sir Wally Jay`,
                   `📞 Contact: +2348144317152`,
                   `🌐 Prefix: ${settings.prefix}`,
                   `🔒 Mode: ${modeText}`,
