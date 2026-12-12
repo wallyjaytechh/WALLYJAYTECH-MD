@@ -223,14 +223,14 @@ function saveAutoreadConfig(nextConfig, userIdOverride = null) {
 let lastRemoteSyncAt = 0;
 const REMOTE_SYNC_INTERVAL_MS = 5000;
 
-async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
+async function syncAutoreadFromSupabaseIfAvailable(sock = null, force = false) {
     if (sock?.slotMeta?.userId) {
         activeUserId = sock.slotMeta.userId;
     }
 
     const localCfg = readAutoreadConfig();
     const now = Date.now();
-    if (now - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) {
+    if (!force && now - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) {
         return localCfg;
     }
     lastRemoteSyncAt = now;
@@ -254,16 +254,24 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
         );
         if (!res.ok) return localCfg;
         const rows = await res.json();
-        const remoteAr = rows?.[0]?.bot_controls?.autoreadConfig;
-        if (remoteAr && typeof remoteAr === 'object' && typeof remoteAr.enabled === 'boolean') {
-            const merged = normalizeAutoreadConfig({
+        const remoteControls = rows?.[0]?.bot_controls;
+        const remoteAr = remoteControls?.autoreadConfig;
+        if (remoteAr && typeof remoteAr === 'object') {
+            const normalizedRemote = normalizeAutoreadConfig({
                 ...remoteAr,
-                enabled: localCfg.enabled === true ? true : remoteAr.enabled,
+                enabled:
+                    typeof remoteAr.enabled === 'boolean'
+                        ? remoteAr.enabled
+                        : Boolean(remoteControls?.autoread),
+                style:
+                    remoteAr.style ||
+                    remoteControls?.autoreadStyle ||
+                    'viewed',
             });
-            if (JSON.stringify(localCfg) !== JSON.stringify(merged)) {
-                writeConfigDiskOnly(merged);
+            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
+                writeConfigDiskOnly(normalizedRemote);
             }
-            return merged;
+            return normalizedRemote;
         }
     } catch (e) {}
 
@@ -486,7 +494,7 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
 
         const cfg = overrideConfig
             ? normalizeAutoreadConfig(overrideConfig)
-            : await syncAutoreadFromSupabaseIfAvailable(sock);
+            : await syncAutoreadFromSupabaseIfAvailable(sock, false);
 
         if (!cfg.enabled) return false;
         if (!matchesChatTarget(remoteJid, cfg)) return false;
@@ -569,7 +577,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     }
     const uid = sock?.slotMeta?.userId || activeUserId || process.env.USER_ID || null;
 
-    const current = readAutoreadConfig();
+    const current = await syncAutoreadFromSupabaseIfAvailable(sock, true);
     const effectiveArgs = Array.isArray(userArgs) && userArgs.length ? userArgs : args;
     const first = String(effectiveArgs[0] || '').toLowerCase().trim();
     const second = String(effectiveArgs[1] || '').toLowerCase().trim();
