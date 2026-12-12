@@ -11,7 +11,6 @@ const DEFAULT_REPO = 'wallyjaytechh/WALLYJAYTECH-MD';
 const DEFAULT_BRANCH = 'main';
 const LAST_SHA_FILE = path.join(process.cwd(), '.last_update_sha');
 
-// Files/folders that must survive every update (login session, saved data, secrets).
 const PROTECTED = [
     'session',
     'sessions',
@@ -21,6 +20,10 @@ const PROTECTED = [
     'baileys_store.json'
 ];
 const BACKUP_DIR = path.join(process.cwd(), '.update_backup');
+
+function logErr(...args) {
+    process.stderr.write(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ') + '\n');
+}
 
 function getProtectedList() {
     const extraSessions = [];
@@ -54,7 +57,7 @@ function restoreProtected() {
             fs.cpSync(from, to, { recursive: true, force: true });
         }
     } catch (e) {
-        console.error('Restore of protected files failed:', e);
+        logErr('Restore of protected files failed:', e.message || e);
     } finally {
         try { fs.rmSync(BACKUP_DIR, { recursive: true, force: true }); } catch {}
     }
@@ -306,14 +309,12 @@ async function updateViaZip(sock, chatId, message, zipOverride) {
     let downloadUrl = baseZipUrl;
     let latestSha = '';
 
-    // Always resolve exact commit SHA for GitHub URLs to bypass GitHub CDN cache on main.zip
     if (!zipOverride && /github\.com/i.test(baseZipUrl)) {
         const { repo, branch } = parseRepoFromZipUrl(baseZipUrl);
         try {
             latestSha = await getLatestCommitSha(repo, branch);
             downloadUrl = `https://github.com/${repo}/archive/${latestSha}.zip`;
         } catch (e) {
-            // Fallback with cache-buster if GitHub API is rate-limited
             const sep = baseZipUrl.includes('?') ? '&' : '?';
             downloadUrl = `${baseZipUrl}${sep}t=${Date.now()}`;
         }
@@ -487,7 +488,7 @@ async function updateCommand(sock, chatId, message, zipOverride) {
                         : `✅ Update done${detail}. Restarting…`,
             },
             { quoted: message }
-        );
+        ).catch((e) => logErr('Failed sending done message:', e.message || e));
 
         if (!global.__wjtRestartScheduled) {
             global.__wjtRestartScheduled = true;
@@ -495,15 +496,15 @@ async function updateCommand(sock, chatId, message, zipOverride) {
         }
     } catch (err) {
         global.__wjtBusy = null;
-        console.error('Update failed:', err);
+        logErr('Update failed:', err?.message || err);
         if (typeof sock?.setDashboardStatus === 'function') {
             await sock.setDashboardStatus('connected').catch(() => {});
         }
         await sock.sendMessage(
             chatId,
-            { text: `❌ Update failed:\n${String(err.message || err)}` },
+            { text: `❌ Update failed:\n${String(err?.message || err)}` },
             { quoted: message }
-        );
+        ).catch((e) => logErr('Failed sending error message:', e.message || e));
     }
 }
 
