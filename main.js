@@ -102,6 +102,11 @@ const { autoreadCommand, isAutoreadEnabled, handleAutoread } = require('./comman
 const { getAutoreadText } = require('./language/autoread_lang');
 const langManager = require('./language/manager');
 
+let autotypingLangMod = null;
+try {
+    autotypingLangMod = require('./language/autotyping_lang');
+} catch (e) {}
+
 function normalizeCommandToken(token) {
     return String(token || '')
         .normalize('NFD')
@@ -110,17 +115,36 @@ function normalizeCommandToken(token) {
         .trim();
 }
 
-function isAutoreadCommandForActiveLang(rawFirstToken, senderId) {
+function resolveActiveLangCode(senderId) {
     const digits = String(senderId || '').split('@')[0].split(':')[0];
-    const activeLang =
+    return (
         (typeof langManager?.getLastSelectedLanguage === 'function' &&
             langManager.getLastSelectedLanguage(digits)) ||
         (typeof langManager?.getUserLanguage === 'function' &&
             langManager.getUserLanguage(digits)) ||
         settings?.botLanguage ||
-        'en';
+        'en'
+    );
+}
+
+function isAutoreadCommandForActiveLang(rawFirstToken, senderId) {
+    const activeLang = resolveActiveLangCode(senderId);
     const expectedCmd = getAutoreadText(activeLang, 'cmdName');
     return normalizeCommandToken(rawFirstToken) === normalizeCommandToken(expectedCmd);
+}
+
+function isAutotypingCommandForActiveLang(rawFirstToken, senderId) {
+    const normalized = normalizeCommandToken(rawFirstToken);
+    if (!normalized) return false;
+    if (normalized === 'autotyping') return true;
+    const activeLang = resolveActiveLangCode(senderId);
+    if (typeof autotypingLangMod?.getAutotypingText === 'function') {
+        const expectedCmd = autotypingLangMod.getAutotypingText(activeLang, 'cmdName');
+        if (expectedCmd && normalizeCommandToken(expectedCmd) === normalized) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // Command imports
@@ -509,7 +533,12 @@ if (!isCommand) {
 const rawText = commandWithoutPrefix;
 const rawFirstToken = normalizeCommandToken(rawText.trim().split(/\s+/)[0] || '');
 const isAutoreadAlias = isAutoreadCommandForActiveLang(rawFirstToken, senderId);
-const resolvedCommand = isAutoreadAlias ? 'autoread' : resolveCommand(rawFirstToken);
+const isAutotypingAlias = isAutotypingCommandForActiveLang(rawFirstToken, senderId);
+const resolvedCommand = isAutoreadAlias
+    ? 'autoread'
+    : isAutotypingAlias
+        ? 'autotyping'
+        : resolveCommand(rawFirstToken);
 const args = rawText.replace(/^[^\s]*\s?/, '');
 const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
 
@@ -1628,8 +1657,12 @@ case userMessage.startsWith('.autorecord'):
                 break;
             case userMessage === '.jid': await groupJidCommand(sock, chatId, message);
                 break;
-            case userMessage.startsWith('.autotyping'):
-                await autotypingCommand(sock, chatId, message);
+            case isAutotypingAlias || userMessage.startsWith('.autotyping'):
+                {
+                    const autotypingRawArgs = rawText.replace(/^[^\s]+\s*/i, '').trim();
+                    const autotypingSplit = autotypingRawArgs ? autotypingRawArgs.split(/\s+/) : [];
+                    await autotypingCommand(sock, chatId, message, autotypingSplit, autotypingSplit);
+                }
                 commandExecuted = true;
                 break;
             case isAutoreadAlias:
@@ -1875,7 +1908,7 @@ case userMessage.startsWith('.checkplan'):
 
         if (commandExecuted !== false) {
             log('✅ Command executed, showing typing indicator');
-            await showTypingAfterCommand(sock, chatId);
+            await showTypingAfterCommand(sock, chatId, message);
         }
 
         if (userMessage.startsWith('.')) {
