@@ -315,6 +315,17 @@ async function updateCommand(sock, chatId, message, zipOverride) {
         return;
     }
 
+    if (global.__wjtUpdateInProgress) {
+        await sock.sendMessage(
+            chatId,
+            { text: '⏳ An update is already in progress. Please wait…' },
+            { quoted: message }
+        );
+        return;
+    }
+
+    global.__wjtUpdateInProgress = true;
+
     try {
         await sock.sendMessage(
             chatId,
@@ -327,6 +338,10 @@ async function updateCommand(sock, chatId, message, zipOverride) {
         }
 
         const info = await executeSharedUpdate(sock, chatId, message, zipOverride);
+
+        if (typeof sock?.setDashboardStatus === 'function') {
+            await sock.setDashboardStatus('restarting').catch(() => {});
+        }
 
         const detail =
             info?.method === 'git'
@@ -346,6 +361,7 @@ async function updateCommand(sock, chatId, message, zipOverride) {
             setTimeout(() => process.exit(0), 2000);
         }
     } catch (err) {
+        global.__wjtUpdateInProgress = false;
         console.error('Update failed:', err);
         if (typeof sock?.setDashboardStatus === 'function') {
             await sock.setDashboardStatus('connected').catch(() => {});
