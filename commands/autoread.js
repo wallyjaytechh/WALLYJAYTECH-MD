@@ -41,6 +41,21 @@ const DEFAULT_CONFIG = {
 
 let activeUserId = process.env.USER_ID || null;
 
+function getSupabaseCredentials() {
+    const url = (
+        process.env.SUPABASE_URL ||
+        process.env.NEXT_PUBLIC_SUPABASE_URL ||
+        ''
+    ).trim();
+    const key = (
+        process.env.SUPABASE_SERVICE_KEY ||
+        process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+        ''
+    ).trim();
+    return { url, key };
+}
+
 function normalizeDigits(val) {
     return String(val || '').replace(/\D/g, '');
 }
@@ -135,19 +150,18 @@ function isAutoreadEnabled() {
 }
 
 async function pushAutoreadToSupabase(normalized, userIdOverride = null) {
-    const supabaseUrl = process.env.SUPABASE_URL;
-    const serviceKey = process.env.SUPABASE_SERVICE_KEY;
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
     const userId = userIdOverride || activeUserId || process.env.USER_ID;
 
-    if (!supabaseUrl || !serviceKey || !userId) return;
+    if (!supabaseUrl || !supabaseKey || !userId) return;
 
     try {
         const getRes = await fetch(
             `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
             {
                 headers: {
-                    apikey: serviceKey,
-                    Authorization: `Bearer ${serviceKey}`,
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
                 },
             }
         );
@@ -171,8 +185,8 @@ async function pushAutoreadToSupabase(normalized, userIdOverride = null) {
                 method: 'PATCH',
                 headers: {
                     'Content-Type': 'application/json',
-                    apikey: serviceKey,
-                    Authorization: `Bearer ${serviceKey}`,
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
                 },
                 body: JSON.stringify({ bot_controls: nextControls }),
             }
@@ -207,11 +221,10 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
     }
     lastRemoteSyncAt = now;
 
-    const supabaseUrl = process.env.SUPABASE_URL;
-    const serviceKey = process.env.SUPABASE_SERVICE_KEY;
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
     const userId = activeUserId || process.env.USER_ID;
 
-    if (!supabaseUrl || !serviceKey || !userId) {
+    if (!supabaseUrl || !supabaseKey || !userId) {
         return readAutoreadConfig();
     }
 
@@ -220,8 +233,8 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
             `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
             {
                 headers: {
-                    apikey: serviceKey,
-                    Authorization: `Bearer ${serviceKey}`,
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
                 },
             }
         );
