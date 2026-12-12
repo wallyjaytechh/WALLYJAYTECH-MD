@@ -123,6 +123,45 @@ function saveAutoreadConfig(nextConfig) {
     return normalized;
 }
 
+let lastRemoteSyncAt = 0;
+const REMOTE_SYNC_INTERVAL_MS = 5000;
+
+async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
+    const now = Date.now();
+    if (now - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) {
+        return readAutoreadConfig();
+    }
+    lastRemoteSyncAt = now;
+
+    const supabaseUrl = process.env.SUPABASE_URL;
+    const serviceKey = process.env.SUPABASE_SERVICE_KEY;
+    const userId = sock?.slotMeta?.userId || process.env.USER_ID;
+
+    if (!supabaseUrl || !serviceKey || !userId) {
+        return readAutoreadConfig();
+    }
+
+    try {
+        const res = await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+            {
+                headers: {
+                    apikey: serviceKey,
+                    Authorization: `Bearer ${serviceKey}`,
+                },
+            }
+        );
+        if (!res.ok) return readAutoreadConfig();
+        const rows = await res.json();
+        const remoteAr = rows?.[0]?.bot_controls?.autoreadConfig;
+        if (remoteAr && typeof remoteAr === 'object') {
+            return saveAutoreadConfig(remoteAr);
+        }
+    } catch (e) {}
+
+    return readAutoreadConfig();
+}
+
 function buildStyledMessage(sections, styleOverride = null, fontOverride = null) {
     const styleId = Number(styleOverride || getCurrentStyle() || 2);
     let fullMessage = '';
@@ -183,7 +222,24 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null)
     return fullMessage;
 }
 
-function formatStatusCard(config) {
+function getCommandListSection() {
+    return {
+        title: 'AUTO-READ COMMANDS',
+        lines: [
+            '• .autoread on / off',
+            '• .autoread bluetick (Blue Tick Only)',
+            '• .autoread viewed (Mark as Viewed)',
+            '• .autoread mode <all|groups|dms>',
+            '• .autoread include / exclude',
+            '• .autoread add <number1,number2>',
+            '• .autoread remove <number>',
+            '• .autoread clear',
+            '• .autoread status',
+        ],
+    };
+}
+
+function formatStatusCard(config, includeCommands = false) {
     const cfg = normalizeAutoreadConfig(config);
     const styleLabel =
         cfg.style === 'blue_tick_only' ? 'Blue Tick Only' : 'Mark as Viewed';
@@ -198,7 +254,7 @@ function formatStatusCard(config) {
     const activeNums =
         cfg.filterType === 'exclude' ? cfg.excludeNumbers : cfg.includeNumbers;
 
-    return buildStyledMessage([
+    const sections = [
         {
             title: 'AUTO-READ SETTINGS',
             lines: [
@@ -206,16 +262,48 @@ function formatStatusCard(config) {
                 `👁️ Receipt Style: ${styleLabel}`,
                 `💬 Read Mode: ${modeLabel}`,
                 `📋 Filter Type: ${filterLabel}`,
-                `🔢 Active Numbers: ${activeNums.length ? activeNums.map((n) => `+${n}`).join(', ') : 'None'}`,
+                `🔢 ${filterLabel} List: ${activeNums.length ? activeNums.map((n) => `+${n}`).join(', ') : 'None (All allowed)'}`,
             ],
         },
-    ]);
+    ];
+
+    if (includeCommands) {
+        sections.push(getCommandListSection());
+    }
+
+    return buildStyledMessage(sections);
 }
 
-function extractSenderNumber(msg, remoteJid) {
-    const rawSender = msg?.key?.participant || remoteJid || '';
-    const userPart = String(rawSender).split('@')[0].split(':')[0];
-    return normalizeDigits(userPart);
+async function extractSenderNumber(sock, msg, remoteJid) {
+    const candidates = [
+        msg?.key?.participantAlt,
+        msg?.key?.remoteJidAlt,
+        msg?.key?.participant,
+        remoteJid,
+    ].filter(Boolean);
+
+    for (const jid of candidates) {
+        const str = String(jid);
+        if (str.endsWith('@s.whatsapp.net')) {
+            const digits = normalizeDigits(str.split('@')[0].split(':')[0]);
+            if (digits.length >= 7) return digits;
+        }
+    }
+
+    // Attempt LID -> PN lookup if Baileys signalRepository exposes lidMapping
+    for (const jid of candidates) {
+        const str = String(jid);
+        if (str.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
+            try {
+                const pn = await sock.signalRepository.lidMapping.getPNForLID(str);
+                const digits = normalizeDigits(String(pn || '').split('@')[0].split(':')[0]);
+                if (digits.length >= 7) return digits;
+            } catch (e) {}
+        }
+    }
+
+    const fallback = candidates[0] || '';
+    return normalizeDigits(String(fallback).split('@')[0].split(':')[0]);
 }
 
 function matchesMode(remoteJid, mode) {
@@ -225,14 +313,25 @@ function matchesMode(remoteJid, mode) {
     return true;
 }
 
+function numberMatchesList(senderNumber, list) {
+    if (!senderNumber || !Array.isArray(list) || list.length === 0) return false;
+    return list.some(
+        (entry) =>
+            entry === senderNumber ||
+            senderNumber.endsWith(entry) ||
+            entry.endsWith(senderNumber)
+    );
+}
+
 function matchesFilter(senderNumber, cfg) {
     if (cfg.filterType === 'include') {
-        if (!cfg.includeNumbers.length) return false;
-        return senderNumber ? cfg.includeNumbers.includes(senderNumber) : false;
+        // When Include list is empty, read all matching chats instead of blocking everything
+        if (!cfg.includeNumbers.length) return true;
+        return numberMatchesList(senderNumber, cfg.includeNumbers);
     }
 
     if (!cfg.excludeNumbers.length) return true;
-    return senderNumber ? !cfg.excludeNumbers.includes(senderNumber) : true;
+    return !numberMatchesList(senderNumber, cfg.excludeNumbers);
 }
 
 async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
@@ -244,12 +343,12 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
 
         const cfg = overrideConfig
             ? normalizeAutoreadConfig(overrideConfig)
-            : readAutoreadConfig();
+            : await syncAutoreadFromSupabaseIfAvailable(sock);
 
         if (!cfg.enabled) return false;
         if (!matchesMode(remoteJid, cfg.mode)) return false;
 
-        const senderNumber = extractSenderNumber(msg, remoteJid);
+        const senderNumber = await extractSenderNumber(sock, msg, remoteJid);
         if (!matchesFilter(senderNumber, cfg)) return false;
 
         if (cfg.style === 'viewed') {
@@ -280,14 +379,37 @@ async function handleAutoread(sock, message, overrideConfig = null) {
     return handleAutoreadMessage(sock, message, overrideConfig);
 }
 
+function parseNumberTokens(rawArgs) {
+    return cleanNumberArray(
+        rawArgs
+            .join(',')
+            .split(',')
+    );
+}
+
 async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) {
     const current = readAutoreadConfig();
-    const first = String((userArgs[0] || args[0] || '')).toLowerCase().trim();
-    const second = String((userArgs[1] || args[1] || '')).toLowerCase().trim();
+    const effectiveArgs = Array.isArray(userArgs) && userArgs.length ? userArgs : args;
+    const first = String(effectiveArgs[0] || '').toLowerCase().trim();
+    const second = String(effectiveArgs[1] || '').toLowerCase().trim();
+    const restArgs = effectiveArgs.slice(1);
 
-    if (!first || first === 'status') {
-        const card = formatStatusCard(current);
-        await sock.sendMessage(chatId, { text: card }, { quoted: message });
+    // .autoread (no args) -> show current status + full command list
+    if (!first) {
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(current, true) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'status') {
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(current, false) },
+            { quoted: message }
+        );
         return;
     }
 
@@ -295,7 +417,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const updated = saveAutoreadConfig({ ...current, enabled: true });
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated) },
+            { text: formatStatusCard(updated, false) },
             { quoted: message }
         );
         return;
@@ -305,7 +427,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const updated = saveAutoreadConfig({ ...current, enabled: false });
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated) },
+            { text: formatStatusCard(updated, false) },
             { quoted: message }
         );
         return;
@@ -320,7 +442,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         });
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated) },
+            { text: formatStatusCard(updated, false) },
             { quoted: message }
         );
         return;
@@ -335,7 +457,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         });
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated) },
+            { text: formatStatusCard(updated, false) },
             { quoted: message }
         );
         return;
@@ -353,7 +475,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         });
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated) },
+            { text: formatStatusCard(updated, false) },
             { quoted: message }
         );
         return;
@@ -363,24 +485,97 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const updated = saveAutoreadConfig({ ...current, mode: second });
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated) },
+            { text: formatStatusCard(updated, false) },
             { quoted: message }
         );
         return;
     }
 
-    const helpText = buildStyledMessage([
-        {
-            title: 'AUTO-READ COMMANDS',
-            lines: [
-                '• .autoread on / off',
-                '• .autoread bluetick (Blue Tick Only)',
-                '• .autoread viewed (Mark as Viewed)',
-                '• .autoread mode <all|groups|dms>',
-                '• .autoread status',
-            ],
-        },
-    ]);
+    if (first === 'include' || first === 'exclude') {
+        const nums = parseNumberTokens(restArgs);
+        const listKey = first === 'include' ? 'includeNumbers' : 'excludeNumbers';
+        const merged = nums.length
+            ? Array.from(new Set([...(current[listKey] || []), ...nums]))
+            : current[listKey] || [];
+        const updated = saveAutoreadConfig({
+            ...current,
+            filterType: first,
+            includeMode: first === 'include',
+            [listKey]: merged,
+        });
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'add') {
+        const nums = parseNumberTokens(restArgs);
+        if (!nums.length) {
+            await sock.sendMessage(
+                chatId,
+                { text: '❌ Provide at least one valid phone number with country code (e.g. `.autoread add 2348144317152`).' },
+                { quoted: message }
+            );
+            return;
+        }
+        const listKey =
+            current.filterType === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const updated = saveAutoreadConfig({
+            ...current,
+            [listKey]: Array.from(new Set([...(current[listKey] || []), ...nums])),
+        });
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'remove' || first === 'del' || first === 'delete') {
+        const nums = parseNumberTokens(restArgs);
+        if (!nums.length) {
+            await sock.sendMessage(
+                chatId,
+                { text: '❌ Provide the phone number to remove (e.g. `.autoread remove 2348144317152`).' },
+                { quoted: message }
+            );
+            return;
+        }
+        const removeSet = new Set(nums);
+        const listKey =
+            current.filterType === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const updated = saveAutoreadConfig({
+            ...current,
+            [listKey]: (current[listKey] || []).filter((n) => !removeSet.has(n)),
+        });
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'clear') {
+        const listKey =
+            current.filterType === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const updated = saveAutoreadConfig({
+            ...current,
+            [listKey]: [],
+        });
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    const helpText = buildStyledMessage([getCommandListSection()]);
     await sock.sendMessage(chatId, { text: helpText }, { quoted: message });
 }
 
