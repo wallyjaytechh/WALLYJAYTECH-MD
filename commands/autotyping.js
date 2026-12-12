@@ -49,6 +49,21 @@ const INFINITE_REFRESH_MS = 6000;
 
 const EN_TEXT = {
     cmdName: 'autotyping',
+    cmdOn: 'on',
+    cmdOff: 'off',
+    cmdMode: 'mode',
+    cmdDuration: 'duration',
+    cmdInfinite: 'infinite',
+    cmdAll: 'all',
+    cmdGroups: 'groups',
+    cmdDms: 'dms',
+    cmdInclude: 'include',
+    cmdExclude: 'exclude',
+    cmdAdd: 'add',
+    cmdRemove: 'remove',
+    cmdClear: 'clear',
+    cmdList: 'list',
+    cmdStatus: 'status',
     settingsTitle: 'AUTO-TYPING SETTINGS',
     cmdsTitle: 'COMMANDS',
     status: 'Status',
@@ -285,6 +300,10 @@ async function syncSessionCountToSupabase(userIdOverride = null) {
                 : {};
 
         const count = activeInfiniteTypingSessions.size;
+        const existingCfg =
+            existingControls.autotypingConfig && typeof existingControls.autotypingConfig === 'object'
+                ? existingControls.autotypingConfig
+                : {};
 
         await fetch(
             `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`,
@@ -294,11 +313,16 @@ async function syncSessionCountToSupabase(userIdOverride = null) {
                     'Content-Type': 'application/json',
                     apikey: supabaseKey,
                     Authorization: `Bearer ${supabaseKey}`,
+                    Prefer: 'return=minimal',
                 },
                 body: JSON.stringify({
                     bot_controls: {
                         ...existingControls,
                         autotypingActiveSessions: count,
+                        autotypingConfig: {
+                            ...existingCfg,
+                            activeSessions: count,
+                        },
                     },
                 }),
             }
@@ -329,6 +353,7 @@ async function pushAutotypingToSupabase(normalized, userIdOverride = null) {
                 ? rows[0].bot_controls
                 : {};
 
+        const count = activeInfiniteTypingSessions.size;
         const nextControls = {
             ...existingControls,
             autotyping: normalized.enabled,
@@ -337,8 +362,11 @@ async function pushAutotypingToSupabase(normalized, userIdOverride = null) {
             autotypingInfinite: normalized.infinite,
             autotypingIncludeMode: normalized.includeMode,
             autotypingNumberList: normalized.numberList,
-            autotypingActiveSessions: activeInfiniteTypingSessions.size,
-            autotypingConfig: normalized,
+            autotypingActiveSessions: count,
+            autotypingConfig: {
+                ...normalized,
+                activeSessions: count,
+            },
         };
 
         await fetch(
@@ -563,16 +591,31 @@ function formatBoolWithSign(isOn, langCode = 'en') {
 
 function getCommandListSection(langCode = 'en') {
     const cmd = getAutotypingText(langCode, 'cmdName');
+    const onWord = getAutotypingText(langCode, 'cmdOn');
+    const offWord = getAutotypingText(langCode, 'cmdOff');
+    const modeWord = getAutotypingText(langCode, 'cmdMode');
+    const durWord = getAutotypingText(langCode, 'cmdDuration');
+    const infWord = getAutotypingText(langCode, 'cmdInfinite');
+    const allWord = getAutotypingText(langCode, 'cmdAll');
+    const dmsWord = getAutotypingText(langCode, 'cmdDms');
+    const grpWord = getAutotypingText(langCode, 'cmdGroups');
+    const incWord = getAutotypingText(langCode, 'cmdInclude');
+    const excWord = getAutotypingText(langCode, 'cmdExclude');
+    const addWord = getAutotypingText(langCode, 'cmdAdd');
+    const remWord = getAutotypingText(langCode, 'cmdRemove');
+    const listWord = getAutotypingText(langCode, 'cmdList');
+    const statusWord = getAutotypingText(langCode, 'cmdStatus');
+
     return {
         title: getAutotypingText(langCode, 'cmdsTitle'),
         lines: [
-            `• .${cmd} on / off`,
-            `• .${cmd} mode all|dms|groups`,
-            `• .${cmd} duration 5|10|20|30`,
-            `• .${cmd} duration infinite`,
-            `• .${cmd} include add|remove`,
-            `• .${cmd} exclude add|remove`,
-            `• .${cmd} list / status`,
+            `• .${cmd} ${onWord} / ${offWord}`,
+            `• .${cmd} ${modeWord} ${allWord}|${dmsWord}|${grpWord}`,
+            `• .${cmd} ${durWord} 5|10|20|30`,
+            `• .${cmd} ${durWord} ${infWord}`,
+            `• .${cmd} ${incWord} ${addWord}|${remWord}`,
+            `• .${cmd} ${excWord} ${addWord}|${remWord}`,
+            `• .${cmd} ${listWord} / ${statusWord}`,
         ],
     };
 }
@@ -588,6 +631,9 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
     const filterLabel = cfg.includeMode
         ? getAutotypingText(langCode, 'include')
         : getAutotypingText(langCode, 'exclude');
+    const durationLabel = cfg.infinite
+        ? getAutotypingText(langCode, 'infinite')
+        : `${cfg.duration}s`;
 
     const sections = [
         {
@@ -595,7 +641,7 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
             lines: [
                 `⚡ ${getAutotypingText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
                 `🎯 ${getAutotypingText(langCode, 'mode')}: ${modeLabel}`,
-                `⏱️ ${getAutotypingText(langCode, 'duration')}: ${cfg.infinite ? 'Infinite' : `${cfg.duration}s`}`,
+                `⏱️ ${getAutotypingText(langCode, 'duration')}: ${durationLabel}`,
                 `📋 ${getAutotypingText(langCode, 'filter')}: ${filterLabel} (${cfg.numberList.length})`,
                 `🔄 ${getAutotypingText(langCode, 'sessions')}: ${activeInfiniteTypingSessions.size}`,
             ],
@@ -953,7 +999,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                     text: formatAlreadyCard(
                         getAutotypingText(langCode, 'alreadyEnabledTitle'),
                         getAutotypingText(langCode, 'alreadyEnabledLine'),
-                        `.${cmd} off`,
+                        `.${cmd} ${getAutotypingText(langCode, 'cmdOff')}`,
                         langCode
                     ),
                 },
@@ -982,7 +1028,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                     text: formatAlreadyCard(
                         getAutotypingText(langCode, 'alreadyDisabledTitle'),
                         getAutotypingText(langCode, 'alreadyDisabledLine'),
-                        `.${cmd} on`,
+                        `.${cmd} ${getAutotypingText(langCode, 'cmdOn')}`,
                         langCode
                     ),
                 },
@@ -1010,7 +1056,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                     text: formatUsageCard(
                         'INVALID MODE',
                         'Choose all, dms, or groups',
-                        `.${cmd} mode all|dms|groups`,
+                        `.${cmd} ${getAutotypingText(langCode, 'cmdMode')} ${getAutotypingText(langCode, 'cmdAll')}|${getAutotypingText(langCode, 'cmdDms')}|${getAutotypingText(langCode, 'cmdGroups')}`,
                         langCode
                     ),
                 },
@@ -1025,7 +1071,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                     text: formatAlreadyCard(
                         getAutotypingText(langCode, 'alreadySetTitle'),
                         second.toUpperCase(),
-                        `.${cmd} status`,
+                        `.${cmd} ${getAutotypingText(langCode, 'cmdStatus')}`,
                         langCode
                     ),
                 },
@@ -1050,8 +1096,8 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                     {
                         text: formatAlreadyCard(
                             getAutotypingText(langCode, 'alreadySetTitle'),
-                            'Infinite',
-                            `.${cmd} duration 5|10|20|30`,
+                            getAutotypingText(langCode, 'infinite'),
+                            `.${cmd} ${getAutotypingText(langCode, 'cmdDuration')} 5|10|20|30`,
                             langCode
                         ),
                     },
@@ -1082,7 +1128,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                     text: formatUsageCard(
                         'INVALID DURATION',
                         'Use 5, 10, 20, 30, or infinite',
-                        `.${cmd} duration 5|10|20|30`,
+                        `.${cmd} ${getAutotypingText(langCode, 'cmdDuration')} 5|10|20|30`,
                         langCode
                     ),
                 },
@@ -1098,7 +1144,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                     text: formatAlreadyCard(
                         getAutotypingText(langCode, 'alreadySetTitle'),
                         `${dur}s`,
-                        `.${cmd} status`,
+                        `.${cmd} ${getAutotypingText(langCode, 'cmdStatus')}`,
                         langCode
                     ),
                 },
@@ -1120,6 +1166,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
 
     if (first === 'include' || first === 'exclude') {
         const isInc = first === 'include';
+        const subKey = isInc ? 'cmdInclude' : 'cmdExclude';
         if (second === 'add') {
             const nums = parseNumberTokens(effectiveArgs.slice(2));
             if (!nums.length) {
@@ -1129,7 +1176,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                         text: formatUsageCard(
                             getAutotypingText(langCode, 'missingNumTitle'),
                             getAutotypingText(langCode, 'missingNumLine'),
-                            `.${cmd} ${first} add 2347012345678`,
+                            `.${cmd} ${getAutotypingText(langCode, subKey)} ${getAutotypingText(langCode, 'cmdAdd')} 2347012345678`,
                             langCode
                         ),
                     },
@@ -1179,7 +1226,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                         text: formatUsageCard(
                             getAutotypingText(langCode, 'missingNumTitle'),
                             getAutotypingText(langCode, 'missingNumLine'),
-                            `.${cmd} ${first} remove 2347012345678`,
+                            `.${cmd} ${getAutotypingText(langCode, subKey)} ${getAutotypingText(langCode, 'cmdRemove')} 2347012345678`,
                             langCode
                         ),
                     },
@@ -1230,7 +1277,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
                     text: formatAlreadyCard(
                         getAutotypingText(langCode, 'alreadyEmptyTitle'),
                         getAutotypingText(langCode, 'listEmptyTip'),
-                        `.${cmd} include add 2347012345678`,
+                        `.${cmd} ${getAutotypingText(langCode, 'cmdInclude')} ${getAutotypingText(langCode, 'cmdAdd')} 2347012345678`,
                         langCode
                     ),
                 },
