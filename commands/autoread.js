@@ -23,6 +23,7 @@ try {
 } catch (e) {}
 
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autoread.json');
+const MAX_CARD_LINE_LEN = 34;
 
 const DEFAULT_CONFIG = {
     enabled: false,
@@ -162,42 +163,50 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
     return readAutoreadConfig();
 }
 
+function fitSingleLine(text, maxLen = MAX_CARD_LINE_LEN) {
+    const str = String(text || '').trim();
+    if (str.length <= maxLen) return str;
+    if (maxLen <= 1) return str.slice(0, maxLen);
+    return `${str.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
 function buildStyledMessage(sections, styleOverride = null, fontOverride = null) {
     const styleId = Number(styleOverride || getCurrentStyle() || 2);
     let fullMessage = '';
 
     for (const section of sections) {
+        const safeLines = (section.lines || []).map((line) => fitSingleLine(line));
         if (styleId === 1) {
             fullMessage += `╭──◆「 *${section.title}* 」◆\n├\n`;
-            for (const line of section.lines) fullMessage += `├◇ ${line}\n`;
+            for (const line of safeLines) fullMessage += `├◇ ${line}\n`;
             fullMessage += `├\n╰─┬─★─☆─♪♪─◆\n\n`;
         } else if (styleId === 2) {
             fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
-            for (const line of section.lines) fullMessage += `▤ ${line}\n`;
+            for (const line of safeLines) fullMessage += `▤ ${line}\n`;
             fullMessage += `◈──────────────────────◈\n\n`;
         } else if (styleId === 3) {
             fullMessage += `╔══════════════════╗\n║ *${section.title}*\n║ ══════════════════\n`;
-            for (const line of section.lines) fullMessage += `║ ${line}\n`;
+            for (const line of safeLines) fullMessage += `║ ${line}\n`;
             fullMessage += `╚══════════════════╝\n\n`;
         } else if (styleId === 4) {
             fullMessage += `╭──〔 *${section.title}* 〕─┈𓊉꧂\n║     ╭──────────────┈❀\n`;
-            for (const line of section.lines) fullMessage += `║☠║ ${line}\n`;
+            for (const line of safeLines) fullMessage += `║☠║ ${line}\n`;
             fullMessage += `║     ╰──────────────┈❀\n╰───────────────────┈𓊉꧂\n\n`;
         } else if (styleId === 5) {
             fullMessage += `  🌀◈── *${section.title}* ──◈❃🌸❃\n\n╭──────────●●➤\n`;
-            for (const line of section.lines) fullMessage += `┊ ${line}\n`;
+            for (const line of safeLines) fullMessage += `┊ ${line}\n`;
             fullMessage += `╰──────·••─────•────●○\n\n`;
         } else if (styleId === 6) {
             fullMessage += `╭──〈 *${section.title}* 〉──💕⃝🕊️\n`;
-            for (const line of section.lines) fullMessage += `⚚  ${line}\n`;
+            for (const line of safeLines) fullMessage += `⚚  ${line}\n`;
             fullMessage += `╰────────────────✌︎㋡\n\n`;
         } else if (styleId === 7) {
             fullMessage += `╔══════════════════❥❥❥\n✧  *${section.title}*\n╚══════════════════❥❥❥\n`;
-            for (const line of section.lines) fullMessage += `✧  ${line}\n`;
+            for (const line of safeLines) fullMessage += `✧  ${line}\n`;
             fullMessage += `\n`;
         } else {
             fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
-            for (const line of section.lines) fullMessage += `▤ ${line}\n`;
+            for (const line of safeLines) fullMessage += `▤ ${line}\n`;
             fullMessage += `◈──────────────────────◈\n\n`;
         }
     }
@@ -224,19 +233,24 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null)
 
 function getCommandListSection() {
     return {
-        title: 'AUTO-READ COMMANDS',
+        title: 'AUTO-READ CMDS',
         lines: [
             '• .autoread on / off',
-            '• .autoread bluetick (Blue Tick Only)',
-            '• .autoread viewed (Mark as Viewed)',
+            '• .autoread bluetick / viewed',
             '• .autoread mode <all|groups|dms>',
+            '• .autoread +inc <num1,num2>',
+            '• .autoread +exc <num1,num2>',
             '• .autoread include / exclude',
-            '• .autoread add <number1,number2>',
-            '• .autoread remove <number>',
-            '• .autoread clear',
+            '• .autoread add / remove / clear',
+            '• .autoread list [inc|exc]',
             '• .autoread status',
         ],
     };
+}
+
+function formatCompactNums(nums) {
+    if (!Array.isArray(nums) || nums.length === 0) return 'None';
+    return nums.map((n) => `+${n}`).join(', ');
 }
 
 function formatStatusCard(config, includeCommands = false) {
@@ -251,24 +265,52 @@ function formatStatusCard(config, includeCommands = false) {
                 : 'All Chats';
     const filterLabel =
         cfg.filterType === 'exclude' ? 'Exclude' : 'Include';
-    const activeNums =
-        cfg.filterType === 'exclude' ? cfg.excludeNumbers : cfg.includeNumbers;
+    const incText = formatCompactNums(cfg.includeNumbers);
+    const excText = formatCompactNums(cfg.excludeNumbers);
 
     const sections = [
         {
-            title: 'AUTO-READ SETTINGS',
+            title: 'AUTOREAD SETTINGS',
             lines: [
-                `⚡ Status: ${cfg.enabled ? 'Enabled' : 'Disabled'}`,
+                `⚡ Status: ${cfg.enabled ? 'On' : 'Off'}`,
                 `👁️ Receipt Style: ${styleLabel}`,
-                `💬 Read Mode: ${modeLabel}`,
-                `📋 Filter Type: ${filterLabel}`,
-                `🔢 ${filterLabel} List: ${activeNums.length ? activeNums.map((n) => `+${n}`).join(', ') : 'None (All allowed)'}`,
+                `💬 Mode: ${modeLabel}`,
+                `📋 Filter: ${filterLabel}`,
+                `➕ Inc: ${incText}`,
+                `➖ Exc: ${excText}`,
             ],
         },
     ];
 
     if (includeCommands) {
         sections.push(getCommandListSection());
+    }
+
+    return buildStyledMessage(sections);
+}
+
+function formatNumberListCard(config, target = 'both') {
+    const cfg = normalizeAutoreadConfig(config);
+    const sections = [];
+
+    if (target === 'include' || target === 'both') {
+        const incLines = cfg.includeNumbers.length
+            ? cfg.includeNumbers.map((n, idx) => `${idx + 1}. +${n}`)
+            : ['Empty'];
+        sections.push({
+            title: `INCLUDE LIST (${cfg.includeNumbers.length})`,
+            lines: incLines,
+        });
+    }
+
+    if (target === 'exclude' || target === 'both') {
+        const excLines = cfg.excludeNumbers.length
+            ? cfg.excludeNumbers.map((n, idx) => `${idx + 1}. +${n}`)
+            : ['Empty'];
+        sections.push({
+            title: `EXCLUDE LIST (${cfg.excludeNumbers.length})`,
+            lines: excLines,
+        });
     }
 
     return buildStyledMessage(sections);
@@ -362,10 +404,12 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
             return false;
         }
 
-        // For Blue Tick Only, wait for iOS/Android to finish processing the read receipt,
-        // then mark the exact same JID unread so iPhone doesn't drop the app-state patch.
         if (cfg.style === 'blue_tick_only' && typeof sock.chatModify === 'function') {
-            const ts = Number(msg.messageTimestamp?.low ?? msg.messageTimestamp ?? Math.floor(Date.now() / 1000));
+            const ts = Number(
+                msg.messageTimestamp?.low ??
+                    msg.messageTimestamp ??
+                    Math.floor(Date.now() / 1000)
+            );
             const cleanKey = {
                 remoteJid,
                 fromMe: false,
@@ -402,11 +446,14 @@ async function handleAutoread(sock, message, overrideConfig = null) {
 }
 
 function parseNumberTokens(rawArgs) {
-    return cleanNumberArray(
-        rawArgs
-            .join(',')
-            .split(',')
-    );
+    return cleanNumberArray(rawArgs.join(',').split(','));
+}
+
+function resolveListTarget(token) {
+    const t = String(token || '').toLowerCase().trim();
+    if (['inc', 'include', 'in', '+inc', 'addinc', 'incadd'].includes(t)) return 'include';
+    if (['exc', 'exclude', 'ex', '+exc', 'addexc', 'excadd'].includes(t)) return 'exclude';
+    return null;
 }
 
 async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) {
@@ -429,6 +476,70 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         await sock.sendMessage(
             chatId,
             { text: formatStatusCard(current, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (['list', 'numbers', 'nums', 'show'].includes(first)) {
+        const target = resolveListTarget(second) || 'both';
+        await sock.sendMessage(
+            chatId,
+            { text: formatNumberListCard(current, target) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (['inc', 'exc'].includes(first) && ['list', 'numbers', 'nums', 'show'].includes(second)) {
+        const target = first === 'inc' ? 'include' : 'exclude';
+        await sock.sendMessage(
+            chatId,
+            { text: formatNumberListCard(current, target) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (['+inc', 'addinc', 'incadd'].includes(first)) {
+        const nums = parseNumberTokens(restArgs);
+        if (!nums.length) {
+            await sock.sendMessage(
+                chatId,
+                { text: '❌ Use: .autoread +inc <number1,number2>' },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutoreadConfig({
+            ...current,
+            includeNumbers: Array.from(new Set([...(current.includeNumbers || []), ...nums])),
+        });
+        await sock.sendMessage(
+            chatId,
+            { text: formatNumberListCard(updated, 'include') },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (['+exc', 'addexc', 'excadd'].includes(first)) {
+        const nums = parseNumberTokens(restArgs);
+        if (!nums.length) {
+            await sock.sendMessage(
+                chatId,
+                { text: '❌ Use: .autoread +exc <number1,number2>' },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutoreadConfig({
+            ...current,
+            excludeNumbers: Array.from(new Set([...(current.excludeNumbers || []), ...nums])),
+        });
+        await sock.sendMessage(
+            chatId,
+            { text: formatNumberListCard(updated, 'exclude') },
             { quoted: message }
         );
         return;
@@ -533,64 +644,71 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     }
 
     if (first === 'add') {
-        const nums = parseNumberTokens(restArgs);
+        const explicitTarget = resolveListTarget(second);
+        const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
+        const targetArgs = explicitTarget ? effectiveArgs.slice(2) : restArgs;
+        const nums = parseNumberTokens(targetArgs);
+
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: '❌ Provide at least one valid phone number with country code (e.g. `.autoread add 2348144317152`).' },
+                { text: '❌ Use: .autoread add [inc|exc] <num1,num2>' },
                 { quoted: message }
             );
             return;
         }
-        const listKey =
-            current.filterType === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
         const updated = saveAutoreadConfig({
             ...current,
             [listKey]: Array.from(new Set([...(current[listKey] || []), ...nums])),
         });
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: formatNumberListCard(updated, target) },
             { quoted: message }
         );
         return;
     }
 
     if (first === 'remove' || first === 'del' || first === 'delete') {
-        const nums = parseNumberTokens(restArgs);
+        const explicitTarget = resolveListTarget(second);
+        const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
+        const targetArgs = explicitTarget ? effectiveArgs.slice(2) : restArgs;
+        const nums = parseNumberTokens(targetArgs);
+
         if (!nums.length) {
             await sock.sendMessage(
                 chatId,
-                { text: '❌ Provide the phone number to remove (e.g. `.autoread remove 2348144317152`).' },
+                { text: '❌ Use: .autoread remove [inc|exc] <number>' },
                 { quoted: message }
             );
             return;
         }
         const removeSet = new Set(nums);
-        const listKey =
-            current.filterType === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
         const updated = saveAutoreadConfig({
             ...current,
             [listKey]: (current[listKey] || []).filter((n) => !removeSet.has(n)),
         });
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: formatNumberListCard(updated, target) },
             { quoted: message }
         );
         return;
     }
 
     if (first === 'clear') {
-        const listKey =
-            current.filterType === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const explicitTarget = resolveListTarget(second);
+        const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
+        const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
         const updated = saveAutoreadConfig({
             ...current,
             [listKey]: [],
         });
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: formatNumberListCard(updated, target) },
             { quoted: message }
         );
         return;
@@ -608,6 +726,7 @@ module.exports = {
     saveAutoreadConfig,
     buildStyledMessage,
     formatStatusCard,
+    formatNumberListCard,
     handleAutoreadMessage,
     handleAutoread,
     autoreadCommand,
