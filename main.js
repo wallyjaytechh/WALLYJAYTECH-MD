@@ -344,7 +344,7 @@ if (!isGroup && !isStatus && message.key.addressingMode === 'lid' && message.key
         
         // Handle autoread functionality
         await handleAutoread(sock, message);
-        await handleAutoread(sock, message);
+        
 
         // Store message for antidelete feature
         if (message.message) {
