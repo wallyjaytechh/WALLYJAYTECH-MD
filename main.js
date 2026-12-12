@@ -9,7 +9,7 @@
 //                ██║    ██║██╔══██╗██║     ██║  ╚██╗ ██╔╝   ██║██╔══██╗╚██╗ ██╔╝╚══██╔══╝██╔════╝██╔════╝██║  ██║      ████╗ ████║██╔══██╗                              //
 //                ██║ █╗ ██║███████║██║     ██║   ╚████╔╝    ██║███████║ ╚████╔╝    ██║   █████╗  ██║     ███████║█████╗██╔████╔██║██║  ██║                               //
 //                ██║███╗██║██╔══██║██║     ██║    ╚██╔╝██   ██║██╔══██║  ╚██╔╝     ██║   ██╔══╝  ██║     ██╔══██║╚════╝██║╚██╔╝██║██║  ██║                               //
-//                ╚███╔███╔╝██║  ██║███████╗███████╗██║ ╚█████╔╝██║  ██║   ██║      ██║   ███████╗╚██████╗██║  ██║      ██║ ╚═╝ ██║██████╔╝                              //
+//                ╚███╔███╔╝██║  ██║███████╗███████╗██║ ╚█████╔╝██║  ██║   ██║      ██║   ███████╗╚██████╗██║  ██║      ╚═╝ ╚═╝ ██║██████╔╝                              //
 //                 ╚══╝╚══╝ ╚═╝  ╚═╝╚══════╝╚══════╝╚═╝  ╚════╝ ╚═╝  ╚═╝   ╚═╝      ╚═╝   ╚══════╝ ╚═════╝╚═╝  ╚═╝      ╚═╝     ╚═╝╚═════╝                                 //
 //                                                                                                                                                                                        //
 //                                                                 𝐂𝐎𝐏𝐘𝐑𝐈𝐆𝐇𝐓 2025                                                                                                        //
@@ -1607,7 +1607,11 @@ case userMessage.startsWith('.autorecord'):
                 commandExecuted = true;
                 break;
             case userMessage.startsWith('.autoread'):
-                await autoreadCommand(sock, chatId, message);
+                {
+                    const autoreadRawArgs = rawText.replace(/^autoread\s*/i, '').trim();
+                    const autoreadSplit = autoreadRawArgs ? autoreadRawArgs.split(/\s+/) : [];
+                    await autoreadCommand(sock, chatId, message, autoreadSplit, autoreadSplit);
+                }
                 commandExecuted = true;
                 break;
             case userMessage.startsWith('.heart'):
