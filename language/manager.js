@@ -1,102 +1,185 @@
-// language/manager.js
 const fs = require('fs');
 const path = require('path');
 const settings = require('../settings');
+
+function getSupabaseCreds() {
+    const url = (
+        process.env.SUPABASE_URL ||
+        process.env.NEXT_PUBLIC_SUPABASE_URL ||
+        ''
+    ).trim();
+    const key = (
+        process.env.SUPABASE_SERVICE_KEY ||
+        process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+        ''
+    ).trim();
+    return { url, key };
+}
 
 class LanguageManager {
     constructor() {
         this.defaultLanguage = settings.botLanguage || 'en';
         this.userLangFile = path.join(__dirname, '../data/user_langs.json');
-        this.ownerLangFile = path.join(__dirname, '../data/owner_lang.json');  // ← NEW
-        this.ownerNumber = settings.ownerNumber || '2348144317152';
+        this.ownerLangFile = path.join(__dirname, '../data/owner_lang.json');
+        this.ownerNumber = String(settings.ownerNumber || '2348144317152').replace(/\D/g, '');
         this.ensureFiles();
+        this.syncFromSupabase().catch(() => {});
     }
 
     ensureFiles() {
         try {
-            // Ensure user_langs.json
             if (!fs.existsSync(this.userLangFile)) {
                 const dir = path.dirname(this.userLangFile);
                 if (!fs.existsSync(dir)) {
                     fs.mkdirSync(dir, { recursive: true });
                 }
                 fs.writeFileSync(this.userLangFile, JSON.stringify({}, null, 2));
-                console.log(`✅ Created: ${this.userLangFile}`);
             }
 
-            // Ensure owner_lang.json (separate file, not overwritten by updates)
             if (!fs.existsSync(this.ownerLangFile)) {
                 const dir = path.dirname(this.ownerLangFile);
                 if (!fs.existsSync(dir)) {
                     fs.mkdirSync(dir, { recursive: true });
                 }
-                // Set default language from settings.js
-                fs.writeFileSync(this.ownerLangFile, JSON.stringify({
-                    language: this.defaultLanguage
-                }, null, 2));
-                console.log(`✅ Created: ${this.ownerLangFile} with language: ${this.defaultLanguage}`);
+                fs.writeFileSync(
+                    this.ownerLangFile,
+                    JSON.stringify({ language: this.defaultLanguage }, null, 2)
+                );
             }
         } catch (e) {
-            console.error('Error creating files:', e);
+            console.error('Error creating language files:', e);
         }
     }
 
-    getUserLanguage(userId) {
-        try {
-            // Check if this is the owner
-            if (userId === this.ownerNumber || userId.includes(this.ownerNumber)) {
-                // Get owner's language from separate file
-                if (fs.existsSync(this.ownerLangFile)) {
-                    const data = JSON.parse(fs.readFileSync(this.ownerLangFile, 'utf8'));
-                    if (data.language) {
-                        return data.language;
-                    }
-                }
-            }
+    isOwnerId(userId) {
+        const digits = String(userId || '').replace(/\D/g, '');
+        if (!digits || !this.ownerNumber) return false;
+        return (
+            digits === this.ownerNumber ||
+            digits.includes(this.ownerNumber) ||
+            this.ownerNumber.includes(digits)
+        );
+    }
 
-            // Check user_langs.json for other users
-            if (fs.existsSync(this.userLangFile)) {
-                const data = JSON.parse(fs.readFileSync(this.userLangFile, 'utf8'));
-                if (data[userId]) {
-                    return data[userId];
+    writeLocalLanguage(userId, langCode, forceOwner = false) {
+        this.ensureFiles();
+        if (forceOwner || this.isOwnerId(userId)) {
+            fs.writeFileSync(
+                this.ownerLangFile,
+                JSON.stringify({ language: langCode }, null, 2)
+            );
+            return;
+        }
+        let data = {};
+        if (fs.existsSync(this.userLangFile)) {
+            data = JSON.parse(fs.readFileSync(this.userLangFile, 'utf8'));
+        }
+        data[userId] = langCode;
+        fs.writeFileSync(this.userLangFile, JSON.stringify(data, null, 2));
+    }
+
+    async syncFromSupabase(userIdOverride = null) {
+        const { url, key } = getSupabaseCreds();
+        const userId = userIdOverride || process.env.USER_ID;
+        if (!url || !key || !userId) return null;
+
+        try {
+            const res = await fetch(
+                `${url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+                {
+                    headers: {
+                        apikey: key,
+                        Authorization: `Bearer ${key}`,
+                    },
                 }
+            );
+            if (!res.ok) return null;
+            const rows = await res.json();
+            const remoteLang = rows?.[0]?.bot_controls?.language;
+            if (remoteLang && typeof remoteLang === 'string') {
+                this.writeLocalLanguage(this.ownerNumber || userId, remoteLang, true);
+                return remoteLang;
+            }
+        } catch (e) {}
+        return null;
+    }
+
+    async pushToSupabase(langCode, userIdOverride = null) {
+        const { url, key } = getSupabaseCreds();
+        const userId = userIdOverride || process.env.USER_ID;
+        if (!url || !key || !userId) return;
+
+        try {
+            const getRes = await fetch(
+                `${url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+                {
+                    headers: {
+                        apikey: key,
+                        Authorization: `Bearer ${key}`,
+                    },
+                }
+            );
+            if (!getRes.ok) return;
+            const rows = await getRes.json();
+            const existingControls =
+                rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
+                    ? rows[0].bot_controls
+                    : {};
+
+            await fetch(
+                `${url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`,
+                {
+                    method: 'PATCH',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        apikey: key,
+                        Authorization: `Bearer ${key}`,
+                    },
+                    body: JSON.stringify({
+                        bot_controls: {
+                            ...existingControls,
+                            language: langCode,
+                        },
+                    }),
+                }
+            );
+        } catch (e) {}
+    }
+
+    getLastSelectedLanguage(userId = null) {
+        try {
+            if (userId && !this.isOwnerId(userId) && fs.existsSync(this.userLangFile)) {
+                const userMap = JSON.parse(fs.readFileSync(this.userLangFile, 'utf8'));
+                if (userMap[userId]) return userMap[userId];
+            }
+            if (fs.existsSync(this.ownerLangFile)) {
+                const ownerData = JSON.parse(fs.readFileSync(this.ownerLangFile, 'utf8'));
+                if (ownerData.language) return ownerData.language;
+            }
+            if (fs.existsSync(this.userLangFile)) {
+                const userMap = JSON.parse(fs.readFileSync(this.userLangFile, 'utf8'));
+                const values = Object.values(userMap || {});
+                if (values.length > 0) return values[values.length - 1];
             }
         } catch (e) {}
         return this.defaultLanguage;
     }
 
+    getUserLanguage(userId) {
+        return this.getLastSelectedLanguage(userId);
+    }
+
     getOwnerLanguage() {
-        try {
-            if (fs.existsSync(this.ownerLangFile)) {
-                const data = JSON.parse(fs.readFileSync(this.ownerLangFile, 'utf8'));
-                if (data.language) {
-                    return data.language;
-                }
-            }
-        } catch (e) {}
-        return this.defaultLanguage;
+        return this.getLastSelectedLanguage(null);
     }
 
     setUserLanguage(userId, langCode) {
         try {
-            // If owner, save to owner_lang.json (won't be overwritten by updates)
-            if (userId === this.ownerNumber || userId.includes(this.ownerNumber)) {
-                fs.writeFileSync(this.ownerLangFile, JSON.stringify({
-                    language: langCode
-                }, null, 2));
-                console.log(`✅ Owner language saved to: ${this.ownerLangFile} (${langCode})`);
-                return true;
+            this.writeLocalLanguage(userId, langCode, false);
+            if (this.isOwnerId(userId)) {
+                this.pushToSupabase(langCode).catch(() => {});
             }
-
-            // For other users, save to user_langs.json
-            let data = {};
-            if (fs.existsSync(this.userLangFile)) {
-                data = JSON.parse(fs.readFileSync(this.userLangFile, 'utf8'));
-            }
-            data[userId] = langCode;
-            fs.writeFileSync(this.userLangFile, JSON.stringify(data, null, 2));
-            console.log(`✅ User language saved: ${userId} → ${langCode}`);
-            
             return true;
         } catch (e) {
             console.error('Error saving language:', e);
