@@ -1914,20 +1914,6 @@ async function handleGroupParticipantUpdate(sock, update) {
     }
 }
 
-process.on('SIGINT', async () => {
-    log('🛑 Shutting down...');
-    try {
-        const autorecord = require('./commands/autorecord');
-        autorecord.stopAllInfiniteRecordings();
-    } catch (e) {}
-    try {
-        const autotyping = require('./commands/autotyping');
-        autotyping.stopAllInfiniteTyping();
-    } catch (e) {}
-    log('✅ Cleanup complete');
-    process.exit(0);
-});
-
 module.exports = {
     handleMessages,
     handleGroupParticipantUpdate,
