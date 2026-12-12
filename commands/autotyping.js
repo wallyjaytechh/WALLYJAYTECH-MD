@@ -256,6 +256,51 @@ async function resolveTargetUserId(userIdOverride = null) {
     return null;
 }
 
+async function syncSessionCountToSupabase(userIdOverride = null) {
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
+    const userId = await resolveTargetUserId(userIdOverride);
+    if (!supabaseUrl || !supabaseKey || !userId) return;
+
+    try {
+        const getRes = await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+            {
+                headers: {
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
+                },
+            }
+        );
+        if (!getRes.ok) return;
+        const rows = await getRes.json();
+        const existingControls =
+            rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
+                ? rows[0].bot_controls
+                : {};
+
+        const count = activeInfiniteTypingSessions.size;
+        if (existingControls.autotypingActiveSessions === count) return;
+
+        await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`,
+            {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
+                },
+                body: JSON.stringify({
+                    bot_controls: {
+                        ...existingControls,
+                        autotypingActiveSessions: count,
+                    },
+                }),
+            }
+        );
+    } catch (e) {}
+}
+
 async function pushAutotypingToSupabase(normalized, userIdOverride = null) {
     const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
     const userId = await resolveTargetUserId(userIdOverride);
@@ -287,6 +332,7 @@ async function pushAutotypingToSupabase(normalized, userIdOverride = null) {
             autotypingInfinite: normalized.infinite,
             autotypingIncludeMode: normalized.includeMode,
             autotypingNumberList: normalized.numberList,
+            autotypingActiveSessions: activeInfiniteTypingSessions.size,
             autotypingConfig: normalized,
         };
 
@@ -605,6 +651,7 @@ function stopInfiniteTyping(chatId) {
     if (session && session.intervalId) {
         clearInterval(session.intervalId);
         activeInfiniteTypingSessions.delete(chatId);
+        syncSessionCountToSupabase().catch(() => {});
         return true;
     }
     return false;
@@ -616,6 +663,9 @@ function stopAllInfiniteTyping() {
         clearInterval(session.intervalId);
         activeInfiniteTypingSessions.delete(chatId);
         count++;
+    }
+    if (count > 0) {
+        syncSessionCountToSupabase().catch(() => {});
     }
     return count;
 }
@@ -641,6 +691,7 @@ async function startInfiniteTyping(sock, chatId, message = null) {
             }
         }, 10000);
         activeInfiniteTypingSessions.set(chatId, session);
+        syncSessionCountToSupabase(sock?.slotMeta?.userId || null).catch(() => {});
         return true;
     } catch (e) {
         return false;
