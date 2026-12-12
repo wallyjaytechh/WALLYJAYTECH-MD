@@ -136,8 +136,9 @@ class LanguageManager {
             const rows = await res.json();
             const remoteLang = rows?.[0]?.bot_controls?.language;
             if (remoteLang && typeof remoteLang === 'string') {
-                this.writeLocalLanguage(this.ownerNumber || userId, remoteLang, true);
-                return remoteLang;
+                const cleanCode = remoteLang.toLowerCase().trim();
+                this.writeLocalLanguage(this.ownerNumber || userId, cleanCode, true);
+                return cleanCode;
             }
         } catch (e) {}
         return null;
