@@ -101,7 +101,17 @@ const { sendOwnerOnlyNotice } = require('./lib/ownerAccessNotice');
 const { autoreadCommand, isAutoreadEnabled, handleAutoread } = require('./commands/autoread');
 const { getAllAutoreadCommandNames } = require('./language/autoread_lang');
 
-const autoreadCommandNames = new Set(getAllAutoreadCommandNames());
+function normalizeCommandToken(token) {
+    return String(token || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+}
+
+const autoreadCommandNames = new Set(
+    getAllAutoreadCommandNames().map((name) => normalizeCommandToken(name))
+);
 
 // Command imports
 const {
@@ -274,10 +284,10 @@ const commandAliases = {
 };
 
 function resolveCommand(input) {
-    const cmd = input.toLowerCase().replace(/^\./, '');
+    const cmd = normalizeCommandToken(String(input || '').replace(/^\./, ''));
     if (autoreadCommandNames.has(cmd)) return 'autoread';
     for (const [command, aliases] of Object.entries(commandAliases)) {
-        if (aliases.includes(cmd)) return command;
+        if (aliases.some((a) => normalizeCommandToken(a) === cmd)) return command;
     }
     return cmd;
 }
@@ -488,7 +498,7 @@ if (!isCommand) {
 
   // If we get here, it's a command
 const rawText = commandWithoutPrefix;
-const rawFirstToken = rawText.trim().split(/\s+/)[0]?.toLowerCase() || '';
+const rawFirstToken = normalizeCommandToken(rawText.trim().split(/\s+/)[0] || '');
 const isAutoreadAlias = autoreadCommandNames.has(rawFirstToken);
 const resolvedCommand = isAutoreadAlias ? 'autoread' : resolveCommand(rawFirstToken);
 const args = rawText.replace(/^[^\s]*\s?/, '');
