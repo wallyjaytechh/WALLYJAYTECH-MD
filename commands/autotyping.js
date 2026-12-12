@@ -1,163 +1,586 @@
-//════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════//
-//                                                                                                                                                                                        //
-//                                                             𝐖𝐀𝐋𝐋𝐘𝐉𝐀𝐘𝐓𝐄𝐂𝐇-𝐌𝐃 𝐁𝐎𝐓                                                                                                     //
-//                                                                                                                                                                                        //
-//                                                                  𝐕 : 1.0.0                                                                                                             //
-//                                                                                                                                                                                        //
-//                                                                                                                                                                                        //
-//                ██╗    ██╗ █████╗ ██╗     ██╗  ██╗   ██╗   ██╗ █████╗ ██╗   ██╗████████╗███████╗ ██████╗██╗  ██╗      ███╗   ███╗██████╗                                 //
-//                ██║    ██║██╔══██╗██║     ██║  ╚██╗ ██╔╝   ██║██╔══██╗╚██╗ ██╔╝╚══██╔══╝██╔════╝██╔════╝██║  ██║      ████╗ ████║██╔══██╗                              //
-//                ██║ █╗ ██║███████║██║     ██║   ╚████╔╝    ██║███████║ ╚████╔╝    ██║   █████╗  ██║     ███████║█████╗██╔████╔██║██║  ██║                               //
-//                ██║███╗██║██╔══██║██║     ██║    ╚██╔╝██   ██║██╔══██║  ╚██╔╝     ██║   ██╔══╝  ██║     ██╔══██║╚════╝██║╚██╔╝██║██║  ██║                               //
-//                ╚███╔███╔╝██║  ██║███████╗███████╗██║ ╚█████╔╝██║  ██║   ██║      ██║   ███████╗╚██████╗██║  ██║      ██║ ╚═╝ ██║██████╔╝                              //
-//                 ╚══╝╚══╝ ╚═╝  ╚═╝╚══════╝╚══════╝╚═╝  ╚════╝ ╚═╝  ╚═╝   ╚═╝      ╚═╝   ╚══════╝ ╚═════╝╚═╝  ╚═╝      ╚═╝     ╚═╝╚═════╝                                 //
-//                                                                                                                                                                                        //
-//                                                                 𝐂𝐎𝐏𝐘𝐑𝐈𝐆𝐇𝐓 2025                                                                                                        //
-//                                                                                                                                                                                        //
-//                                                                                                                                                                                        //
-//════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════//
-//* 
-//  * project_name : WALLYJAYTECH-MD
-//  * author : wallyjaytech
-//  * youtube : https://www.youtube.com/wallyjaytechy
-//  * description : WALLYJAYTECH-MD ,A Multi-Device whatsapp user bot.
-//*
-//*
-//re-upload? recode? copy code? give credit to wallyjaytech 2025:)
-//Instagram: wallyjaytech
-//Telegram: t.me/wallyjaytech
-//GitHub: wallyjaytechh
-//WhatsApp: +2348144317152
-//want more free bot scripts? subscribe to my youtube channel: https://youtube.com/@wallyjaytechy
-//   * Created By Github: wallyjaytechh.
-//   * Credit To ally jay tech
-//   * © 2025 WALLYJAYTECH-MD.
-// ⛥┌┤
-// */
-/**
- * WALLYJAYTECH-MD - A WhatsApp Bot
- * Autotyping Command - Shows fake typing status (with infinite mode)
- * Professional Version with Include/Exclude system
- */
-
 const fs = require('fs');
 const path = require('path');
-const isOwnerOrSudo = require('../lib/isOwner');
 
-const configPath = path.join(__dirname, '..', 'data', 'autotyping.json');
-const activeInfiniteTypingSessions = new Map();
+let getCurrentStyle = () => 2;
+let getCurrentFont = () => 1;
+let applyFont = (text) => text;
 
-const channelInfo = {
-    contextInfo: {
-        forwardingScore: 1,
-        isForwarded: true,
-        forwardedNewsletterMessageInfo: {
-            newsletterJid: '120363420618370733@newsletter',
-            newsletterName: 'WALLYJAYTECH-MD BOTS',
-            serverMessageId: -1
-        }
+try {
+    const menuStyleMod = require('./menustyle');
+    if (typeof menuStyleMod.getCurrentStyle === 'function') {
+        getCurrentStyle = menuStyleMod.getCurrentStyle;
     }
+} catch (e) {}
+
+try {
+    const menuFontMod = require('./menufont');
+    if (typeof menuFontMod.getCurrentFont === 'function') {
+        getCurrentFont = menuFontMod.getCurrentFont;
+    }
+    if (typeof menuFontMod.applyFont === 'function') {
+        applyFont = menuFontMod.applyFont;
+    }
+} catch (e) {}
+
+let langManager = null;
+try {
+    langManager = require('../language/manager');
+} catch (e) {}
+
+let autotypingLangMod = null;
+try {
+    autotypingLangMod = require('../language/autotyping_lang');
+} catch (e) {}
+
+let botSettings = {};
+try {
+    botSettings = require('../settings');
+} catch (e) {}
+
+const SUPPORTED_LANGUAGES = autotypingLangMod?.SUPPORTED_LANGUAGES || { en: true };
+const isRtlLang =
+    typeof autotypingLangMod?.isRtlLang === 'function'
+        ? autotypingLangMod.isRtlLang
+        : (code) => ['ar', 'he', 'fa', 'ur'].includes(String(code || '').toLowerCase());
+
+const EN_TEXT = {
+    cmdName: 'autotyping',
+    settingsTitle: 'AUTO-TYPING SETTINGS',
+    cmdsTitle: 'COMMANDS',
+    status: 'Status',
+    mode: 'Mode',
+    duration: 'Duration',
+    infinite: 'Infinite',
+    filter: 'Filter',
+    sessions: 'Sessions',
+    on: 'ON',
+    off: 'OFF',
+    onSign: '✅',
+    offSign: '❌',
+    allChats: 'All Chats',
+    groups: 'Groups Only',
+    dms: 'DMs Only',
+    include: 'Include',
+    exclude: 'Exclude',
+    none: 'None',
+    alreadyEnabledTitle: 'ALREADY ENABLED',
+    alreadyEnabledLine: 'Auto-Typing is already ON',
+    alreadyDisabledTitle: 'ALREADY DISABLED',
+    alreadyDisabledLine: 'Auto-Typing is already OFF',
+    alreadySetTitle: 'ALREADY SET',
+    alreadyAddedTitle: 'ALREADY IN LIST',
+    alreadyInListTip: 'Number is already saved',
+    notInListTitle: 'NOT IN LIST',
+    nothingToRemoveTip: 'Number was not found',
+    alreadyEmptyTitle: 'ALREADY EMPTY',
+    listEmptyTip: 'Number list is already empty',
+    missingNumTitle: 'MISSING NUMBER',
+    missingNumLine: 'Provide a valid phone number',
+    ownerOnlyTitle: 'OWNER ONLY',
+    ownerOnlyLine: 'Only owner/sudo can use this',
 };
 
+function getAutotypingText(langCode, key) {
+    if (typeof autotypingLangMod?.getAutotypingText === 'function') {
+        const val = autotypingLangMod.getAutotypingText(langCode, key);
+        if (val) return val;
+    }
+    return EN_TEXT[key] || key;
+}
+
+function resolveAutotypingSubcommand(token, langCode = 'en') {
+    if (typeof autotypingLangMod?.resolveAutotypingSubcommand === 'function') {
+        const mapped = autotypingLangMod.resolveAutotypingSubcommand(token, langCode);
+        if (mapped) return mapped;
+    }
+    return normalizeToken(token);
+}
+
+const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autotyping.json');
+const activeInfiniteTypingSessions = new Map();
+const MAX_CARD_LINE_LEN = 34;
+const RLM = '\u200F';
 const DEFAULT_DURATION = 60;
 
-const defaultConfig = {
+const DEFAULT_CONFIG = {
     enabled: false,
     mode: 'all',
     duration: DEFAULT_DURATION,
     infinite: false,
     includeMode: false,
-    numberList: []
+    numberList: [],
 };
 
-// ═══════════════════════════════════════
-// CONFIGURATION (Auto-migrate on update)
-// ═══════════════════════════════════════
+let activeUserId = process.env.USER_ID || null;
 
-function initConfig() {
+function normalizeToken(val) {
+    return String(val || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+}
+
+function resolveActiveLang(sock = null, message = null) {
     try {
-        const dataDir = path.join(__dirname, '..', 'data');
-        if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-        
-        const configHash = JSON.stringify(defaultConfig);
-        
-        if (!fs.existsSync(configPath)) {
-            fs.writeFileSync(configPath, JSON.stringify({ ...defaultConfig, _hash: configHash }, null, 2));
-        }
-        
-        const config = JSON.parse(fs.readFileSync(configPath));
-        let needsUpdate = false;
-        
-        for (const [key, value] of Object.entries(defaultConfig)) {
-            if (config[key] === undefined) { config[key] = value; needsUpdate = true; }
-        }
-        if (config._hash !== configHash) needsUpdate = true;
-        
-        if (needsUpdate) {
-            config._hash = configHash;
-            fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-            console.log('📝 Autotyping config migrated');
-        }
-        
-        return config;
-    } catch (error) { return { ...defaultConfig }; }
-}
-
-// ═══════════════════════════════════════
-// UTILITY FUNCTIONS
-// ═══════════════════════════════════════
-
-function extractPhoneNumber(jid) {
-    if (!jid) return null;
-    return jid.split('@')[0].split(':')[0].replace(/[^0-9]/g, '');
-}
-
-function isNumberInList(jid, message) {
-    const config = initConfig();
-    if (!config.numberList || config.numberList.length === 0) return null;
-
-    const chatId = message.key.remoteJid;
-    const isGroup = chatId?.endsWith('@g.us');
-    let phone = null;
-
-    if (isGroup) {
-        const participant = message.key.participant || message.participant;
-        if (participant) {
-            if (message.key.participantAlt?.includes('@s.whatsapp.net')) {
-                phone = extractPhoneNumber(message.key.participantAlt);
-            } else if (!participant.endsWith('@lid')) {
-                phone = extractPhoneNumber(participant);
-            } else {
-                try {
-                    const store = require('./lightweight_store');
-                    const contact = store.contacts[participant];
-                    if (contact?.id?.includes('@s.whatsapp.net')) phone = extractPhoneNumber(contact.id);
-                } catch (e) {}
+        const rawSender = message?.key?.participant || message?.key?.remoteJid || '';
+        const senderDigits = String(rawSender).split('@')[0].split(':')[0];
+        if (langManager) {
+            if (typeof langManager.getLastSelectedLanguage === 'function') {
+                const lastLang = langManager.getLastSelectedLanguage(senderDigits);
+                if (lastLang && SUPPORTED_LANGUAGES[String(lastLang).toLowerCase()]) {
+                    return String(lastLang).toLowerCase();
+                }
+            }
+            if (typeof langManager.getUserLanguage === 'function' && senderDigits) {
+                const userLang = langManager.getUserLanguage(senderDigits);
+                if (userLang && SUPPORTED_LANGUAGES[String(userLang).toLowerCase()]) {
+                    return String(userLang).toLowerCase();
+                }
             }
         }
-    } else {
-        if (message.key.remoteJidAlt?.includes('@s.whatsapp.net')) {
-            phone = extractPhoneNumber(message.key.remoteJidAlt);
+    } catch (e) {}
+
+    const fallback = String(
+        sock?.slotMeta?.language ||
+            botSettings?.botLanguage ||
+            process.env.BOT_LANGUAGE ||
+            'en'
+    ).toLowerCase();
+    return SUPPORTED_LANGUAGES[fallback] ? fallback : 'en';
+}
+
+function isCommandAllowedForLang(message, langCode) {
+    const rawText = String(
+        message?.message?.conversation ||
+            message?.message?.extendedTextMessage?.text ||
+            message?.message?.imageMessage?.caption ||
+            message?.message?.videoMessage?.caption ||
+            ''
+    ).trim();
+    const firstPart = rawText.split(/\s+/)[0] || '';
+    const withoutPrefix = firstPart.replace(/^[./!#]+/, '');
+    if (!withoutPrefix) return true;
+    const expectedCmd = getAutotypingText(langCode, 'cmdName');
+    const normalized = normalizeToken(withoutPrefix);
+    return normalized === normalizeToken(expectedCmd) || normalized === 'autotyping';
+}
+
+function getSupabaseCredentials() {
+    const url = (
+        process.env.SUPABASE_URL ||
+        process.env.NEXT_PUBLIC_SUPABASE_URL ||
+        ''
+    ).trim();
+    const key = (
+        process.env.SUPABASE_SERVICE_KEY ||
+        process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.SUPABASE_ANON_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+        ''
+    ).trim();
+    return { url, key };
+}
+
+function normalizeDigits(val) {
+    return String(val || '').replace(/\D/g, '');
+}
+
+function cleanNumberArray(arr) {
+    if (!Array.isArray(arr)) return [];
+    return Array.from(
+        new Set(
+            arr
+                .map((n) => normalizeDigits(n))
+                .filter((n) => n.length >= 7)
+        )
+    );
+}
+
+function normalizeAutotypingConfig(raw = {}) {
+    const mode = ['all', 'dms', 'groups'].includes(raw.mode) ? raw.mode : 'all';
+    const parsedDur = parseInt(raw.duration, 10);
+    const duration =
+        Number.isFinite(parsedDur) && parsedDur >= 5 && parsedDur <= 120
+            ? parsedDur
+            : DEFAULT_DURATION;
+    const infinite = Boolean(raw.infinite);
+    const includeMode =
+        raw.filterType === 'include'
+            ? true
+            : raw.filterType === 'exclude'
+                ? false
+                : Boolean(raw.includeMode);
+    const numberList = cleanNumberArray(raw.numberList);
+
+    return {
+        enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled,
+        mode,
+        duration,
+        infinite,
+        includeMode,
+        numberList,
+    };
+}
+
+function readAutotypingConfig() {
+    try {
+        if (fs.existsSync(CONFIG_PATH)) {
+            const parsed = JSON.parse(fs.readFileSync(CONFIG_PATH, 'utf8'));
+            return normalizeAutotypingConfig(parsed);
+        }
+    } catch (e) {}
+    return { ...DEFAULT_CONFIG };
+}
+
+function isAutotypingEnabled() {
+    return Boolean(readAutotypingConfig().enabled);
+}
+
+async function resolveTargetUserId(userIdOverride = null) {
+    if (userIdOverride) {
+        activeUserId = userIdOverride;
+        return userIdOverride;
+    }
+    if (process.env.USER_ID) {
+        activeUserId = process.env.USER_ID;
+        return process.env.USER_ID;
+    }
+    if (activeUserId) return activeUserId;
+    if (langManager && typeof langManager.resolveTargetUserId === 'function') {
+        const found = await langManager.resolveTargetUserId().catch(() => null);
+        if (found) {
+            activeUserId = found;
+            return found;
+        }
+    }
+    return null;
+}
+
+async function pushAutotypingToSupabase(normalized, userIdOverride = null) {
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
+    const userId = await resolveTargetUserId(userIdOverride);
+
+    if (!supabaseUrl || !supabaseKey || !userId) return;
+
+    try {
+        const getRes = await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+            {
+                headers: {
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
+                },
+            }
+        );
+        if (!getRes.ok) return;
+        const rows = await getRes.json();
+        const existingControls =
+            rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
+                ? rows[0].bot_controls
+                : {};
+
+        const nextControls = {
+            ...existingControls,
+            autotyping: normalized.enabled,
+            autotypingMode: normalized.mode,
+            autotypingDuration: normalized.duration,
+            autotypingInfinite: normalized.infinite,
+            autotypingIncludeMode: normalized.includeMode,
+            autotypingNumberList: normalized.numberList,
+            autotypingConfig: normalized,
+        };
+
+        await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`,
+            {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
+                },
+                body: JSON.stringify({ bot_controls: nextControls }),
+            }
+        );
+    } catch (e) {
+        console.error('autotyping push error:', e.message);
+    }
+}
+
+function writeConfigDiskOnly(normalized) {
+    try {
+        const dir = path.dirname(CONFIG_PATH);
+        if (!fs.existsSync(dir)) {
+            fs.mkdirSync(dir, { recursive: true });
+        }
+        fs.writeFileSync(CONFIG_PATH, JSON.stringify(normalized, null, 2));
+    } catch (e) {}
+}
+
+function saveAutotypingConfig(nextConfig, userIdOverride = null) {
+    const normalized = normalizeAutotypingConfig(nextConfig);
+    writeConfigDiskOnly(normalized);
+    pushAutotypingToSupabase(normalized, userIdOverride).catch(() => {});
+    return normalized;
+}
+
+let lastRemoteSyncAt = 0;
+const REMOTE_SYNC_INTERVAL_MS = 5000;
+
+async function syncAutotypingFromSupabaseIfAvailable(sock = null, force = false) {
+    if (sock?.slotMeta?.userId) {
+        activeUserId = sock.slotMeta.userId;
+    }
+
+    const localCfg = readAutotypingConfig();
+    const now = Date.now();
+    if (!force && now - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) {
+        return localCfg;
+    }
+    lastRemoteSyncAt = now;
+
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
+    const userId = await resolveTargetUserId(sock?.slotMeta?.userId || null);
+
+    if (!supabaseUrl || !supabaseKey || !userId) {
+        return localCfg;
+    }
+
+    try {
+        const res = await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+            {
+                headers: {
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
+                },
+            }
+        );
+        if (!res.ok) return localCfg;
+        const rows = await res.json();
+        const remoteControls = rows?.[0]?.bot_controls;
+        const remoteAt = remoteControls?.autotypingConfig;
+        if (remoteAt && typeof remoteAt === 'object') {
+            const normalizedRemote = normalizeAutotypingConfig({
+                ...remoteAt,
+                enabled:
+                    typeof remoteAt.enabled === 'boolean'
+                        ? remoteAt.enabled
+                        : Boolean(remoteControls?.autotyping),
+                mode: remoteAt.mode || remoteControls?.autotypingMode || 'all',
+                duration: remoteAt.duration ?? remoteControls?.autotypingDuration ?? DEFAULT_DURATION,
+                infinite:
+                    typeof remoteAt.infinite === 'boolean'
+                        ? remoteAt.infinite
+                        : Boolean(remoteControls?.autotypingInfinite),
+                includeMode:
+                    typeof remoteAt.includeMode === 'boolean'
+                        ? remoteAt.includeMode
+                        : Boolean(remoteControls?.autotypingIncludeMode),
+                numberList: Array.isArray(remoteAt.numberList)
+                    ? remoteAt.numberList
+                    : remoteControls?.autotypingNumberList || [],
+            });
+            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
+                writeConfigDiskOnly(normalizedRemote);
+            }
+            return normalizedRemote;
+        }
+    } catch (e) {
+        console.error('autotyping sync error:', e.message);
+    }
+
+    return localCfg;
+}
+
+function fitSingleLine(text, maxLen = MAX_CARD_LINE_LEN) {
+    const str = String(text || '').trim();
+    if (str.length <= maxLen) return str;
+    if (maxLen <= 1) return str.slice(0, maxLen);
+    return `${str.slice(0, maxLen - 1).trimEnd()}…`;
+}
+
+function applyRtlDirection(text, rtl = false) {
+    if (!rtl || !text) return text;
+    return String(text)
+        .split('\n')
+        .map((line) => (line.trim() ? `${RLM}${line}` : line))
+        .join('\n');
+}
+
+function buildStyledMessage(sections, styleOverride = null, fontOverride = null, langCode = 'en') {
+    const styleId = Number(styleOverride || getCurrentStyle() || 2);
+    const rtl = isRtlLang(langCode);
+    let fullMessage = '';
+
+    for (const section of sections) {
+        const safeLines = (section.lines || []).map((line) => fitSingleLine(line));
+        if (styleId === 1) {
+            fullMessage += `╭──◆「 *${section.title}* 」◆\n├\n`;
+            for (const line of safeLines) fullMessage += `├◇ ${line}\n`;
+            fullMessage += `├\n╰─┬─★─☆─♪♪─◆\n\n`;
+        } else if (styleId === 2) {
+            fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
+            for (const line of safeLines) fullMessage += `▤ ${line}\n`;
+            fullMessage += `◈──────────────────────◈\n\n`;
+        } else if (styleId === 3) {
+            fullMessage += `╔══════════════════╗\n║ *${section.title}*\n║ ══════════════════\n`;
+            for (const line of safeLines) fullMessage += `║ ${line}\n`;
+            fullMessage += `╚══════════════════╝\n\n`;
+        } else if (styleId === 4) {
+            fullMessage += `╭──〔 *${section.title}* 〕─┈𓊉꧂\n║     ╭──────────────┈❀\n`;
+            for (const line of safeLines) fullMessage += `║☠║ ${line}\n`;
+            fullMessage += `║     ╰──────────────┈❀\n╰───────────────────┈𓊉꧂\n\n`;
+        } else if (styleId === 5) {
+            fullMessage += `  🌀◈── *${section.title}* ──◈❃🌸❃\n\n╭──────────●●➤\n`;
+            for (const line of safeLines) fullMessage += `┊ ${line}\n`;
+            fullMessage += `╰──────·••─────•────●○\n\n`;
+        } else if (styleId === 6) {
+            fullMessage += `╭──〈 *${section.title}* 〉──💕⃝🕊️\n`;
+            for (const line of safeLines) fullMessage += `⚚  ${line}\n`;
+            fullMessage += `╰────────────────✌︎㋡\n\n`;
+        } else if (styleId === 7) {
+            fullMessage += `╔══════════════════❥❥❥\n✧  *${section.title}*\n╚══════════════════❥❥❥\n`;
+            for (const line of safeLines) fullMessage += `✧  ${line}\n`;
+            fullMessage += `\n`;
         } else {
-            phone = extractPhoneNumber(jid);
+            fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
+            for (const line of safeLines) fullMessage += `▤ ${line}\n`;
+            fullMessage += `◈──────────────────────◈\n\n`;
         }
     }
 
-    if (!phone || phone.length < 7) return null;
-    const found = config.numberList.some(num => phone === num || phone.endsWith(num) || num.endsWith(phone));
-    return config.includeMode ? found : !found;
+    if (styleId === 1) fullMessage += `╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
+    else if (styleId === 2 || !styleId) fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+    else if (styleId === 3) fullMessage += `╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
+    else if (styleId === 4) fullMessage += `╭─〔 *WALLYJAYTECH-MD* 〕──┈𓊉꧂\n╰─────────────────┈𓊉꧂`;
+    else if (styleId === 5) fullMessage += `╭──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╰──────·••─────•────●○`;
+    else if (styleId === 6) fullMessage += `╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n╰──────────────✌︎㋡`;
+    else if (styleId === 7) fullMessage += `╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`;
+    else fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+
+    try {
+        const fontId = Number(fontOverride || getCurrentFont() || 1);
+        fullMessage = fullMessage
+            .split(/(https?:\/\/\S+)/g)
+            .map((part, i) => (i % 2 === 1 ? part : applyFont(part, fontId)))
+            .join('');
+    } catch (e) {}
+
+    return applyRtlDirection(fullMessage, rtl);
 }
+
+function formatAlreadyCard(title, statusLine, tipLine, langCode = 'en') {
+    return buildStyledMessage(
+        [{ title: `⚠️ ${title}`, lines: [statusLine, '', `💡 ${tipLine}`] }],
+        null,
+        null,
+        langCode
+    );
+}
+
+function formatUsageCard(title, detailLine, syntaxLine, langCode = 'en') {
+    return buildStyledMessage(
+        [{ title: `✕ ${title}`, lines: [detailLine, `• ${syntaxLine}`] }],
+        null,
+        null,
+        langCode
+    );
+}
+
+function formatBoolWithSign(isOn, langCode = 'en') {
+    const sign = isOn ? getAutotypingText(langCode, 'onSign') : getAutotypingText(langCode, 'offSign');
+    const word = isOn ? getAutotypingText(langCode, 'on') : getAutotypingText(langCode, 'off');
+    return `${sign} ${word}`;
+}
+
+function getCommandListSection(langCode = 'en') {
+    const cmd = getAutotypingText(langCode, 'cmdName');
+    return {
+        title: getAutotypingText(langCode, 'cmdsTitle'),
+        lines: [
+            `• .${cmd} on / off`,
+            `• .${cmd} mode all|dms|groups`,
+            `• .${cmd} duration <5-120>`,
+            `• .${cmd} infinite on|off|stop`,
+            `• .${cmd} include add|remove`,
+            `• .${cmd} exclude add|remove`,
+            `• .${cmd} list / status`,
+        ],
+    };
+}
+
+function formatStatusCard(config, includeCommands = false, langCode = 'en') {
+    const cfg = normalizeAutotypingConfig(config);
+    const modeLabel =
+        cfg.mode === 'groups'
+            ? getAutotypingText(langCode, 'groups')
+            : cfg.mode === 'dms'
+                ? getAutotypingText(langCode, 'dms')
+                : getAutotypingText(langCode, 'allChats');
+    const filterLabel = cfg.includeMode
+        ? getAutotypingText(langCode, 'include')
+        : getAutotypingText(langCode, 'exclude');
+
+    const sections = [
+        {
+            title: getAutotypingText(langCode, 'settingsTitle'),
+            lines: [
+                `⚡ ${getAutotypingText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
+                `🎯 ${getAutotypingText(langCode, 'mode')}: ${modeLabel}`,
+                `⏱️ ${getAutotypingText(langCode, 'duration')}: ${cfg.infinite ? 'Infinite' : `${cfg.duration}s`}`,
+                `♾️ ${getAutotypingText(langCode, 'infinite')}: ${formatBoolWithSign(cfg.infinite, langCode)}`,
+                `📋 ${getAutotypingText(langCode, 'filter')}: ${filterLabel} (${cfg.numberList.length})`,
+                `🔄 ${getAutotypingText(langCode, 'sessions')}: ${activeInfiniteTypingSessions.size}`,
+            ],
+        },
+    ];
+
+    if (includeCommands) {
+        sections.push(getCommandListSection(langCode));
+    }
+
+    return buildStyledMessage(sections, null, null, langCode);
+}
+
+function formatNumberListCard(config, langCode = 'en') {
+    const cfg = normalizeAutotypingConfig(config);
+    const tag = cfg.includeMode
+        ? getAutotypingText(langCode, 'include')
+        : getAutotypingText(langCode, 'exclude');
+    const prefix = cfg.includeMode ? '+' : '-';
+    const lines = cfg.numberList.length
+        ? cfg.numberList.map((n, idx) => `${prefix} ${tag} ${idx + 1}: +${n}`)
+        : [`${prefix} ${tag}: ${getAutotypingText(langCode, 'none')}`];
+
+    return buildStyledMessage(
+        [{ title: `${prefix} ${tag.toUpperCase()} (${cfg.numberList.length})`, lines }],
+        null,
+        null,
+        langCode
+    );
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function stopInfiniteTyping(chatId) {
     const session = activeInfiniteTypingSessions.get(chatId);
-    if (session && session.intervalId) { clearInterval(session.intervalId); activeInfiniteTypingSessions.delete(chatId); return true; }
+    if (session && session.intervalId) {
+        clearInterval(session.intervalId);
+        activeInfiniteTypingSessions.delete(chatId);
+        return true;
+    }
     return false;
 }
 
 function stopAllInfiniteTyping() {
     let count = 0;
-    for (const [chatId, session] of activeInfiniteTypingSessions.entries()) { clearInterval(session.intervalId); activeInfiniteTypingSessions.delete(chatId); count++; }
-    if (count > 0) console.log(`🛑 Stopped ${count} infinite typing sessions`);
+    for (const [chatId, session] of activeInfiniteTypingSessions.entries()) {
+        clearInterval(session.intervalId);
+        activeInfiniteTypingSessions.delete(chatId);
+        count++;
+    }
     return count;
 }
 
@@ -171,295 +594,568 @@ async function startInfiniteTyping(sock, chatId) {
         await sock.sendPresenceUpdate('composing', chatId);
         const session = { chatId, startTime: Date.now(), refreshCount: 0 };
         session.intervalId = setInterval(async () => {
-            try { await sock.sendPresenceUpdate('composing', chatId); session.refreshCount++; } catch (e) { stopInfiniteTyping(chatId); }
+            try {
+                await sock.sendPresenceUpdate('composing', chatId);
+                session.refreshCount++;
+            } catch (e) {
+                stopInfiniteTyping(chatId);
+            }
         }, 10000);
         activeInfiniteTypingSessions.set(chatId, session);
         return true;
-    } catch (e) { return false; }
-}
-
-function getModeText(mode) {
-    switch(mode) {
-        case 'all': return '🌍 All Chats';
-        case 'dms': return '💬 DMs Only';
-        case 'groups': return '👥 Groups Only';
-        default: return '🌍 All Chats';
+    } catch (e) {
+        return false;
     }
 }
 
-function getModeDescription(mode) {
-    switch(mode) {
-        case 'all': return 'Typing indicators will show in both DMs and groups.';
-        case 'dms': return 'Typing indicators will show only in private messages.';
-        case 'groups': return 'Typing indicators will show only in group chats.';
-        default: return 'Typing indicators will show in both DMs and groups.';
+async function extractSenderNumber(sock, msg, remoteJid) {
+    const candidates = [
+        msg?.key?.participantAlt,
+        msg?.key?.remoteJidAlt,
+        msg?.key?.participant,
+        remoteJid,
+    ].filter(Boolean);
+
+    for (const jid of candidates) {
+        const str = String(jid);
+        if (str.endsWith('@s.whatsapp.net')) {
+            const digits = normalizeDigits(str.split('@')[0].split(':')[0]);
+            if (digits.length >= 7) return digits;
+        }
     }
+
+    for (const jid of candidates) {
+        const str = String(jid);
+        if (str.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
+            try {
+                const pn = await sock.signalRepository.lidMapping.getPNForLID(str);
+                const digits = normalizeDigits(String(pn || '').split('@')[0].split(':')[0]);
+                if (digits.length >= 7) return digits;
+            } catch (e) {}
+        }
+    }
+
+    const fallback = candidates[0] || '';
+    return normalizeDigits(String(fallback).split('@')[0].split(':')[0]);
+}
+
+function shouldShowTypingWithConfig(sock, chatId, message, cfg) {
+    if (!cfg.enabled) return false;
+    const isGroup = String(chatId || '').endsWith('@g.us');
+    if (cfg.mode === 'dms' && isGroup) return false;
+    if (cfg.mode === 'groups' && !isGroup) return false;
+
+    if (message && Array.isArray(cfg.numberList) && cfg.numberList.length > 0) {
+        const rawCandidate =
+            message?.key?.participantAlt ||
+            message?.key?.remoteJidAlt ||
+            message?.key?.participant ||
+            chatId;
+        const phone = normalizeDigits(String(rawCandidate || '').split('@')[0].split(':')[0]);
+        if (phone.length >= 7) {
+            const found = cfg.numberList.some(
+                (num) => phone === num || phone.endsWith(num) || num.endsWith(phone)
+            );
+            return cfg.includeMode ? found : !found;
+        }
+    }
+    return true;
 }
 
 function shouldShowTyping(chatId, message) {
     try {
-        const config = initConfig();
-        if (!config.enabled) return false;
-        
-        const isGroup = chatId.endsWith('@g.us');
-        switch(config.mode) {
-            case 'all': break;
-            case 'dms': if (isGroup) return false; break;
-            case 'groups': if (!isGroup) return false; break;
-            default: break;
-        }
-        
-        if (message) {
-            const listResult = isNumberInList(chatId, message);
-            if (listResult !== null && !listResult) return false;
-        }
-        
-        return true;
-    } catch (e) { return false; }
+        const cfg = readAutotypingConfig();
+        return shouldShowTypingWithConfig(null, chatId, message, cfg);
+    } catch (e) {
+        return false;
+    }
 }
 
-function isAutotypingEnabled() { try { return initConfig().enabled; } catch (e) { return false; } }
-
-const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-
-// ═══════════════════════════════════════
-// TYPING HANDLERS
-// ═══════════════════════════════════════
-
 async function handleAutotypingForMessage(sock, chatId, userMessage, message) {
-    if (!shouldShowTyping(chatId, message)) return false;
     try {
-        const config = initConfig();
-        if (config.infinite) return await startInfiniteTyping(sock, chatId);
-        const duration = config.duration || DEFAULT_DURATION;
+        const cfg = await syncAutotypingFromSupabaseIfAvailable(sock, false);
+        if (!cfg.enabled) return false;
+
+        const isGroup = String(chatId || '').endsWith('@g.us');
+        if (cfg.mode === 'dms' && isGroup) return false;
+        if (cfg.mode === 'groups' && !isGroup) return false;
+
+        if (message && cfg.numberList.length > 0) {
+            const senderNumber = await extractSenderNumber(sock, message, chatId);
+            if (senderNumber.length >= 7) {
+                const found = cfg.numberList.some(
+                    (num) =>
+                        senderNumber === num ||
+                        senderNumber.endsWith(num) ||
+                        num.endsWith(senderNumber)
+                );
+                const allowed = cfg.includeMode ? found : !found;
+                if (!allowed) return false;
+            }
+        }
+
+        if (cfg.infinite) return await startInfiniteTyping(sock, chatId);
+
+        const duration = cfg.duration || DEFAULT_DURATION;
         const refreshMs = duration <= 10 ? 2000 : 5000;
         const totalLoops = Math.floor((duration * 1000) / refreshMs);
         await sock.presenceSubscribe(chatId);
         await delay(200);
         await sock.sendPresenceUpdate('composing', chatId);
-        for (let i = 0; i < totalLoops; i++) { await delay(refreshMs); await sock.sendPresenceUpdate('composing', chatId); }
+        for (let i = 0; i < totalLoops; i++) {
+            await delay(refreshMs);
+            await sock.sendPresenceUpdate('composing', chatId);
+        }
         await delay(1000);
         await sock.sendPresenceUpdate('paused', chatId);
         return true;
-    } catch (e) { return false; }
+    } catch (e) {
+        return false;
+    }
 }
 
-async function handleAutotypingForCommand(sock, chatId, message) { return await handleAutotypingForMessage(sock, chatId, '', message); }
-async function showTypingAfterCommand(sock, chatId, message) { return await handleAutotypingForMessage(sock, chatId, '', message); }
+async function handleAutotypingForCommand(sock, chatId, message) {
+    return handleAutotypingForMessage(sock, chatId, '', message);
+}
 
-// ═══════════════════════════════════════
-// COMMAND HANDLER
-// ═══════════════════════════════════════
+async function showTypingAfterCommand(sock, chatId, message) {
+    return handleAutotypingForMessage(sock, chatId, '', message);
+}
 
-async function autotypingCommand(sock, chatId, message) {
-    try {
-        const senderId = message.key.participant || message.key.remoteJid;
-        const isOwner = await isOwnerOrSudo(senderId, sock, chatId);
-        if (!message.key.fromMe && !isOwner) {
-            await sock.sendMessage(chatId, { text: '❌ This command is only available for the owner!', ...channelInfo });
+function parseNumberTokens(rawArgs) {
+    return cleanNumberArray(rawArgs.join(',').split(','));
+}
+
+async function autotypingCommand(sock, chatId, message, args = [], userArgs = []) {
+    if (sock?.slotMeta?.userId) {
+        activeUserId = sock.slotMeta.userId;
+    }
+    const uid = await resolveTargetUserId(sock?.slotMeta?.userId || null);
+    if (langManager && typeof langManager.syncFromSupabase === 'function') {
+        await langManager.syncFromSupabase(uid).catch(() => {});
+    }
+    const langCode = resolveActiveLang(sock, message);
+
+    if (!isCommandAllowedForLang(message, langCode)) {
+        return;
+    }
+
+    const current = await syncAutotypingFromSupabaseIfAvailable(sock, true);
+    const effectiveArgs = Array.isArray(userArgs) && userArgs.length ? userArgs : args;
+    const first = resolveAutotypingSubcommand(effectiveArgs[0], langCode);
+    const second = resolveAutotypingSubcommand(effectiveArgs[1], langCode);
+    const restArgs = effectiveArgs.slice(1);
+    const cmd = getAutotypingText(langCode, 'cmdName');
+
+    if (!first) {
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(current, true, langCode) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'status') {
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(current, false, langCode) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'on' || first === 'enable') {
+        if (current.enabled) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutotypingText(langCode, 'alreadyEnabledTitle'),
+                        getAutotypingText(langCode, 'alreadyEnabledLine'),
+                        `.${cmd} off`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutotypingConfig({ ...current, enabled: true }, uid);
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false, langCode) },
+            { quoted: message }
+        );
+        if (updated.infinite && shouldShowTypingWithConfig(sock, chatId, null, updated)) {
+            await startInfiniteTyping(sock, chatId);
+        }
+        return;
+    }
+
+    if (first === 'off' || first === 'disable') {
+        if (!current.enabled) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutotypingText(langCode, 'alreadyDisabledTitle'),
+                        getAutotypingText(langCode, 'alreadyDisabledLine'),
+                        `.${cmd} on`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        stopAllInfiniteTyping();
+        const updated = saveAutotypingConfig(
+            { ...current, enabled: false, infinite: false, duration: DEFAULT_DURATION },
+            uid
+        );
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false, langCode) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'mode') {
+        if (!['all', 'dms', 'groups'].includes(second)) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        'INVALID MODE',
+                        'Choose all, dms, or groups',
+                        `.${cmd} mode all|dms|groups`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        if (current.mode === second) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutotypingText(langCode, 'alreadySetTitle'),
+                        second.toUpperCase(),
+                        `.${cmd} status`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutotypingConfig({ ...current, mode: second }, uid);
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false, langCode) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'duration') {
+        if (second === 'infinite') {
+            if (current.infinite) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatAlreadyCard(
+                            getAutotypingText(langCode, 'alreadySetTitle'),
+                            'Infinite',
+                            `.${cmd} infinite off`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+            const updated = saveAutotypingConfig(
+                { ...current, infinite: true, duration: DEFAULT_DURATION },
+                uid
+            );
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(updated, false, langCode) },
+                { quoted: message }
+            );
+            if (updated.enabled && shouldShowTypingWithConfig(sock, chatId, null, updated)) {
+                await startInfiniteTyping(sock, chatId);
+            }
             return;
         }
 
-        const userMessage = message.message?.conversation || message.message?.extendedTextMessage?.text || '';
-        let commandPart = userMessage.trim();
-        if (commandPart.startsWith('.')) commandPart = commandPart.substring(1);
-        const parts = commandPart.split(/\s+/);
-        const args = parts.slice(1);
-        const config = initConfig();
-
-        if (args.length === 0) {
-            const status = config.enabled ? '✅ ENABLED' : '❌ DISABLED';
-            const statusIcon = config.enabled ? '🟢' : '🔴';
-            const modeText = getModeText(config.mode);
-            const infiniteStatus = config.infinite ? '♾️ ON' : '⏱️ OFF';
-            const sessions = activeInfiniteTypingSessions.size;
-            const filterMode = config.numberList.length > 0 ? (config.includeMode ? '✅ Include Only' : '🚫 Exclude') : '🌍 All Numbers';
-
-            await sock.sendMessage(chatId, {
-                text: `⌨️ *AUTO-TYPING SETTINGS*\n\n` +
-                      `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `${statusIcon} *Status:* ${status}\n` +
-                      `🎯 *Mode:* ${modeText}\n` +
-                      `⏱️ *Duration:* ${config.infinite ? '♾️ Infinite' : config.duration + ' seconds'}\n` +
-                      `♾️ *Infinite Mode:* ${infiniteStatus}\n` +
-                      `🔢 *Filter:* ${filterMode} (${config.numberList.length} numbers)\n` +
-                      `🔄 *Active Sessions:* ${sessions}\n\n` +
-                      `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `📖 *Commands:*\n` +
-                      `└ .autotyping on - Enable auto-typing\n` +
-                      `└ .autotyping off - Disable auto-typing\n` +
-                      `└ .autotyping mode all - All chats\n` +
-                      `└ .autotyping mode dms - DMs only\n` +
-                      `└ .autotyping mode groups - Groups only\n` +
-                      `└ .autotyping duration <seconds> - Set duration (5-120)\n` +
-                      `└ .autotyping duration infinite - Unlimited typing\n` +
-                      `└ .autotyping infinite on/off/stop - Infinite mode\n` +
-                      `└ .autotyping status - Show settings\n` +
-                      `└ .autotyping include add <numbers> - Type only for these\n` +
-                      `└ .autotyping include remove <numbers>\n` +
-                      `└ .autotyping exclude add <numbers> - Skip these\n` +
-                      `└ .autotyping exclude remove <numbers>\n` +
-                      `└ .autotyping includelist / excludelist\n` +
-                      `└ .autotyping includeclear / excludeclear\n\n` +
-                      `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `💡 *Examples:*\n` +
-                      `└ .autotyping duration 30\n` +
-                      `└ .autotyping infinite on\n` +
-                      `└ .autotyping include add 2347012345678`,
-                ...channelInfo
-            });
+        const dur = parseInt(second, 10);
+        if (isNaN(dur) || dur < 5 || dur > 120) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        'INVALID DURATION',
+                        'Use 5-120 seconds or infinite',
+                        `.${cmd} duration 30`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
             return;
         }
+        if (current.duration === dur && !current.infinite) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutotypingText(langCode, 'alreadySetTitle'),
+                        `${dur}s`,
+                        `.${cmd} status`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        stopAllInfiniteTyping();
+        const updated = saveAutotypingConfig(
+            { ...current, duration: dur, infinite: false },
+            uid
+        );
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false, langCode) },
+            { quoted: message }
+        );
+        return;
+    }
 
-        const action = args[0].toLowerCase();
-
-        if (action === 'on' || action === 'enable') {
-            if (config.enabled) {
-                await sock.sendMessage(chatId, {
-                    text: `⚠️ *ALREADY ENABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n⌨️ Auto-Typing is already *ON*.\n🎯 Mode: ${getModeText(config.mode)}\n⏱️ Duration: ${config.infinite ? '♾️ Infinite' : config.duration + 's'}\n\n💡 Use .autotyping off to disable.`,
-                    ...channelInfo
-                });
+    if (first === 'infinite') {
+        if (second === 'on') {
+            if (current.infinite) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatAlreadyCard(
+                            getAutotypingText(langCode, 'alreadySetTitle'),
+                            'Infinite ON',
+                            `.${cmd} infinite off`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
                 return;
             }
-            config.enabled = true;
-            fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-            await sock.sendMessage(chatId, {
-                text: `✅ *AUTO-TYPING ENABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n🎯 Mode: ${getModeText(config.mode)}\n⏱️ Duration: ${config.infinite ? '♾️ Infinite' : config.duration + ' seconds'}\n♾️ Infinite: ${config.infinite ? 'ON' : 'OFF'}\n\n📌 Typing indicators active in ${getModeDescription(config.mode)}`,
-                ...channelInfo
-            });
-            if (config.infinite && shouldShowTyping(chatId, null)) await startInfiniteTyping(sock, chatId);
+            const updated = saveAutotypingConfig(
+                { ...current, infinite: true, duration: DEFAULT_DURATION },
+                uid
+            );
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(updated, false, langCode) },
+                { quoted: message }
+            );
+            if (updated.enabled && shouldShowTypingWithConfig(sock, chatId, null, updated)) {
+                await startInfiniteTyping(sock, chatId);
+            }
+            return;
         }
-        else if (action === 'off' || action === 'disable') {
-            if (!config.enabled) {
-                await sock.sendMessage(chatId, {
-                    text: `⚠️ *ALREADY DISABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n⌨️ Auto-Typing is already *OFF*.\n\n💡 Use .autotyping on to enable.`,
-                    ...channelInfo
-                });
+        if (second === 'off') {
+            if (!current.infinite) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatAlreadyCard(
+                            getAutotypingText(langCode, 'alreadySetTitle'),
+                            'Infinite OFF',
+                            `.${cmd} infinite on`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
                 return;
             }
-            const stopped = stopAllInfiniteTyping();
-            config.enabled = false;
-            config.infinite = false;
-            config.duration = DEFAULT_DURATION;
-            fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-            await sock.sendMessage(chatId, {
-                text: `❌ *AUTO-TYPING DISABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n🛑 Typing stopped.\n🔄 Stopped ${stopped} active session(s).\n⏱️ Duration reset to ${DEFAULT_DURATION}s.\n\n💡 Use .autotyping on to enable.`,
-                ...channelInfo
-            });
-        }
-        else if (action === 'mode') {
-            if (args.length < 2) {
-                await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autotyping mode <all/dms/groups>`, ...channelInfo });
-                return;
-            }
-            const mode = args[1].toLowerCase();
-            if (mode === 'all' || mode === 'dms' || mode === 'groups') {
-                if (config.mode === mode) {
-                    await sock.sendMessage(chatId, { text: `⚠️ *ALREADY SET*\n\n━━━━━━━━━━━━━━━━━━━━\n🎯 Mode is already *${getModeText(mode)}*.`, ...channelInfo });
-                    return;
-                }
-                config.mode = mode;
-                fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-                await sock.sendMessage(chatId, { text: `🎯 *MODE UPDATED*\n\n━━━━━━━━━━━━━━━━━━━━\n└ New mode: ${getModeText(mode)}\n\n📌 ${getModeDescription(mode)}`, ...channelInfo });
-            } else { await sock.sendMessage(chatId, { text: `⚠️ *INVALID MODE*\n\n📖 Available: all, dms, groups`, ...channelInfo }); }
-        }
-        else if (action === 'duration') {
-            if (args.length < 2) {
-                await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autotyping duration <seconds> or infinite`, ...channelInfo });
-                return;
-            }
-            if (args[1].toLowerCase() === 'infinite') {
-                if (config.infinite) { await sock.sendMessage(chatId, { text: `⚠️ *ALREADY INFINITE*\n\n━━━━━━━━━━━━━━━━━━━━\n♾️ Infinite typing is already *ON*.`, ...channelInfo }); return; }
-                config.infinite = true; config.duration = DEFAULT_DURATION;
-                fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-                await sock.sendMessage(chatId, { text: `♾️ *INFINITE MODE ENABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n📌 Typing will continue indefinitely.\n🔄 Auto-refresh every 10 seconds.`, ...channelInfo });
-                if (config.enabled && shouldShowTyping(chatId, null)) await startInfiniteTyping(sock, chatId);
-                return;
-            }
-            const duration = parseInt(args[1]);
-            if (isNaN(duration) || duration < 5 || duration > 120) { await sock.sendMessage(chatId, { text: `⚠️ *INVALID DURATION*\n\n📌 5-120 seconds or use 'infinite'.`, ...channelInfo }); return; }
-            if (config.duration === duration && !config.infinite) { await sock.sendMessage(chatId, { text: `⚠️ *ALREADY SET*\n\n⏱️ Duration is already *${duration}s*.`, ...channelInfo }); return; }
-            config.duration = duration; config.infinite = false;
-            fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
             stopAllInfiniteTyping();
-            await sock.sendMessage(chatId, { text: `⏱️ *DURATION UPDATED*\n\n━━━━━━━━━━━━━━━━━━━━\n└ Typing duration: ${duration} seconds\n└ Infinite mode: OFF`, ...channelInfo });
+            const updated = saveAutotypingConfig(
+                { ...current, infinite: false, duration: DEFAULT_DURATION },
+                uid
+            );
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(updated, false, langCode) },
+                { quoted: message }
+            );
+            return;
         }
-        else if (action === 'infinite') {
-            if (args.length < 2) {
-                await sock.sendMessage(chatId, { text: `♾️ *INFINITE MODE*\n\n━━━━━━━━━━━━━━━━━━━━\n📌 Status: ${config.infinite ? '✅ ON' : '❌ OFF'}\n🔄 Sessions: ${activeInfiniteTypingSessions.size}\n\n📖 .autotyping infinite on/off/stop`, ...channelInfo });
+        if (second === 'stop') {
+            stopAllInfiniteTyping();
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(current, false, langCode) },
+                { quoted: message }
+            );
+            return;
+        }
+    }
+
+    if (first === 'include' || first === 'exclude') {
+        const isInc = first === 'include';
+        if (second === 'add') {
+            const nums = parseNumberTokens(effectiveArgs.slice(2));
+            if (!nums.length) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatUsageCard(
+                            getAutotypingText(langCode, 'missingNumTitle'),
+                            getAutotypingText(langCode, 'missingNumLine'),
+                            `.${cmd} ${first} add 2347012345678`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
                 return;
             }
-            const sub = args[1].toLowerCase();
-            if (sub === 'on') { if (config.infinite) { await sock.sendMessage(chatId, { text: `⚠️ *ALREADY INFINITE*`, ...channelInfo }); return; } config.infinite = true; config.duration = DEFAULT_DURATION; fs.writeFileSync(configPath, JSON.stringify(config, null, 2)); await sock.sendMessage(chatId, { text: `♾️ *INFINITE ENABLED*`, ...channelInfo }); if (config.enabled && shouldShowTyping(chatId, null)) await startInfiniteTyping(sock, chatId); }
-            else if (sub === 'off') { if (!config.infinite) { await sock.sendMessage(chatId, { text: `⚠️ *ALREADY DISABLED*`, ...channelInfo }); return; } config.infinite = false; config.duration = DEFAULT_DURATION; fs.writeFileSync(configPath, JSON.stringify(config, null, 2)); const stopped = stopAllInfiniteTyping(); await sock.sendMessage(chatId, { text: `⏱️ *INFINITE DISABLED*\n🛑 Stopped ${stopped} session(s).`, ...channelInfo }); }
-            else if (sub === 'stop') { const stopped = stopAllInfiniteTyping(); await sock.sendMessage(chatId, { text: stopped > 0 ? `🛑 *STOPPED ${stopped} session(s)*` : `⚠️ *NO ACTIVE SESSIONS*`, ...channelInfo }); }
-        }
-        else if (action === 'include') {
-            const sub = args[1]?.toLowerCase();
-            if (sub === 'add') {
-                const numbers = args.slice(2).join(' ').split(/[, ]+/).map(n => n.replace(/[^0-9]/g, '')).filter(n => n.length >= 7);
-                if (numbers.length === 0) { await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autotyping include add 2347012345678`, ...channelInfo }); return; }
-                config.includeMode = true;
-                const added = [];
-                for (const num of numbers) { if (!config.numberList.includes(num)) { config.numberList.push(num); added.push(num); } }
-                fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-                await sock.sendMessage(chatId, { text: `✅ *INCLUDE ADDED*\n\n━━━━━━━━━━━━━━━━━━━━\n📌 Mode: Include Only\n🔢 Added ${added.length} number(s)\n\n💡 Typing will ONLY show for these numbers.`, ...channelInfo });
+            const existingSet = new Set(current.numberList || []);
+            const newNums = nums.filter((n) => !existingSet.has(n));
+            if (!newNums.length && current.includeMode === isInc) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatAlreadyCard(
+                            getAutotypingText(langCode, 'alreadyAddedTitle'),
+                            nums.map((n) => `+${n}`).join(', '),
+                            getAutotypingText(langCode, 'alreadyInListTip'),
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
             }
-            else if (sub === 'remove') {
-                const numbers = args.slice(2).join(' ').split(/[, ]+/).map(n => n.replace(/[^0-9]/g, '')).filter(n => n.length >= 7);
-                if (numbers.length === 0) { await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autotyping include remove <numbers>`, ...channelInfo }); return; }
-                const before = config.numberList.length;
-                config.numberList = config.numberList.filter(n => !numbers.includes(n));
-                fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-                await sock.sendMessage(chatId, { text: `✅ *INCLUDE REMOVED*\n\n📌 Removed ${before - config.numberList.length} number(s).\n📊 Remaining: ${config.numberList.length}`, ...channelInfo });
+            const updated = saveAutotypingConfig(
+                {
+                    ...current,
+                    includeMode: isInc,
+                    numberList: [...(current.numberList || []), ...newNums],
+                },
+                uid
+            );
+            await sock.sendMessage(
+                chatId,
+                { text: formatNumberListCard(updated, langCode) },
+                { quoted: message }
+            );
+            return;
+        }
+
+        if (second === 'remove' || second === 'del' || second === 'delete') {
+            const nums = parseNumberTokens(effectiveArgs.slice(2));
+            if (!nums.length) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatUsageCard(
+                            getAutotypingText(langCode, 'missingNumTitle'),
+                            getAutotypingText(langCode, 'missingNumLine'),
+                            `.${cmd} ${first} remove 2347012345678`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
             }
-            else { await sock.sendMessage(chatId, { text: `📋 *INCLUDE MODE*\n\n🔢 Numbers: ${config.numberList.length}\n\n📖 .autotyping include add/remove\n📖 .autotyping includelist\n📖 .autotyping includeclear`, ...channelInfo }); }
+            const removeSet = new Set(nums);
+            const updated = saveAutotypingConfig(
+                {
+                    ...current,
+                    includeMode: isInc,
+                    numberList: (current.numberList || []).filter((n) => !removeSet.has(n)),
+                },
+                uid
+            );
+            await sock.sendMessage(
+                chatId,
+                { text: formatNumberListCard(updated, langCode) },
+                { quoted: message }
+            );
+            return;
         }
-        else if (action === 'exclude') {
-            const sub = args[1]?.toLowerCase();
-            if (sub === 'add') {
-                const numbers = args.slice(2).join(' ').split(/[, ]+/).map(n => n.replace(/[^0-9]/g, '')).filter(n => n.length >= 7);
-                if (numbers.length === 0) { await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autotyping exclude add 2347012345678`, ...channelInfo }); return; }
-                config.includeMode = false;
-                const added = [];
-                for (const num of numbers) { if (!config.numberList.includes(num)) { config.numberList.push(num); added.push(num); } }
-                fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-                await sock.sendMessage(chatId, { text: `✅ *EXCLUDE ADDED*\n\n━━━━━━━━━━━━━━━━━━━━\n📌 Mode: Exclude\n🔢 Added ${added.length} number(s)\n\n💡 Typing will NOT show for these numbers.`, ...channelInfo });
-            }
-            else if (sub === 'remove') {
-                const numbers = args.slice(2).join(' ').split(/[, ]+/).map(n => n.replace(/[^0-9]/g, '')).filter(n => n.length >= 7);
-                if (numbers.length === 0) { await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autotyping exclude remove <numbers>`, ...channelInfo }); return; }
-                const before = config.numberList.length;
-                config.numberList = config.numberList.filter(n => !numbers.includes(n));
-                fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-                await sock.sendMessage(chatId, { text: `✅ *EXCLUDE REMOVED*\n\n📌 Removed ${before - config.numberList.length} number(s).\n📊 Remaining: ${config.numberList.length}`, ...channelInfo });
-            }
-            else { await sock.sendMessage(chatId, { text: `📋 *EXCLUDE MODE*\n\n🔢 Numbers: ${config.numberList.length}\n\n📖 .autotyping exclude add/remove\n📖 .autotyping excludelist\n📖 .autotyping excludeclear`, ...channelInfo }); }
+
+        const updated = saveAutotypingConfig({ ...current, includeMode: isInc }, uid);
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false, langCode) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (['list', 'includelist', 'excludelist', 'numbers'].includes(first)) {
+        await sock.sendMessage(
+            chatId,
+            { text: formatNumberListCard(current, langCode) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (['clear', 'includeclear', 'excludeclear'].includes(first)) {
+        if (!(current.numberList || []).length) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutotypingText(langCode, 'alreadyEmptyTitle'),
+                        getAutotypingText(langCode, 'listEmptyTip'),
+                        `.${cmd} include add 2347012345678`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
         }
-        else if (action === 'includelist') {
-            const nums = config.numberList;
-            await sock.sendMessage(chatId, { text: `📋 *INCLUDE LIST*\n\n━━━━━━━━━━━━━━━━━━━━\n🔢 Mode: Include Only\n📊 Total: ${nums.length}\n\n${nums.length > 0 ? nums.map((n, i) => `${i + 1}. +${n}`).join('\n') : '└ No numbers'}`, ...channelInfo });
-        }
-        else if (action === 'excludelist') {
-            const nums = config.numberList;
-            await sock.sendMessage(chatId, { text: `📋 *EXCLUDE LIST*\n\n━━━━━━━━━━━━━━━━━━━━\n🔢 Mode: Exclude\n📊 Total: ${nums.length}\n\n${nums.length > 0 ? nums.map((n, i) => `${i + 1}. +${n}`).join('\n') : '└ No numbers'}`, ...channelInfo });
-        }
-        else if (action === 'includeclear') { if (config.numberList.length === 0) { await sock.sendMessage(chatId, { text: `⚠️ *ALREADY EMPTY*`, ...channelInfo }); return; } config.numberList = []; fs.writeFileSync(configPath, JSON.stringify(config, null, 2)); await sock.sendMessage(chatId, { text: `✅ *INCLUDE LIST CLEARED*`, ...channelInfo }); }
-        else if (action === 'excludeclear') { if (config.numberList.length === 0) { await sock.sendMessage(chatId, { text: `⚠️ *ALREADY EMPTY*`, ...channelInfo }); return; } config.numberList = []; fs.writeFileSync(configPath, JSON.stringify(config, null, 2)); await sock.sendMessage(chatId, { text: `✅ *EXCLUDE LIST CLEARED*`, ...channelInfo }); }
-        else if (action === 'status') {
-            const sessions = activeInfiniteTypingSessions.size;
-            const filterMode = config.numberList.length > 0 ? (config.includeMode ? '✅ Include Only' : '🚫 Exclude') : '🌍 All Numbers';
-            await sock.sendMessage(chatId, {
-                text: `⌨️ *AUTO-TYPING STATUS*\n\n━━━━━━━━━━━━━━━━━━━━\n${config.enabled ? '🟢 ENABLED' : '🔴 DISABLED'}\n🎯 Mode: ${getModeText(config.mode)}\n⏱️ Duration: ${config.infinite ? '♾️ Infinite' : config.duration + 's'}\n♾️ Infinite: ${config.infinite ? 'ON' : 'OFF'}\n🔢 Filter: ${filterMode} (${config.numberList.length})\n🔄 Sessions: ${sessions}`,
-                ...channelInfo
-            });
-        }
-        else { await sock.sendMessage(chatId, { text: `⚠️ *INVALID COMMAND*\n\n━━━━━━━━━━━━━━━━━━━━\n📖 Use .autotyping to see all options.`, ...channelInfo }); }
-    } catch (error) { console.error('❌ Error:', error); }
+        const updated = saveAutotypingConfig({ ...current, numberList: [] }, uid);
+        await sock.sendMessage(
+            chatId,
+            { text: formatNumberListCard(updated, langCode) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    await sock.sendMessage(
+        chatId,
+        { text: formatStatusCard(current, true, langCode) },
+        { quoted: message }
+    );
 }
 
 module.exports = {
-    autotypingCommand, isAutotypingEnabled, shouldShowTyping,
-    handleAutotypingForMessage, handleAutotypingForCommand, showTypingAfterCommand,
-    stopInfiniteTyping, stopAllInfiniteTyping, startInfiniteTyping
+    DEFAULT_CONFIG,
+    normalizeAutotypingConfig,
+    readAutotypingConfig,
+    isAutotypingEnabled,
+    saveAutotypingConfig,
+    shouldShowTyping,
+    handleAutotypingForMessage,
+    handleAutotypingForCommand,
+    showTypingAfterCommand,
+    stopInfiniteTyping,
+    stopAllInfiniteTyping,
+    startInfiniteTyping,
+    autotypingCommand,
 };
