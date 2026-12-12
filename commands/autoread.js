@@ -203,8 +203,7 @@ async function pushAutoreadToSupabase(normalized, userIdOverride = null) {
     } catch (e) {}
 }
 
-function saveAutoreadConfig(nextConfig, userIdOverride = null) {
-    const normalized = normalizeAutoreadConfig(nextConfig);
+function writeConfigDiskOnly(normalized) {
     try {
         const dir = path.dirname(CONFIG_PATH);
         if (!fs.existsSync(dir)) {
@@ -212,6 +211,11 @@ function saveAutoreadConfig(nextConfig, userIdOverride = null) {
         }
         fs.writeFileSync(CONFIG_PATH, JSON.stringify(normalized, null, 2));
     } catch (e) {}
+}
+
+function saveAutoreadConfig(nextConfig, userIdOverride = null) {
+    const normalized = normalizeAutoreadConfig(nextConfig);
+    writeConfigDiskOnly(normalized);
     pushAutoreadToSupabase(normalized, userIdOverride).catch(() => {});
     return normalized;
 }
@@ -224,9 +228,10 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
         activeUserId = sock.slotMeta.userId;
     }
 
+    const localCfg = readAutoreadConfig();
     const now = Date.now();
     if (now - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) {
-        return readAutoreadConfig();
+        return localCfg;
     }
     lastRemoteSyncAt = now;
 
@@ -234,7 +239,7 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
     const userId = activeUserId || process.env.USER_ID;
 
     if (!supabaseUrl || !supabaseKey || !userId) {
-        return readAutoreadConfig();
+        return localCfg;
     }
 
     try {
@@ -247,24 +252,22 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null) {
                 },
             }
         );
-        if (!res.ok) return readAutoreadConfig();
+        if (!res.ok) return localCfg;
         const rows = await res.json();
         const remoteAr = rows?.[0]?.bot_controls?.autoreadConfig;
         if (remoteAr && typeof remoteAr === 'object' && typeof remoteAr.enabled === 'boolean') {
-            const localCfg = readAutoreadConfig();
-            const normalizedRemote = normalizeAutoreadConfig(remoteAr);
-            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
-                try {
-                    const dir = path.dirname(CONFIG_PATH);
-                    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-                    fs.writeFileSync(CONFIG_PATH, JSON.stringify(normalizedRemote, null, 2));
-                } catch (e) {}
+            const merged = normalizeAutoreadConfig({
+                ...remoteAr,
+                enabled: localCfg.enabled === true ? true : remoteAr.enabled,
+            });
+            if (JSON.stringify(localCfg) !== JSON.stringify(merged)) {
+                writeConfigDiskOnly(merged);
             }
-            return normalizedRemote;
+            return merged;
         }
     } catch (e) {}
 
-    return readAutoreadConfig();
+    return localCfg;
 }
 
 function fitSingleLine(text, maxLen = MAX_CARD_LINE_LEN) {
@@ -556,6 +559,10 @@ function resolveListTarget(token) {
     return null;
 }
 
+function formatNumListInline(nums) {
+    return nums.map((n) => `+${n}`).join(', ');
+}
+
 async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) {
     if (sock?.slotMeta?.userId) {
         activeUserId = sock.slotMeta.userId;
@@ -586,7 +593,124 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         return;
     }
 
+    if (first === 'on' || first === 'enable') {
+        if (current.enabled) {
+            await sock.sendMessage(
+                chatId,
+                { text: 'ℹ️ Auto-Read is already On.' },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutoreadConfig({ ...current, enabled: true }, uid);
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'off' || first === 'disable') {
+        if (!current.enabled) {
+            await sock.sendMessage(
+                chatId,
+                { text: 'ℹ️ Auto-Read is already Off.' },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutoreadConfig({ ...current, enabled: false }, uid);
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'bluetick' || first === 'blue_tick_only' || first === 'unread') {
+        if (current.enabled && current.style === 'blue_tick_only') {
+            await sock.sendMessage(
+                chatId,
+                { text: 'ℹ️ Auto-Read is already set to Blue Tick Only.' },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutoreadConfig({
+            ...current,
+            enabled: true,
+            style: 'blue_tick_only',
+            markViewed: false,
+        }, uid);
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'viewed' || first === 'markviewed' || first === 'read') {
+        if (current.enabled && current.style === 'viewed') {
+            await sock.sendMessage(
+                chatId,
+                { text: 'ℹ️ Auto-Read is already set to Mark as Viewed.' },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutoreadConfig({
+            ...current,
+            enabled: true,
+            style: 'viewed',
+            markViewed: true,
+        }, uid);
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'style') {
+        const nextStyle =
+            second === 'blue' || second === 'bluetick' || second === 'blue_tick_only'
+                ? 'blue_tick_only'
+                : 'viewed';
+        if (current.style === nextStyle) {
+            const label = nextStyle === 'blue_tick_only' ? 'Blue Tick Only' : 'Mark as Viewed';
+            await sock.sendMessage(
+                chatId,
+                { text: `ℹ️ Receipt style is already ${label}.` },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutoreadConfig({
+            ...current,
+            style: nextStyle,
+            markViewed: nextStyle === 'viewed',
+        }, uid);
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
     if (first === 'all') {
+        if (current.allChats && current.groups && current.dms) {
+            await sock.sendMessage(
+                chatId,
+                { text: 'ℹ️ Auto-Read is already set to All Chats (Groups & DMs On).' },
+                { quoted: message }
+            );
+            return;
+        }
         const updated = saveAutoreadConfig({
             ...current,
             allChats: true,
@@ -603,6 +727,14 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     }
 
     if (first === 'groups') {
+        if (!current.allChats && current.groups && !current.dms) {
+            await sock.sendMessage(
+                chatId,
+                { text: 'ℹ️ Auto-Read is already set to Groups Only (DMs Off).' },
+                { quoted: message }
+            );
+            return;
+        }
         const updated = saveAutoreadConfig({
             ...current,
             allChats: false,
@@ -619,6 +751,14 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     }
 
     if (first === 'dms') {
+        if (!current.allChats && !current.groups && current.dms) {
+            await sock.sendMessage(
+                chatId,
+                { text: 'ℹ️ Auto-Read is already set to DMs Only (Groups Off).' },
+                { quoted: message }
+            );
+            return;
+        }
         const updated = saveAutoreadConfig({
             ...current,
             allChats: false,
@@ -664,13 +804,30 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             );
             return;
         }
+        const existingSet = new Set(current.includeNumbers || []);
+        const newNums = nums.filter((n) => !existingSet.has(n));
+        const alreadyNums = nums.filter((n) => existingSet.has(n));
+
+        if (newNums.length === 0) {
+            await sock.sendMessage(
+                chatId,
+                { text: `ℹ️ Already in Include list: ${formatNumListInline(alreadyNums)}` },
+                { quoted: message }
+            );
+            return;
+        }
+
         const updated = saveAutoreadConfig({
             ...current,
-            includeNumbers: Array.from(new Set([...(current.includeNumbers || []), ...nums])),
+            includeNumbers: [...(current.includeNumbers || []), ...newNums],
         }, uid);
+
+        const suffix = alreadyNums.length
+            ? `\nℹ️ Already in Include: ${formatNumListInline(alreadyNums)}`
+            : '';
         await sock.sendMessage(
             chatId,
-            { text: formatNumberListCard(updated, 'include') },
+            { text: `${formatNumberListCard(updated, 'include')}${suffix}` },
             { quoted: message }
         );
         return;
@@ -686,81 +843,30 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             );
             return;
         }
+        const existingSet = new Set(current.excludeNumbers || []);
+        const newNums = nums.filter((n) => !existingSet.has(n));
+        const alreadyNums = nums.filter((n) => existingSet.has(n));
+
+        if (newNums.length === 0) {
+            await sock.sendMessage(
+                chatId,
+                { text: `ℹ️ Already in Exclude list: ${formatNumListInline(alreadyNums)}` },
+                { quoted: message }
+            );
+            return;
+        }
+
         const updated = saveAutoreadConfig({
             ...current,
-            excludeNumbers: Array.from(new Set([...(current.excludeNumbers || []), ...nums])),
+            excludeNumbers: [...(current.excludeNumbers || []), ...newNums],
         }, uid);
-        await sock.sendMessage(
-            chatId,
-            { text: formatNumberListCard(updated, 'exclude') },
-            { quoted: message }
-        );
-        return;
-    }
 
-    if (first === 'on' || first === 'enable') {
-        const updated = saveAutoreadConfig({ ...current, enabled: true }, uid);
+        const suffix = alreadyNums.length
+            ? `\nℹ️ Already in Exclude: ${formatNumListInline(alreadyNums)}`
+            : '';
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
-            { quoted: message }
-        );
-        return;
-    }
-
-    if (first === 'off' || first === 'disable') {
-        const updated = saveAutoreadConfig({ ...current, enabled: false }, uid);
-        await sock.sendMessage(
-            chatId,
-            { text: formatStatusCard(updated, false) },
-            { quoted: message }
-        );
-        return;
-    }
-
-    if (first === 'bluetick' || first === 'blue_tick_only' || first === 'unread') {
-        const updated = saveAutoreadConfig({
-            ...current,
-            enabled: true,
-            style: 'blue_tick_only',
-            markViewed: false,
-        }, uid);
-        await sock.sendMessage(
-            chatId,
-            { text: formatStatusCard(updated, false) },
-            { quoted: message }
-        );
-        return;
-    }
-
-    if (first === 'viewed' || first === 'markviewed' || first === 'read') {
-        const updated = saveAutoreadConfig({
-            ...current,
-            enabled: true,
-            style: 'viewed',
-            markViewed: true,
-        }, uid);
-        await sock.sendMessage(
-            chatId,
-            { text: formatStatusCard(updated, false) },
-            { quoted: message }
-        );
-        return;
-    }
-
-    if (first === 'style') {
-        const nextStyle =
-            second === 'blue' || second === 'bluetick' || second === 'blue_tick_only'
-                ? 'blue_tick_only'
-                : 'viewed';
-        const updated = saveAutoreadConfig({
-            ...current,
-            style: nextStyle,
-            markViewed: nextStyle === 'viewed',
-        }, uid);
-        await sock.sendMessage(
-            chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: `${formatNumberListCard(updated, 'exclude')}${suffix}` },
             { quoted: message }
         );
         return;
@@ -769,18 +875,56 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     if (first === 'include' || first === 'exclude') {
         const nums = parseNumberTokens(restArgs);
         const listKey = first === 'include' ? 'includeNumbers' : 'excludeNumbers';
-        const merged = nums.length
-            ? Array.from(new Set([...(current[listKey] || []), ...nums]))
-            : current[listKey] || [];
+        const label = first === 'include' ? 'Include' : 'Exclude';
+
+        if (!nums.length) {
+            if (current.filterType === first) {
+                await sock.sendMessage(
+                    chatId,
+                    { text: `ℹ️ Filter is already set to ${label}.` },
+                    { quoted: message }
+                );
+                return;
+            }
+            const updated = saveAutoreadConfig({
+                ...current,
+                filterType: first,
+                includeMode: first === 'include',
+            }, uid);
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(updated, false) },
+                { quoted: message }
+            );
+            return;
+        }
+
+        const existingSet = new Set(current[listKey] || []);
+        const newNums = nums.filter((n) => !existingSet.has(n));
+        const alreadyNums = nums.filter((n) => existingSet.has(n));
+
+        if (current.filterType === first && newNums.length === 0) {
+            await sock.sendMessage(
+                chatId,
+                { text: `ℹ️ Filter is already ${label} and ${formatNumListInline(alreadyNums)} is already in the list.` },
+                { quoted: message }
+            );
+            return;
+        }
+
         const updated = saveAutoreadConfig({
             ...current,
             filterType: first,
             includeMode: first === 'include',
-            [listKey]: merged,
+            [listKey]: [...(current[listKey] || []), ...newNums],
         }, uid);
+
+        const suffix = alreadyNums.length
+            ? `\nℹ️ Already in ${label}: ${formatNumListInline(alreadyNums)}`
+            : '';
         await sock.sendMessage(
             chatId,
-            { text: formatStatusCard(updated, false) },
+            { text: `${formatStatusCard(updated, false)}${suffix}` },
             { quoted: message }
         );
         return;
@@ -791,6 +935,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
         const targetArgs = explicitTarget ? effectiveArgs.slice(2) : restArgs;
         const nums = parseNumberTokens(targetArgs);
+        const label = target === 'exclude' ? 'Exclude' : 'Include';
 
         if (!nums.length) {
             await sock.sendMessage(
@@ -801,13 +946,30 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             return;
         }
         const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const existingSet = new Set(current[listKey] || []);
+        const newNums = nums.filter((n) => !existingSet.has(n));
+        const alreadyNums = nums.filter((n) => existingSet.has(n));
+
+        if (newNums.length === 0) {
+            await sock.sendMessage(
+                chatId,
+                { text: `ℹ️ Already in ${label} list: ${formatNumListInline(alreadyNums)}` },
+                { quoted: message }
+            );
+            return;
+        }
+
         const updated = saveAutoreadConfig({
             ...current,
-            [listKey]: Array.from(new Set([...(current[listKey] || []), ...nums])),
+            [listKey]: [...(current[listKey] || []), ...newNums],
         }, uid);
+
+        const suffix = alreadyNums.length
+            ? `\nℹ️ Already in ${label}: ${formatNumListInline(alreadyNums)}`
+            : '';
         await sock.sendMessage(
             chatId,
-            { text: formatNumberListCard(updated, target) },
+            { text: `${formatNumberListCard(updated, target)}${suffix}` },
             { quoted: message }
         );
         return;
@@ -818,6 +980,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
         const targetArgs = explicitTarget ? effectiveArgs.slice(2) : restArgs;
         const nums = parseNumberTokens(targetArgs);
+        const label = target === 'exclude' ? 'Exclude' : 'Include';
 
         if (!nums.length) {
             await sock.sendMessage(
@@ -827,15 +990,33 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             );
             return;
         }
-        const removeSet = new Set(nums);
         const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const currentArr = current[listKey] || [];
+        const existingSet = new Set(currentArr);
+        const foundNums = nums.filter((n) => existingSet.has(n));
+        const missingNums = nums.filter((n) => !existingSet.has(n));
+
+        if (foundNums.length === 0) {
+            await sock.sendMessage(
+                chatId,
+                { text: `ℹ️ Not found in ${label} list: ${formatNumListInline(missingNums)}` },
+                { quoted: message }
+            );
+            return;
+        }
+
+        const removeSet = new Set(foundNums);
         const updated = saveAutoreadConfig({
             ...current,
-            [listKey]: (current[listKey] || []).filter((n) => !removeSet.has(n)),
+            [listKey]: currentArr.filter((n) => !removeSet.has(n)),
         }, uid);
+
+        const suffix = missingNums.length
+            ? `\nℹ️ Not in ${label}: ${formatNumListInline(missingNums)}`
+            : '';
         await sock.sendMessage(
             chatId,
-            { text: formatNumberListCard(updated, target) },
+            { text: `${formatNumberListCard(updated, target)}${suffix}` },
             { quoted: message }
         );
         return;
@@ -845,6 +1026,17 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         const explicitTarget = resolveListTarget(second);
         const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
         const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const label = target === 'exclude' ? 'Exclude' : 'Include';
+
+        if (!(current[listKey] || []).length) {
+            await sock.sendMessage(
+                chatId,
+                { text: `ℹ️ ${label} list is already empty.` },
+                { quoted: message }
+            );
+            return;
+        }
+
         const updated = saveAutoreadConfig({
             ...current,
             [listKey]: [],
