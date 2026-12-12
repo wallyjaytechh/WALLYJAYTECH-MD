@@ -349,27 +349,42 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
         const senderNumber = await extractSenderNumber(sock, msg, remoteJid);
         if (!matchesFilter(senderNumber, cfg)) return false;
 
-        // "Blue Tick Only": send 'read' receipt to sender only (no read-self, no chatModify)
-        if (cfg.style === 'blue_tick_only') {
-            if (typeof sock.sendReceipt === 'function') {
-                await sock.sendReceipt(
-                    remoteJid,
-                    msg.key.participant || undefined,
-                    [msg.key.id],
-                    'read'
-                );
-                return true;
-            }
+        if (typeof sock.sendReceipt === 'function') {
+            await sock.sendReceipt(
+                remoteJid,
+                msg.key.participant || undefined,
+                [msg.key.id],
+                'read'
+            );
+        } else if (typeof sock.readMessages === 'function') {
+            await sock.readMessages([msg.key]);
+        } else {
             return false;
         }
 
-        // "Mark as Viewed": full readMessages (blue ticks + clears unread on your phone)
-        if (typeof sock.readMessages === 'function') {
-            await sock.readMessages([msg.key]);
-            return true;
+        // Keep chat marked unread on your side when Blue Tick Only is selected
+        if (cfg.style === 'blue_tick_only' && typeof sock.chatModify === 'function') {
+            const targetJid = msg.key.remoteJidAlt || remoteJid;
+            setTimeout(async () => {
+                try {
+                    await sock.chatModify(
+                        {
+                            markRead: false,
+                            lastMessages: [
+                                {
+                                    key: msg.key,
+                                    messageTimestamp:
+                                        msg.messageTimestamp || Math.floor(Date.now() / 1000),
+                                },
+                            ],
+                        },
+                        targetJid
+                    );
+                } catch (e) {}
+            }, 350);
         }
 
-        return false;
+        return true;
     } catch (e) {
         return false;
     }
