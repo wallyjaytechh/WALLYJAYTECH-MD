@@ -526,10 +526,13 @@ try {
 
 // IMPORTANT: Handle non-command messages FIRST
 if (!isCommand) {
-    if (rawMessageText.trim()) {
-        if (isGroup) await Antilink(message, sock);
+    if (chatId !== 'status@broadcast' && !message.key.fromMe) {
         await handleAutorecordForMessage(sock, chatId, rawMessageText, message);
         await handleAutotypingForMessage(sock, chatId, rawMessageText, message);
+    }
+
+    if (rawMessageText.trim()) {
+        if (isGroup) await Antilink(message, sock);
         if (chatId !== 'status@broadcast') {
             await handleChatbotResponse(sock, chatId, message, rawMessageText.toLowerCase(), senderId);
         }
@@ -1992,4 +1995,3 @@ module.exports = {
         await handleStatusUpdate(sock, status);
     }
 };
-
