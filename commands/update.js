@@ -4,6 +4,8 @@ const path = require('path');
 const settings = require('../settings');
 const isOwnerOrSudo = require('../lib/isOwner');
 
+const MIN_UPTIME_BEFORE_EXIT_SEC = 65;
+
 // Files/folders that must survive every update (login session, saved data, secrets).
 const PROTECTED = [
     'session',
@@ -315,16 +317,16 @@ async function updateCommand(sock, chatId, message, zipOverride) {
         return;
     }
 
-    if (global.__wjtUpdateInProgress) {
+    if (global.__wjtBusy || global.__wjtRestartScheduled) {
         await sock.sendMessage(
             chatId,
-            { text: '⏳ An update is already in progress. Please wait…' },
+            { text: '⏳ An update or restart is already in progress. Please wait…' },
             { quoted: message }
         );
         return;
     }
 
-    global.__wjtUpdateInProgress = true;
+    global.__wjtBusy = 'update';
 
     try {
         await sock.sendMessage(
@@ -350,18 +352,26 @@ async function updateCommand(sock, chatId, message, zipOverride) {
                     ? ` (zip: ${info.copiedFiles?.length || 0} files)`
                     : '';
 
+        const waitSec = Math.max(0, Math.ceil(MIN_UPTIME_BEFORE_EXIT_SEC - process.uptime()));
+        const exitDelayMs = waitSec > 0 ? waitSec * 1000 + 2000 : 2000;
+
         await sock.sendMessage(
             chatId,
-            { text: `✅ Update done${detail}. Restarting…` },
+            {
+                text:
+                    waitSec > 0
+                        ? `✅ Update done${detail}. Cooling down ${waitSec}s before restart to avoid panel crash loop…`
+                        : `✅ Update done${detail}. Restarting…`,
+            },
             { quoted: message }
         );
 
         if (!global.__wjtRestartScheduled) {
             global.__wjtRestartScheduled = true;
-            setTimeout(() => process.exit(0), 2000);
+            setTimeout(() => process.exit(0), exitDelayMs);
         }
     } catch (err) {
-        global.__wjtUpdateInProgress = false;
+        global.__wjtBusy = null;
         console.error('Update failed:', err);
         if (typeof sock?.setDashboardStatus === 'function') {
             await sock.setDashboardStatus('connected').catch(() => {});
