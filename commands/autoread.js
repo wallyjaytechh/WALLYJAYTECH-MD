@@ -29,7 +29,9 @@ const DEFAULT_CONFIG = {
     enabled: false,
     style: 'viewed', // 'blue_tick_only' | 'viewed'
     markViewed: true,
-    mode: 'all', // 'all' | 'groups' | 'dms'
+    allChats: true,
+    groups: true,
+    dms: true,
     filterType: 'include', // 'include' | 'exclude'
     includeMode: true,
     numberList: [],
@@ -81,15 +83,33 @@ function normalizeAutoreadConfig(raw = {}) {
             ? 'blue_tick_only'
             : 'viewed';
 
-    const mode = ['all', 'groups', 'dms'].includes(raw.mode)
-        ? raw.mode
-        : 'all';
+    let allChats = typeof raw.allChats === 'boolean' ? raw.allChats : true;
+    let groups = typeof raw.groups === 'boolean' ? raw.groups : true;
+    let dms = typeof raw.dms === 'boolean' ? raw.dms : true;
+
+    if (typeof raw.allChats !== 'boolean' && raw.mode) {
+        if (raw.mode === 'groups') {
+            allChats = false;
+            groups = true;
+            dms = false;
+        } else if (raw.mode === 'dms') {
+            allChats = false;
+            groups = false;
+            dms = true;
+        } else {
+            allChats = true;
+            groups = true;
+            dms = true;
+        }
+    }
 
     return {
         enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled,
         style,
         markViewed: style === 'viewed',
-        mode,
+        allChats,
+        groups,
+        dms,
         filterType,
         includeMode: filterType === 'include',
         numberList: filterType === 'include' ? includeNumbers : excludeNumbers,
@@ -233,11 +253,13 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null)
 
 function getCommandListSection() {
     return {
-        title: 'AUTO-READ CMDS',
+        title: 'AUTOREAD CMDS',
         lines: [
             '• .autoread on / off',
             '• .autoread bluetick / viewed',
-            '• .autoread mode <all|groups|dms>',
+            '• .autoread all on / off',
+            '• .autoread groups on / off',
+            '• .autoread dms on / off',
             '• .autoread +inc <num1,num2>',
             '• .autoread +exc <num1,num2>',
             '• .autoread include / exclude',
@@ -257,16 +279,8 @@ function formatStatusCard(config, includeCommands = false) {
     const cfg = normalizeAutoreadConfig(config);
     const styleLabel =
         cfg.style === 'blue_tick_only' ? 'Blue Tick Only' : 'Mark as Viewed';
-    const modeLabel =
-        cfg.mode === 'groups'
-            ? 'Groups Only'
-            : cfg.mode === 'dms'
-                ? 'DMs Only'
-                : 'All Chats';
     const filterLabel =
         cfg.filterType === 'exclude' ? 'Exclude' : 'Include';
-    const incText = formatCompactNums(cfg.includeNumbers);
-    const excText = formatCompactNums(cfg.excludeNumbers);
 
     const sections = [
         {
@@ -274,10 +288,12 @@ function formatStatusCard(config, includeCommands = false) {
             lines: [
                 `⚡ Status: ${cfg.enabled ? 'On' : 'Off'}`,
                 `👁️ Receipt Style: ${styleLabel}`,
-                `💬 Mode: ${modeLabel}`,
+                `🌐 All Chats: ${cfg.allChats ? 'On' : 'Off'}`,
+                `👥 Groups: ${cfg.groups ? 'On' : 'Off'}`,
+                `💬 DMs: ${cfg.dms ? 'On' : 'Off'}`,
                 `📋 Filter: ${filterLabel}`,
-                `➕ Inc: ${incText}`,
-                `➖ Exc: ${excText}`,
+                `➕ Inc: ${formatCompactNums(cfg.includeNumbers)}`,
+                `➖ Exc: ${formatCompactNums(cfg.excludeNumbers)}`,
             ],
         },
     ];
@@ -298,7 +314,7 @@ function formatNumberListCard(config, target = 'both') {
             ? cfg.includeNumbers.map((n, idx) => `${idx + 1}. +${n}`)
             : ['Empty'];
         sections.push({
-            title: `INCLUDE LIST (${cfg.includeNumbers.length})`,
+            title: `INCLUDE (${cfg.includeNumbers.length})`,
             lines: incLines,
         });
     }
@@ -308,7 +324,7 @@ function formatNumberListCard(config, target = 'both') {
             ? cfg.excludeNumbers.map((n, idx) => `${idx + 1}. +${n}`)
             : ['Empty'];
         sections.push({
-            title: `EXCLUDE LIST (${cfg.excludeNumbers.length})`,
+            title: `EXCLUDE (${cfg.excludeNumbers.length})`,
             lines: excLines,
         });
     }
@@ -347,11 +363,11 @@ async function extractSenderNumber(sock, msg, remoteJid) {
     return normalizeDigits(String(fallback).split('@')[0].split(':')[0]);
 }
 
-function matchesMode(remoteJid, mode) {
+function matchesChatTarget(remoteJid, cfg) {
+    if (cfg.allChats) return true;
     const isGroup = String(remoteJid || '').endsWith('@g.us');
-    if (mode === 'groups') return isGroup;
-    if (mode === 'dms') return !isGroup;
-    return true;
+    if (isGroup) return Boolean(cfg.groups);
+    return Boolean(cfg.dms);
 }
 
 function numberMatchesList(senderNumber, list) {
@@ -386,7 +402,7 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
             : await syncAutoreadFromSupabaseIfAvailable(sock);
 
         if (!cfg.enabled) return false;
-        if (!matchesMode(remoteJid, cfg.mode)) return false;
+        if (!matchesChatTarget(remoteJid, cfg)) return false;
 
         const senderNumber = await extractSenderNumber(sock, msg, remoteJid);
         if (!matchesFilter(senderNumber, cfg)) return false;
@@ -456,6 +472,13 @@ function resolveListTarget(token) {
     return null;
 }
 
+function parseBoolToken(token) {
+    const t = String(token || '').toLowerCase().trim();
+    if (['on', 'true', '1', 'yes', 'enable'].includes(t)) return true;
+    if (['off', 'false', '0', 'no', 'disable'].includes(t)) return false;
+    return null;
+}
+
 async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) {
     const current = readAutoreadConfig();
     const effectiveArgs = Array.isArray(userArgs) && userArgs.length ? userArgs : args;
@@ -476,6 +499,19 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         await sock.sendMessage(
             chatId,
             { text: formatStatusCard(current, false) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (['all', 'groups', 'dms'].includes(first)) {
+        const flagKey = first === 'all' ? 'allChats' : first;
+        const parsedBool = parseBoolToken(second);
+        const nextVal = parsedBool !== null ? parsedBool : !current[flagKey];
+        const updated = saveAutoreadConfig({ ...current, [flagKey]: nextVal });
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false) },
             { quoted: message }
         );
         return;
@@ -605,16 +641,6 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             style: nextStyle,
             markViewed: nextStyle === 'viewed',
         });
-        await sock.sendMessage(
-            chatId,
-            { text: formatStatusCard(updated, false) },
-            { quoted: message }
-        );
-        return;
-    }
-
-    if (first === 'mode' && ['all', 'groups', 'dms'].includes(second)) {
-        const updated = saveAutoreadConfig({ ...current, mode: second });
         await sock.sendMessage(
             chatId,
             { text: formatStatusCard(updated, false) },
