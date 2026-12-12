@@ -97,6 +97,7 @@ const axios = require('axios');
 const ffmpeg = require('fluent-ffmpeg');
 const { isSudo } = require('./lib/index');
 const isOwnerOrSudo = require('./lib/isOwner');
+const { sendOwnerOnlyNotice } = require('./lib/ownerAccessNotice');
 const { autoreadCommand, isAutoreadEnabled, handleAutoread } = require('./commands/autoread');
 
 // Command imports
@@ -598,7 +599,7 @@ log(`📝 Command used in ${isGroup ? 'group' : 'private'}: ${resolvedCommand} (
 
         if (isOwnerCommand) {
     if (!message.key.fromMe && !senderIsOwnerOrSudo) {
-        await sock.sendMessage(chatId, { text: '❌ This command is only available for the owner or sudo!' }, { quoted: message });
+        await sendOwnerOnlyNotice(sock, chatId, message, resolvedCommand);
         return;
     }
 }
