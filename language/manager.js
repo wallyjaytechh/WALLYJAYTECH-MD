@@ -113,7 +113,7 @@ class LanguageManager {
     }
 
     async pushToSupabase(langCode, userIdOverride = null) {
-        const { url, key } = getSupabaseCreds();
+        const { url, key } = getSupabaseCredentials();
         const userId = userIdOverride || process.env.USER_ID;
         if (!url || !key || !userId) return;
 
