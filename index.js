@@ -1189,6 +1189,7 @@ async function fetchServerSlotsFromSupabase() {
 
 async function syncBotSlots() {
   if (isSyncing) return;
+  if (global.__wjtBusy === 'update') return;
   isSyncing = true;
   try {
     const rows = await fetchServerSlotsFromSupabase();
