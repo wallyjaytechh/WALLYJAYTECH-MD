@@ -9,7 +9,7 @@ const PROTECTED = [
     'session',
     'sessions',
     'auth_info_baileys',
-    'data',
+    'data', 
     '.env',
     'baileys_store.json'
 ];
