@@ -181,7 +181,7 @@ async function markOfflineInSupabase(
   userId,
   tier,
   slotNumber,
-  { updateSettings = false, clearCode = true } = {}
+  { updateSettings = true, clearCode = true } = {}
 ) {
   try {
     if (userId && slotNumber) {
@@ -975,7 +975,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                   `⌚ Time: ${time.split(', ')[1] || time}`,
                   `✅ Status: Online`,
                   `💻 Version: ${settings.version}`,
-                  `👤 Owner: Sir Wally Jay`,
+                  `👤 Owner: Wally Jay`,
                   `📞 Contact: +2348144317152`,
                   `🌐 Prefix: ${settings.prefix}`,
                   `🔒 Mode: ${modeText}`,
@@ -1154,7 +1154,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         currentSock?.ws?.close?.();
       } catch (e) {}
       if (markOffline) {
-        await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
+        await markOfflineInSupabase(userId, tier, slotNumber, {
+          updateSettings: true,
+          clearCode: true,
+        });
       }
     },
   };
@@ -1341,9 +1344,12 @@ syncBotSlots().catch((error) => {
 });
 setInterval(syncBotSlots, 6000);
 
-process.on('SIGINT', async () => {
+let isShuttingDown = false;
+async function handleShutdownSignal() {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
   for (const [, entry] of activeRunners.entries()) {
-    await entry.runner.stop({ markOffline: false });
+    await entry.runner.stop({ markOffline: true });
   }
   try {
     await fetch('https://gemini-proxy-5t1s.onrender.com/v1/offline', {
@@ -1359,27 +1365,10 @@ process.on('SIGINT', async () => {
     require('./commands/autotyping').stopAllInfiniteTyping();
   } catch (e) {}
   process.exit(0);
-});
+}
 
-process.on('SIGTERM', async () => {
-  for (const [, entry] of activeRunners.entries()) {
-    await entry.runner.stop({ markOffline: false });
-  }
-  try {
-    await fetch('https://gemini-proxy-5t1s.onrender.com/v1/offline', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ botId: settings.ownerNumber }),
-    });
-  } catch (e) {}
-  try {
-    require('./commands/autorecord').stopAllInfiniteRecordings();
-  } catch (e) {}
-  try {
-    require('./commands/autotyping').stopAllInfiniteTyping();
-  } catch (e) {}
-  process.exit(0);
-});
+process.on('SIGINT', handleShutdownSignal);
+process.on('SIGTERM', handleShutdownSignal);
 
 process.on('uncaughtException', (err) => {
   log(c.red + 'Uncaught Exception: ' + err.message + c.reset);
