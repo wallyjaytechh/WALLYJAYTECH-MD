@@ -36,6 +36,7 @@ try {
 const configPath = path.join(__dirname, '../data/autostatus.json');
 const RTL_LANGUAGES = new Set(['ar', 'ur']);
 const RLM = '\u200F';
+const DEFAULT_EMOJI = '💚';
 
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
@@ -58,9 +59,42 @@ const defaultConfig = {
     enabled: false,
     likeOn: false,
     selfOn: false,
+    emoji: DEFAULT_EMOJI,
     includeMode: false,
     numberList: []
 };
+
+function hasDisallowedTextOrSymbol(str) {
+    if (/[A-Za-z0-9\s!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/.test(str)) {
+        return true;
+    }
+    if (/[\u20A0-\u20CF\u2100-\u214F\u2190-\u21FF\u2200-\u22FF\u2500-\u25FF]/.test(str)) {
+        return true;
+    }
+    return false;
+}
+
+function parseSingleEmojiStrict(rawVal) {
+    const trimmed = String(rawVal ?? '').trim();
+    if (!trimmed || hasDisallowedTextOrSymbol(trimmed)) return null;
+    if (!/\p{Extended_Pictographic}/u.test(trimmed)) return null;
+
+    let segments = [];
+    if (typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function') {
+        const segmenter = new Intl.Segmenter(undefined, { granularity: 'grapheme' });
+        segments = Array.from(segmenter.segment(trimmed), (s) => s.segment);
+    } else {
+        segments = Array.from(trimmed);
+    }
+
+    if (segments.length !== 1) return null;
+    if (!/\p{Extended_Pictographic}/u.test(segments[0])) return null;
+    return segments[0];
+}
+
+function sanitizeEmoji(rawVal) {
+    return parseSingleEmojiStrict(rawVal) || DEFAULT_EMOJI;
+}
 
 function cleanNumberList(arr) {
     if (!Array.isArray(arr)) return [];
@@ -77,6 +111,7 @@ function normalizeConfig(raw = {}) {
     const enabled = Boolean(raw.enabled);
     const likeOn = enabled ? Boolean(raw.likeOn) : false;
     const selfOn = Boolean(raw.selfOn);
+    const emoji = sanitizeEmoji(raw.emoji);
     const includeMode = Boolean(raw.includeMode);
     const numberList = cleanNumberList(raw.numberList);
 
@@ -84,6 +119,7 @@ function normalizeConfig(raw = {}) {
         enabled,
         likeOn,
         selfOn,
+        emoji,
         includeMode,
         numberList
     };
@@ -160,6 +196,7 @@ async function pushAutostatusToSupabase(normalized, userIdOverride = null) {
             autostatus: normalized.enabled,
             autostatusLikeOn: normalized.likeOn,
             autostatusSelfOn: normalized.selfOn,
+            autostatusEmoji: normalized.emoji,
             autostatusIncludeMode: normalized.includeMode,
             autostatusNumberList: normalized.numberList,
             autostatusConfig: normalized,
@@ -212,6 +249,7 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
                         : Boolean(controls.autostatus),
                 likeOn: Boolean(remoteCfg?.likeOn ?? controls.autostatusLikeOn),
                 selfOn: Boolean(remoteCfg?.selfOn ?? controls.autostatusSelfOn),
+                emoji: remoteCfg?.emoji ?? controls.autostatusEmoji ?? DEFAULT_EMOJI,
                 includeMode: Boolean(remoteCfg?.includeMode ?? controls.autostatusIncludeMode),
                 numberList: Array.isArray(remoteCfg?.numberList)
                     ? remoteCfg.numberList
@@ -384,7 +422,8 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
 
     const lines = [
         `⚡ Status: ${cfg.enabled ? '✅ ON' : '❌ OFF'}`,
-        `💚 Likes: ${cfg.likeOn ? '✅ ON' : '❌ OFF'}`,
+        `${cfg.emoji} Likes: ${cfg.likeOn ? '✅ ON' : '❌ OFF'}`,
+        `🎯 Reaction Emoji: ${cfg.emoji}`,
         `👤 Self-View: ${cfg.selfOn ? '✅ ON' : '❌ OFF'}`,
         `📋 Filter: ${filterLabel}`,
         `🔢 Numbers: ${cfg.numberList.length ? cfg.numberList.map((n) => `+${n}`).join(', ') : 'None'}`,
@@ -398,6 +437,8 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
                 '• .autostatus on',
                 '• .autostatus off',
                 '• .autostatus autostatuslike on|off',
+                '• .autostatus reaction <single emoji>',
+                '• .autostatus reaction reset',
                 '• .autostatus self on|off',
                 '• .autostatus include add <numbers>',
                 '• .autostatus include remove <numbers>',
@@ -498,7 +539,8 @@ async function isAutoStatusEnabled() {
 }
 
 async function isStatusLikeEnabled() {
-    return readConfig().likeOn;
+    const cfg = readConfig();
+    return Boolean(cfg.enabled && cfg.likeOn);
 }
 
 async function likeStatus(sock, msgKey) {
@@ -509,6 +551,7 @@ async function likeStatus(sock, msgKey) {
         const participant = msgKey.participant || msgKey.remoteJid;
         if (!participant) return;
 
+        const reactionEmoji = sanitizeEmoji(config.emoji);
         const myJid = sock.user.id.split(':')[0] + '@s.whatsapp.net';
 
         await sock.relayMessage('status@broadcast', {
@@ -519,14 +562,14 @@ async function likeStatus(sock, msgKey) {
                     participant: participant,
                     fromMe: false
                 },
-                text: '💚'
+                text: reactionEmoji
             }
         }, {
             messageId: msgKey.id,
             statusJidList: [participant, myJid]
         });
 
-        console.log(`💚 Liked: ${msgKey.id}`);
+        console.log(`${reactionEmoji} Liked: ${msgKey.id}`);
     } catch (error) {
         console.error('❌ Like error:', error.message);
     }
@@ -727,7 +770,121 @@ async function autoStatusCommand(sock, chatId, message, args) {
                 );
                 return;
             }
+            if (likeState === 'on' && !config.enabled) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: buildStyledMessage(
+                            [{ title: 'AUTO-STATUS REQUIRED', lines: ['Enable Auto-Status first with .autostatus on before turning Likes ON.'] }],
+                            null,
+                            null,
+                            langCode
+                        ),
+                        ...channelInfo
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
             const next = { ...config, likeOn: likeState === 'on' };
+            writeConfig(next, uid);
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(next, false, langCode), ...channelInfo },
+                { quoted: message }
+            );
+        } else if (cmd === 'reaction') {
+            const rawEmojiArg = args.slice(1).join('').trim();
+            if (!rawEmojiArg) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: buildStyledMessage(
+                            [
+                                {
+                                    title: 'REACTION EMOJI',
+                                    lines: [
+                                        `Current Reaction: ${config.emoji} (Default: ${DEFAULT_EMOJI})`,
+                                        '• .autostatus reaction <single emoji>',
+                                        '• .autostatus reaction reset',
+                                    ],
+                                },
+                            ],
+                            null,
+                            null,
+                            langCode
+                        ),
+                        ...channelInfo
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+
+            if (['reset', 'clear', 'default'].includes(rawEmojiArg.toLowerCase())) {
+                const next = { ...config, emoji: DEFAULT_EMOJI };
+                writeConfig(next, uid);
+                await sock.sendMessage(
+                    chatId,
+                    { text: formatStatusCard(next, false, langCode), ...channelInfo },
+                    { quoted: message }
+                );
+                return;
+            }
+
+            if (!config.enabled || !config.likeOn) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: buildStyledMessage(
+                            [
+                                {
+                                    title: 'LIKES MUST BE ON',
+                                    lines: [
+                                        'Turn Auto-Status and Likes ON first before setting a custom reaction emoji.',
+                                        '• .autostatus on',
+                                        '• .autostatus autostatuslike on',
+                                    ],
+                                },
+                            ],
+                            null,
+                            null,
+                            langCode
+                        ),
+                        ...channelInfo
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+
+            const validSingle = parseSingleEmojiStrict(rawEmojiArg);
+            if (!validSingle) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: buildStyledMessage(
+                            [
+                                {
+                                    title: 'INVALID EMOJI',
+                                    lines: [
+                                        'Provide exactly ONE valid emoji (no letters, numbers, symbols, or multiple emojis).',
+                                        '• .autostatus reaction 🔥',
+                                    ],
+                                },
+                            ],
+                            null,
+                            null,
+                            langCode
+                        ),
+                        ...channelInfo
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+
+            const next = { ...config, emoji: validSingle };
             writeConfig(next, uid);
             await sock.sendMessage(
                 chatId,
