@@ -240,7 +240,7 @@ async function pushAutostatusToSupabase(normalized, userIdOverride = null) {
             headers: { 'Content-Type': 'application/json', apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
             body: JSON.stringify({ bot_controls: nextControls }),
         });
-    } catch (e) { console.error('autostatus push error:', e.message); }
+    } catch (e) { process.stderr.write(`autostatus push error: ${e.message}\n`); }
 }
 
 function writeConfigDiskOnly(normalized) {
@@ -299,7 +299,7 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
             if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) writeConfigDiskOnly(normalizedRemote);
             return normalizedRemote;
         }
-    } catch (e) { console.error('autostatus sync error:', e.message); }
+    } catch (e) { process.stderr.write(`autostatus sync error: ${e.message}\n`); }
     return localCfg;
 }
 
@@ -639,53 +639,55 @@ async function likeStatus(sock, msg, cfg, isSelf = false) {
     if (channelJid) {
         const serverId = key.server_id;
         if (!serverId) {
-            console.log('⚠️ Channel status missing key.server_id — skipping reaction');
+            process.stderr.write('⚠️ Channel status missing key.server_id — skipping reaction\n');
             return;
         }
         try {
             if (typeof sock.newsletterReactMessage === 'function') {
                 await sock.newsletterReactMessage(channelJid, String(serverId), reactionEmoji);
-                console.log(`✅ Channel status reaction (${reactionEmoji}) sent to`, channelJid);
-                return;
+                process.stderr.write(`✅ Channel status reaction (${reactionEmoji}) sent to ${channelJid}\n`);
             }
-            await sock.sendMessage(channelJid, {
-                react: { text: reactionEmoji, key },
-            });
-            console.log(`✅ Channel status reaction (${reactionEmoji}) sent to`, channelJid);
         } catch (e) {
-            console.error('❌ Channel status like error:', e.message);
+            process.stderr.write(`❌ Channel status like error: ${e.message}\n`);
         }
         return;
     }
 
+    const rawParticipant = key.participant || msg.participant || '';
+    if (!rawParticipant && !isSelf) return;
+
+    const posterJid = isSelf ? myJid : await getPosterJid(sock, { ...key, participant: rawParticipant });
+
+    // Extract group JID if this is a Group Status
+    const groupJid =
+        msg.message?.groupStatusMessageV2?.message?.contextInfo?.remoteJid ||
+        msg.message?.statusMentionMessage?.message?.contextInfo?.remoteJid ||
+        (String(key.remoteJid || '').endsWith('@g.us') ? key.remoteJid : null);
+
+    const targetKey = {
+        ...key,
+        participant: rawParticipant || posterJid,
+    };
+
     try {
-        const posterJid = isSelf ? myJid : await getPosterJid(sock, key);
-        await sock.sendMessage(
-            'status@broadcast',
-            { react: { text: reactionEmoji, key } },
-            { statusJidList: isSelf ? [myJid] : [posterJid, myJid] }
+        const recipients = Array.from(
+            new Set([posterJid, rawParticipant, groupJid, myJid].filter(Boolean))
         );
-        console.log(`✅ Like (${reactionEmoji}) sent to`, posterJid);
+        await sock.sendMessage(
+            groupJid || 'status@broadcast',
+            { react: { text: reactionEmoji, key: targetKey } },
+            groupJid ? undefined : { statusJidList: recipients }
+        );
+        process.stderr.write(`✅ Like (${reactionEmoji}) sent to ${groupJid || posterJid || rawParticipant}\n`);
     } catch (e) {
-        console.error('❌ Like error:', e.message);
+        process.stderr.write(`❌ Like error: ${e.message}\n`);
     }
 }
 
 async function processSingleStatusMessage(sock, msg, cfg) {
     const allowed = await shouldViewStatus(sock, msg, cfg);
-    console.log(
-        '📥 Status:',
-        JSON.stringify(msg?.key),
-        'allowed:',
-        allowed,
-        'selfOn:',
-        cfg.selfOn,
-        'viewMode:',
-        cfg.viewMode,
-        'likeOn:',
-        cfg.likeOn,
-        'random:',
-        cfg.randomEmoji
+    process.stderr.write(
+        `📥 Status: ${JSON.stringify(msg?.key)} allowed: ${allowed} selfOn: ${cfg.selfOn} viewMode: ${cfg.viewMode} likeOn: ${cfg.likeOn} random: ${cfg.randomEmoji}\n`
     );
     if (!allowed) return;
 
@@ -706,10 +708,10 @@ async function processSingleStatusMessage(sock, msg, cfg) {
                 await sock.readMessages([msg.key]);
             }
         } catch (e) {
-            console.error('❌ View error:', e.message);
+            process.stderr.write(`❌ View error: ${e.message}\n`);
         }
     } else {
-        console.log('🙈 Status kept unopened on bot side (viewMode=unopened)');
+        process.stderr.write('🙈 Status kept unopened on bot side (viewMode=unopened)\n');
     }
 
     await new Promise((r) => setTimeout(r, 1500));
@@ -733,7 +735,7 @@ async function handleStatusUpdate(sock, status) {
             await processSingleStatusMessage(sock, msg, cfg);
         }
     } catch (e) {
-        console.error('❌ Status error:', e.message);
+        process.stderr.write(`❌ Status error: ${e.message}\n`);
     }
 }
 
@@ -749,7 +751,7 @@ async function handleBulkStatusUpdate(sock, statusMessages) {
             await processSingleStatusMessage(sock, msg, cfg);
         }
     } catch (e) {
-        console.error('❌ Bulk status error:', e.message);
+        process.stderr.write(`❌ Bulk status error: ${e.message}\n`);
     }
 }
 
@@ -1484,7 +1486,7 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
 
         await sock.sendMessage(chatId, { text: buildStyledMessage([getCommandListSection(langCode)], null, null, langCode) }, { quoted: message });
     } catch (e) {
-        console.error('❌ Auto-Status command error:', e.message);
+        process.stderr.write(`❌ Auto-Status command error: ${e.message}\n`);
     }
 }
 
