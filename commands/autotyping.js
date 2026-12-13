@@ -6,6 +6,7 @@ let getCurrentStyle = () => 2;
 let getCurrentFont = () => 1;
 let applyFont = (text) => text;
 
+
 try {
     const menuStyleMod = require('./menustyle');
     if (typeof menuStyleMod.getCurrentStyle === 'function') getCurrentStyle = menuStyleMod.getCurrentStyle;
