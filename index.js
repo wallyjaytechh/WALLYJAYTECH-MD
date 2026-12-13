@@ -256,21 +256,6 @@ async function markConnectedInSupabase(userId, tier, slotNumber, linkedNumber = 
   }
 }
 
-function readStatusConfig() {
-  try {
-    const p = path.join(__dirname, 'data', 'autostatus.json');
-    if (fs.existsSync(p)) {
-      const c = JSON.parse(fs.readFileSync(p, 'utf8'));
-      return {
-        enabled: c.enabled === true,
-        likeOn: c.likeOn === true,
-        selfOn: c.selfOn === true,
-      };
-    }
-  } catch (e) {}
-  return { enabled: false, likeOn: false, selfOn: false };
-}
-
 function getBotMode() {
   try {
     const p = path.join(__dirname, 'data', 'messageCount.json');
@@ -715,15 +700,11 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               : mek.message;
           if (mek.key && mek.key.remoteJid === 'status@broadcast') {
             if (mek.key.fromMe) {
-              const sc = readStatusConfig();
-              if (sc.enabled && sc.selfOn)
-                handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
+              handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
               return;
             }
             storeMessage(XeonBotInc, mek);
-            const sc = readStatusConfig();
-            if (sc.enabled === true)
-              handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
+            handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
             if (chatUpdate.messages.length > 1) {
               const sm = chatUpdate.messages.filter(
                 (msg) =>
