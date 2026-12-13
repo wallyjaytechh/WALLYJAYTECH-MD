@@ -65,9 +65,9 @@ function resolveActiveLangCode(senderId) {
 function isAutoreadCommandForActiveLang(rawFirstToken, senderId) {
     const n = normTok(rawFirstToken);
     if (!n) return false;
-    if (n === 'autoread') return true;
-    const exp = getAutoreadText(resolveActiveLangCode(senderId), 'cmdName');
-    return Boolean(exp && normTok(exp) === n);
+    const lang = resolveActiveLangCode(senderId);
+    const exp = getAutoreadText(lang, 'cmdName');
+    return Boolean(exp && normTok(exp) === n) || (n === 'autoread' && (lang === 'en' || lang === 'pcm'));
 }
 
 function isLangScopedCmd(rawFirstToken, senderId, baseName, langMod) {
@@ -227,7 +227,7 @@ function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
     const lang = resolveActiveLangCode(senderId);
     if (canonicalCommand === 'autoread') {
         const exp = normTok(getAutoreadText(lang, 'cmdName'));
-        return n === 'autoread' || (exp && n === exp);
+        return Boolean(exp && n === exp) || (n === 'autoread' && (lang === 'en' || lang === 'pcm'));
     }
     if (canonicalCommand === 'autotyping') {
         const exp = normTok(autotypingLangMod?.getAutotypingText?.(lang, 'cmdName'));
@@ -543,7 +543,7 @@ async function handleMessages(sock, messageUpdate, printLog) {
             case userMessage.startsWith('.move'): {
                 const pos = parseInt(userMessage.split(' ')[1], 10);
                 if (isNaN(pos)) await sock.sendMessage(chatId, { text: 'Please provide a valid position number for Tic-Tac-Toe move.', ...channelInfo }, { quoted: message });
-                else tictactoeMove(sock, chatId, senderId, pos);
+                else await handleTicTacToeMove(sock, chatId, senderId, pos);
                 break;
             }
             case userMessage === '.topmembers': topMembers(sock, chatId, isGroup); break;
