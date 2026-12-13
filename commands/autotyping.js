@@ -83,9 +83,12 @@ function isCommandAllowedForLang(message, langCode) {
     const withoutPrefix = firstPart.replace(/^[./!#]+/, '');
     if (!withoutPrefix) return true;
     const normalizedInput = normalizeToken(withoutPrefix);
-    if (normalizedInput === 'autotyping') return true;
-    const expectedCmd = getAutotypingText(langCode, 'cmdName');
-    return normalizedInput === normalizeToken(expectedCmd);
+    const active = String(langCode || 'en').toLowerCase();
+    const expectedCmd = getAutotypingText(active, 'cmdName');
+    return (
+        Boolean(expectedCmd && normalizedInput === normalizeToken(expectedCmd)) ||
+        (normalizedInput === 'autotyping' && (active === 'en' || active === 'pcm'))
+    );
 }
 
 function getSupabaseCredentials() {
