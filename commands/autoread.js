@@ -89,8 +89,10 @@ function isCommandAllowedForLang(message, langCode) {
     const firstPart = rawText.split(/\s+/)[0] || '';
     const withoutPrefix = firstPart.replace(/^[./!#]+/, '');
     if (!withoutPrefix) return true;
+    const normalizedInput = normalizeToken(withoutPrefix);
+    if (normalizedInput === 'autoread') return true;
     const expectedCmd = getAutoreadText(langCode, 'cmdName');
-    return normalizeToken(withoutPrefix) === normalizeToken(expectedCmd);
+    return normalizedInput === normalizeToken(expectedCmd);
 }
 
 const DEFAULT_CONFIG = {
