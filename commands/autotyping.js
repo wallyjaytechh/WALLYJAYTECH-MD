@@ -171,7 +171,7 @@ async function pushAutotypingToSupabase(normalized, userIdOverride = null) {
     if (!supabaseUrl || !supabaseKey || !userId) return;
     try {
         const getRes = await fetch(`${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`, {
-            headers: { apikey: key, Authorization: `Bearer ${key}` },
+            headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
         });
         if (!getRes.ok) return;
         const rows = await getRes.json();
@@ -186,7 +186,7 @@ async function pushAutotypingToSupabase(normalized, userIdOverride = null) {
         };
         await fetch(`${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`, {
             method: 'PATCH',
-            headers: { 'Content-Type': 'application/json', apikey: key, Authorization: `Bearer ${key}` },
+            headers: { 'Content-Type': 'application/json', apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
             body: JSON.stringify({ bot_controls: nextControls }),
         });
     } catch (e) { console.error('autotyping push error:', e.message); }
@@ -233,7 +233,7 @@ async function syncAutotypingFromSupabaseIfAvailable(sock = null, force = false)
     }
     try {
         const res = await fetch(`${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`, {
-            headers: { apikey: key, Authorization: `Bearer ${key}` },
+            headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
         });
         if (!res.ok) return localCfg;
         const rows = await res.json();
