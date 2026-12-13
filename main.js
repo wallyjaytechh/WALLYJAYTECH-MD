@@ -49,6 +49,7 @@ const langManager = require('./language/manager');
 const tryReq = (m) => { try { return require(m); } catch { return null; } };
 const autotypingLangMod = tryReq('./language/autotyping_lang');
 const autorecordLangMod = tryReq('./language/autorecord_lang');
+const autorecordtypeLangMod = tryReq('./language/autorecordtype_lang');
 
 const normTok = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
@@ -74,12 +75,16 @@ function isLangScopedCmd(rawFirstToken, senderId, baseName, langMod) {
     const n = normTok(rawFirstToken);
     if (!n) return false;
     const lang = resolveActiveLangCode(senderId);
-    const exp = langMod?.getAutotypingText?.(lang, 'cmdName') || langMod?.getAutorecordText?.(lang, 'cmdName');
+    const exp =
+        langMod?.getAutotypingText?.(lang, 'cmdName') ||
+        langMod?.getAutorecordText?.(lang, 'cmdName') ||
+        langMod?.getAutorecordtypeText?.(lang, 'cmdName');
     return Boolean(exp && normTok(exp) === n) || (n === baseName && (lang === 'en' || lang === 'pcm'));
 }
 
 const isAutotypingCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'autotyping', autotypingLangMod);
 const isAutorecordCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'autorecord', autorecordLangMod);
+const isAutorecordtypeCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'autorecordtype', autorecordtypeLangMod);
 
 const { unlimitedChipsCommand, buyChipsCommand, addChipsCommand, checkBalanceCommand, resetChipsCommand, viewTransactionsCommand } = require('./commands/chipsystem');
 const { coinflipCommand, coinstatsCommand, coindailyCommand, coinleaderboardCommand, coinhelpCommand } = require('./commands/coinflip');
@@ -93,7 +98,7 @@ const unblockCommand = require('./commands/unblock');
 const { pollCommand, voteCommand } = require('./commands/poll');
 const { joinCommand } = require('./commands/join');
 const { antiforeignCommand, handleAntiforeign } = require('./commands/antiforeign');
-const { autorecordtypeCommand, isAutorecordtypeEnabled, handleAutorecordtypeForMessage, handleAutorecordtypeForCommand, showRecordTypeAfterCommand } = require('./commands/autorecordtype');
+const { autorecordtypeCommand, isAutorecordtypeEnabled, handleAutorecordtypeForMessage, handleAutorecordtypeForCommand, showRecordTypeAfterCommand, showAutorecordtypeAfterCommand } = require('./commands/autorecordtype');
 const { autorecordCommand, isAutorecordEnabled, handleAutorecordForMessage, handleAutorecordForCommand, showRecordingAfterCommand, stopAllInfiniteRecordings } = require('./commands/autorecord');
 const { autotypingCommand, isAutotypingEnabled, handleAutotypingForMessage, handleAutotypingForCommand, showTypingAfterCommand, stopAllInfiniteTyping } = require('./commands/autotyping');
 const { autoStatusCommand, handleStatusUpdate, handleBulkStatusUpdate } = require('./commands/autostatus');
@@ -221,6 +226,7 @@ const commandAliases = {
     autoread: ['autoread', 'karantawa', 'kíkà', 'ọgụgụ', 'lectureauto', 'autolesen', 'قراءة_تلقائية', '自动已读', 'ऑटोरीड', 'autolectura', 'leituraauto', 'авточтение', 'آٹو_ریڈ', 'অটোরিড', 'letturaauto', 'bacaotomatis', '自動既読', 'somootomatiki', 'otooku', '자동읽기', 'tựđộngđọc', 'தானியங்கிவாசி'],
     autotyping: ['autotyping', 'rubutawa', 'kíkọ̀', 'ideihea', 'frappeauto', 'autotippen', 'كتابة_تلقائية', '自动输入', 'ऑटोटाइपिंग', 'autoescritura', 'digitacaoauto', 'автопечать', 'آٹو_ٹائپنگ', 'অটোটাইপিং', 'digitazioneauto', 'mengetikotomatis', '自動入力', 'kuandikaotomatiki', 'otoyazma', '자동입력', 'tựđộnggõ', 'தானியங்கிதட்டச்சு'],
     autorecord: ['autorecord', 'rikodin_murya', 'gbàsílé_ohùn', 'ndekọ_olu', 'enregauto', 'autoaufnahme', 'تسجيل_تلقائي', '自动录音', 'ऑटोरिकॉर्ड', 'autograbacion', 'gravacaoauto', 'автозапись', 'آٹو_ریکارڈ', 'অটোরেকর্ড', 'regauto', 'rekam_otomatis', '自動録音', 'rekodi_otomatiki', 'otokaydet', '자동녹음', 'tựđộngghi', 'தானியங்கிபதிவு'],
+    autorecordtype: ['autorecordtype', 'rikodi_rubutu', 'gbọ̀nsọ_kọ̀ọ̀rọ̀', 'ndekọ_ideihea', 'enregfrappeauto', 'autoaufnahmetippen', 'تسجيل_كتابة_تلقائي', '自动录音输入', 'ऑटोरिकॉर्डटाइप', 'autograbarescribir', 'autogravardigitar', 'автозаписьпечать', 'آٹو_ریکارڈ_ٹائپنگ', 'অটোরেকর্ডটাইপ', 'autoregistradigita', 'rekamketikotomatis', '自動録音入力', 'rekodiandikaoto', 'otokayityazma', '자동녹음입력', 'tựđộngghiâmõ', 'தானியங்கிபதிவுதட்டச்சு'],
 };
 
 function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
@@ -231,11 +237,15 @@ function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
     }
     if (canonicalCommand === 'autotyping') {
         const exp = normTok(autotypingLangMod?.getAutotypingText?.(lang, 'cmdName'));
-        return (exp && n === exp) || (n === 'autotyping' && (lang === 'en' || lang === 'pcm'));
+        return Boolean(exp && n === exp) || (n === 'autotyping' && (lang === 'en' || lang === 'pcm'));
     }
     if (canonicalCommand === 'autorecord') {
         const exp = normTok(autorecordLangMod?.getAutorecordText?.(lang, 'cmdName'));
-        return (exp && n === exp) || (n === 'autorecord' && (lang === 'en' || lang === 'pcm'));
+        return Boolean(exp && n === exp) || (n === 'autorecord' && (lang === 'en' || lang === 'pcm'));
+    }
+    if (canonicalCommand === 'autorecordtype') {
+        const exp = normTok(autorecordtypeLangMod?.getAutorecordtypeText?.(lang, 'cmdName'));
+        return Boolean(exp && n === exp) || (n === 'autorecordtype' && (lang === 'en' || lang === 'pcm'));
     }
     return true;
 }
@@ -357,8 +367,11 @@ async function handleMessages(sock, messageUpdate, printLog) {
 
         if (!isCommand) {
             if (chatId !== 'status@broadcast' && !message.key.fromMe) {
-                await handleAutorecordForMessage(sock, chatId, rawMessageText, message);
-                await handleAutotypingForMessage(sock, chatId, rawMessageText, message);
+                const artActive = await handleAutorecordtypeForMessage(sock, chatId, rawMessageText, message);
+                if (!artActive) {
+                    await handleAutorecordForMessage(sock, chatId, rawMessageText, message);
+                    await handleAutotypingForMessage(sock, chatId, rawMessageText, message);
+                }
             }
             if (rawMessageText.trim()) {
                 if (isGroup) await Antilink(message, sock);
@@ -372,17 +385,28 @@ async function handleMessages(sock, messageUpdate, printLog) {
         const isAutoreadAlias = isAutoreadCommandForActiveLang(rawFirstToken, senderId);
         const isAutotypingAlias = isAutotypingCommandForActiveLang(rawFirstToken, senderId);
         const isAutorecordAlias = isAutorecordCommandForActiveLang(rawFirstToken, senderId);
+        const isAutorecordtypeAlias = isAutorecordtypeCommandForActiveLang(rawFirstToken, senderId);
 
         const isForeignLocalizedAlias =
             !isAutoreadAlias &&
             !isAutotypingAlias &&
             !isAutorecordAlias &&
+            !isAutorecordtypeAlias &&
             Object.entries(commandAliases).some(([canonical, aliases]) =>
-                ['autoread', 'autotyping', 'autorecord'].includes(canonical) && aliases.some((a) => normTok(a) === rawFirstToken)
+                ['autoread', 'autotyping', 'autorecord', 'autorecordtype'].includes(canonical) &&
+                aliases.some((a) => normTok(a) === rawFirstToken)
             );
         if (isForeignLocalizedAlias) return;
 
-        const resolvedCommand = isAutoreadAlias ? 'autoread' : isAutotypingAlias ? 'autotyping' : isAutorecordAlias ? 'autorecord' : resolveCommand(rawFirstToken, senderId);
+        const resolvedCommand = isAutoreadAlias
+            ? 'autoread'
+            : isAutotypingAlias
+                ? 'autotyping'
+                : isAutorecordAlias
+                    ? 'autorecord'
+                    : isAutorecordtypeAlias
+                        ? 'autorecordtype'
+                        : resolveCommand(rawFirstToken, senderId);
         const args = rawText.replace(/^[^\s]*\s?/, '');
         const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
 
@@ -420,7 +444,7 @@ async function handleMessages(sock, messageUpdate, printLog) {
 
         const adminCommands = ['.mute', '.unmute', '.promote', '.demote', '.kick', '.tagall', '.tagnotadmin', '.hidetag', '.antilink', '.antitag', '.setgdesc', '.setgname', '.setgpp'];
         const isAdminCommand = adminCommands.some((c) => userMessage.startsWith(c));
-        const ownerCommands = ['.mode', '.autostatus', '.autostatusreact', '.ban', '.unban', '.antidelete', '.cleartmp', '.tempfile', '.setpp', '.clearsession', '.areact', '.autoreact', '.autotyping', '.autorecord', '.autoread', '.pmblocker'];
+        const ownerCommands = ['.mode', '.autostatus', '.autostatusreact', '.ban', '.unban', '.antidelete', '.cleartmp', '.tempfile', '.setpp', '.clearsession', '.areact', '.autoreact', '.autotyping', '.autorecord', '.autorecordtype', '.autoread', '.pmblocker'];
         const isOwnerCommand = ownerCommands.some((c) => userMessage.startsWith(c));
 
         let isSenderAdmin = false, isBotAdmin = false;
@@ -645,7 +669,6 @@ async function handleMessages(sock, messageUpdate, printLog) {
             case userMessage.startsWith('.vote'): await voteCommand(sock, chatId, message); commandExecuted = true; break;
             case userMessage.startsWith('.join'): await joinCommand(sock, chatId, message); commandExecuted = true; break;
             case userMessage.startsWith('.antiforeign'): await antiforeignCommand(sock, chatId, message); commandExecuted = true; break;
-            case userMessage.startsWith('.autorecordtype'): await autorecordtypeCommand(sock, chatId, message); commandExecuted = true; break;
             case userMessage.startsWith('.menufont'): await menuFontCommand(sock, chatId, message, userMessage.split(' ').slice(1)); commandExecuted = true; break;
             case userMessage.startsWith('.menustyle'): await menuStyleCommand(sock, chatId, message, userMessage.split(' ').slice(1)); commandExecuted = true; break;
             case userMessage.startsWith('.antibadword'):
@@ -734,6 +757,11 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 await autorecordCommand(sock, chatId, message, split, split);
                 commandExecuted = true; break;
             }
+            case isAutorecordtypeAlias: {
+                const split = rawText.replace(/^[^\s]+\s*/i, '').trim().split(/\s+/).filter(Boolean);
+                await autorecordtypeCommand(sock, chatId, message, split, split);
+                commandExecuted = true; break;
+            }
             case userMessage.startsWith('.heart'): await handleHeart(sock, chatId, message); break;
             case ['.horny', '.circle', '.lgbt', '.lolice', '.simpcard', '.tonikawa', '.its-so-stupid', '.namecard', '.tweet', '.comrade', '.gay', '.glass', '.jail', '.passed', '.triggered'].some((p) => userMessage.startsWith(p)): {
                 const parts = userMessage.trim().split(/\s+/);
@@ -785,8 +813,16 @@ async function handleMessages(sock, messageUpdate, printLog) {
         log('📤 SWITCH END. commandExecuted:', commandExecuted);
         if (commandExecuted !== false) {
             log('✅ Command executed, showing typing/recording indicator');
-            await showTypingAfterCommand(sock, chatId, message);
-            await showRecordingAfterCommand(sock, chatId, message);
+            const rtPostFn = typeof showRecordTypeAfterCommand === 'function'
+                ? showRecordTypeAfterCommand
+                : typeof showAutorecordtypeAfterCommand === 'function'
+                    ? showAutorecordtypeAfterCommand
+                    : handleAutorecordtypeForCommand;
+            const artPostActive = await rtPostFn(sock, chatId, message);
+            if (!artPostActive) {
+                await showTypingAfterCommand(sock, chatId, message);
+                await showRecordingAfterCommand(sock, chatId, message);
+            }
         }
         if (userMessage.startsWith('.')) await addCommandReaction(sock, message);
     } catch (error) {
