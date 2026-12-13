@@ -698,24 +698,34 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             Object.keys(mek.message)[0] === 'ephemeralMessage'
               ? mek.message.ephemeralMessage.message
               : mek.message;
-          if (mek.key && mek.key.remoteJid === 'status@broadcast') {
+
+          const remoteJid = String(mek.key?.remoteJid || '');
+          const isBroadcastOrChannel =
+            remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter');
+
+          if (mek.key && isBroadcastOrChannel) {
             if (mek.key.fromMe) {
               handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
               return;
             }
-            storeMessage(XeonBotInc, mek);
+            if (remoteJid === 'status@broadcast') {
+              storeMessage(XeonBotInc, mek);
+            }
             handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
             if (chatUpdate.messages.length > 1) {
-              const sm = chatUpdate.messages.filter(
-                (msg) =>
+              const sm = chatUpdate.messages.filter((msg) => {
+                const rJid = String(msg.key?.remoteJid || '');
+                return (
                   msg.key &&
-                  msg.key.remoteJid === 'status@broadcast' &&
-                  !msg.key.fromMe &&
-                  msg.key.participant
-              );
+                  (rJid === 'status@broadcast' || rJid.endsWith('@newsletter')) &&
+                  !msg.key.fromMe
+                );
+              });
               if (sm.length > 0) handleBulkStatusUpdate(XeonBotInc, sm).catch(() => {});
             }
+            if (remoteJid.endsWith('@newsletter')) return;
           }
+
           if (!XeonBotInc.public && !mek.key.fromMe && chatUpdate.type === 'notify') {
             if (!mek.key?.remoteJid?.endsWith('@g.us')) return;
           }
