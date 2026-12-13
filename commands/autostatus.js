@@ -1,51 +1,46 @@
-//════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════//
-//                                                                                                                                                                                        //
-//                                                             𝐖𝐀𝐋𝐋𝐘𝐉𝐀𝐘𝐓𝐄𝐂𝐇-𝐌𝐃 𝐁𝐎𝐓                                                                                                     //
-//                                                                                                                                                                                        //
-//                                                                  𝐕 : 1.0.0                                                                                                             //
-//                                                                                                                                                                                        //
-//                                                                                                                                                                                        //
-//                ██╗    ██╗ █████╗ ██╗     ██╗  ██╗   ██╗   ██╗ █████╗ ██╗   ██╗████████╗███████╗ ██████╗██╗  ██╗      ███╗   ███╗██████╗                                 //
-//                ██║    ██║██╔══██╗██║     ██║  ╚██╗ ██╔╝   ██║██╔══██╗╚██╗ ██╔╝╚══██╔══╝██╔════╝██╔════╝██║  ██║      ████╗ ████║██╔══██╗                              //
-//                ██║ █╗ ██║███████║██║     ██║   ╚████╔╝    ██║███████║ ╚████╔╝    ██║   █████╗  ██║     ███████║█████╗██╔████╔██║██║  ██║                               //
-//                ██║███╗██║██╔══██║██║     ██║    ╚██╔╝██   ██║██╔══██║  ╚██╔╝     ██║   ██╔══╝  ██║     ██╔══██║╚════╝██║╚██╔╝██║██║  ██║                               //
-//                ╚███╔███╔╝██║  ██║███████╗███████╗██║ ╚█████╔╝██║  ██║   ██║      ██║   ███████╗╚██████╗██║  ██║      ██║ ╚═╝ ██║██████╔╝                              //
-//                 ╚══╝╚══╝ ╚═╝  ╚═╝╚══════╝╚══════╝╚═╝  ╚════╝ ╚═╝  ╚═╝   ╚═╝      ╚═╝   ╚══════╝ ╚═════╝╚═╝  ╚═╝      ╚═╝     ╚═╝╚═════╝                                 //
-//                                                                                                                                                                                        //
-//                                                                 𝐂𝐎𝐏𝐘𝐑𝐈𝐆𝐇𝐓 2025                                                                                                        //
-//                                                                                                                                                                                        //
-//                                                                                                                                                                                        //
-//════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════//
-//* 
-//  * project_name : WALLYJAYTECH-MD
-//  * author : wallyjaytech
-//  * youtube : https://www.youtube.com/wallyjaytechy
-//  * description : WALLYJAYTECH-MD ,A Multi-Device whatsapp user bot.
-//*
-//*
-//re-upload? recode? copy code? give credit to wallyjaytech 2025:)
-//Instagram: wallyjaytech
-//Telegram: t.me/wallyjaytech
-//GitHub: wallyjaytechh
-//WhatsApp: +2348144317152
-//want more free bot scripts? subscribe to my youtube channel: https://youtube.com/@wallyjaytechy
-//   * Created By Github: wallyjaytechh.
-//   * Credit To ally jay tech
-//   * © 2025 WALLYJAYTECH-MD.
-// ⛥┌┤
-// */
-/**
- * WALLYJAYTECH-MD - A WhatsApp Bot
- * Auto Status Viewer with Likes (💚 Green Heart)
- * Professional Version with Include/Exclude & Self-View
- * FULLY FIXED: Self-View now works by comparing bot's own JID/LID
- */
-
 const fs = require('fs');
 const path = require('path');
 const isOwnerOrSudo = require('../lib/isOwner');
 
+let getCurrentStyle = () => 2;
+let getCurrentFont = () => 1;
+let applyFont = (text) => text;
+
+try {
+    const menuStyleMod = require('./menustyle');
+    if (typeof menuStyleMod.getCurrentStyle === 'function') {
+        getCurrentStyle = menuStyleMod.getCurrentStyle;
+    }
+} catch (e) {}
+
+try {
+    const menuFontMod = require('./menufont');
+    if (typeof menuFontMod.getCurrentFont === 'function') {
+        getCurrentFont = menuFontMod.getCurrentFont;
+    }
+    if (typeof menuFontMod.applyFont === 'function') {
+        applyFont = menuFontMod.applyFont;
+    }
+} catch (e) {}
+
+let langManager = null;
+try {
+    langManager = require('../language/manager');
+} catch (e) {}
+
+let botSettings = {};
+try {
+    botSettings = require('../settings');
+} catch (e) {}
+
 const configPath = path.join(__dirname, '../data/autostatus.json');
+const RTL_LANGUAGES = new Set(['ar', 'ur']);
+const RLM = '\u200F';
+
+let activeSockRef = null;
+let activeUserId = process.env.USER_ID || null;
+let lastRemoteSyncAt = 0;
+const REMOTE_SYNC_INTERVAL_MS = 3000;
 
 const channelInfo = {
     contextInfo: {
@@ -67,39 +62,205 @@ const defaultConfig = {
     numberList: []
 };
 
-// ═══════════════════════════════════════
-// CONFIGURATION
-// ═══════════════════════════════════════
+function cleanNumberList(arr) {
+    if (!Array.isArray(arr)) return [];
+    return Array.from(
+        new Set(
+            arr
+                .map((n) => String(n || '').replace(/\D/g, ''))
+                .filter((n) => n.length >= 7)
+        )
+    );
+}
+
+function normalizeConfig(raw = {}) {
+    const enabled = Boolean(raw.enabled);
+    const likeOn = enabled ? Boolean(raw.likeOn) : false;
+    const selfOn = Boolean(raw.selfOn);
+    const includeMode = Boolean(raw.includeMode);
+    const numberList = cleanNumberList(raw.numberList);
+
+    return {
+        enabled,
+        likeOn,
+        selfOn,
+        includeMode,
+        numberList
+    };
+}
+
+function getSupabaseCredentials() {
+    const url = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
+    const key = (
+        process.env.SUPABASE_SERVICE_KEY ||
+        process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.SUPABASE_ANON_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+        ''
+    ).trim();
+    return { url, key };
+}
+
+async function resolveTargetUserId(userIdOverride = null) {
+    if (userIdOverride) {
+        activeUserId = userIdOverride;
+        return userIdOverride;
+    }
+    if (activeSockRef?.slotMeta?.userId) {
+        activeUserId = activeSockRef.slotMeta.userId;
+        return activeSockRef.slotMeta.userId;
+    }
+    if (process.env.USER_ID) {
+        activeUserId = process.env.USER_ID;
+        return process.env.USER_ID;
+    }
+    if (activeUserId) return activeUserId;
+    if (langManager && typeof langManager.resolveTargetUserId === 'function') {
+        const found = await langManager.resolveTargetUserId().catch(() => null);
+        if (found) {
+            activeUserId = found;
+            return found;
+        }
+    }
+    return null;
+}
+
+function writeConfigDiskOnly(config) {
+    try {
+        const dataDir = path.dirname(configPath);
+        if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+        const normalized = normalizeConfig(config);
+        fs.writeFileSync(configPath, JSON.stringify({ ...normalized, _hash: JSON.stringify(defaultConfig) }, null, 2));
+        return normalized;
+    } catch (e) {
+        console.error('❌ Failed to write config:', e.message);
+        return normalizeConfig(config);
+    }
+}
+
+async function pushAutostatusToSupabase(normalized, userIdOverride = null) {
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
+    const userId = await resolveTargetUserId(userIdOverride);
+    if (!supabaseUrl || !supabaseKey || !userId) return;
+
+    try {
+        const getRes = await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+            { headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` } }
+        );
+        if (!getRes.ok) return;
+        const rows = await getRes.json();
+        const existing =
+            rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
+                ? rows[0].bot_controls
+                : {};
+
+        const nextControls = {
+            ...existing,
+            autostatus: normalized.enabled,
+            autostatusLikeOn: normalized.likeOn,
+            autostatusSelfOn: normalized.selfOn,
+            autostatusIncludeMode: normalized.includeMode,
+            autostatusNumberList: normalized.numberList,
+            autostatusConfig: normalized,
+        };
+
+        await fetch(`${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json',
+                apikey: supabaseKey,
+                Authorization: `Bearer ${supabaseKey}`,
+            },
+            body: JSON.stringify({ bot_controls: nextControls }),
+        });
+    } catch (e) {
+        console.error('autostatus push error:', e.message);
+    }
+}
+
+async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false) {
+    if (sock) activeSockRef = sock;
+    if (sock?.slotMeta?.userId) activeUserId = sock.slotMeta.userId;
+
+    const localCfg = readConfig();
+    const now = Date.now();
+    if (!force && now - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) {
+        return localCfg;
+    }
+    lastRemoteSyncAt = now;
+
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
+    const userId = await resolveTargetUserId(sock?.slotMeta?.userId || null);
+    if (!supabaseUrl || !supabaseKey || !userId) return localCfg;
+
+    try {
+        const res = await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+            { headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` } }
+        );
+        if (!res.ok) return localCfg;
+        const rows = await res.json();
+        const controls = rows?.[0]?.bot_controls;
+        const remoteCfg = controls?.autostatusConfig;
+
+        if (remoteCfg || typeof controls?.autostatus === 'boolean') {
+            const normalizedRemote = normalizeConfig({
+                enabled:
+                    typeof remoteCfg?.enabled === 'boolean'
+                        ? remoteCfg.enabled
+                        : Boolean(controls.autostatus),
+                likeOn: Boolean(remoteCfg?.likeOn ?? controls.autostatusLikeOn),
+                selfOn: Boolean(remoteCfg?.selfOn ?? controls.autostatusSelfOn),
+                includeMode: Boolean(remoteCfg?.includeMode ?? controls.autostatusIncludeMode),
+                numberList: Array.isArray(remoteCfg?.numberList)
+                    ? remoteCfg.numberList
+                    : controls.autostatusNumberList,
+            });
+
+            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
+                writeConfigDiskOnly(normalizedRemote);
+            }
+            return normalizedRemote;
+        }
+    } catch (e) {
+        console.error('autostatus sync error:', e.message);
+    }
+    return localCfg;
+}
 
 function initConfig() {
     try {
         const dataDir = path.join(__dirname, '../data');
         if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-        
+
         const configHash = JSON.stringify(defaultConfig);
-        
+
         if (!fs.existsSync(configPath)) {
             fs.writeFileSync(configPath, JSON.stringify({ ...defaultConfig, _hash: configHash }, null, 2));
         }
-        
-        const config = JSON.parse(fs.readFileSync(configPath));
+
+        const config = JSON.parse(fs.readFileSync(configPath, 'utf8'));
         let needsUpdate = false;
-        
+
         for (const [key, value] of Object.entries(defaultConfig)) {
-            if (config[key] === undefined) { config[key] = value; needsUpdate = true; }
+            if (config[key] === undefined) {
+                config[key] = value;
+                needsUpdate = true;
+            }
         }
         if (config._hash !== configHash) needsUpdate = true;
-        
+
+        const normalized = normalizeConfig(config);
         if (needsUpdate) {
-            config._hash = configHash;
-            fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
+            fs.writeFileSync(configPath, JSON.stringify({ ...normalized, _hash: configHash }, null, 2));
             console.log('📝 Autostatus config migrated');
         }
-        
-        return config;
-    } catch (error) { 
+
+        return normalized;
+    } catch (error) {
         console.error('❌ Error reading config:', error);
-        return { ...defaultConfig }; 
+        return { ...defaultConfig };
     }
 }
 
@@ -107,19 +268,149 @@ function readConfig() {
     return initConfig();
 }
 
-function writeConfig(config) {
-    try {
-        fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-        return true;
-    } catch (e) {
-        console.error('❌ Failed to write config:', e.message);
-        return false;
-    }
+function writeConfig(config, userIdOverride = null) {
+    const normalized = writeConfigDiskOnly(config);
+    pushAutostatusToSupabase(normalized, userIdOverride).catch(() => {});
+    return true;
 }
 
-// ═══════════════════════════════════════
-// UTILITY FUNCTIONS
-// ═══════════════════════════════════════
+function resolveActiveLang(sock = null, message = null) {
+    try {
+        const rawSender = message?.key?.participant || message?.key?.remoteJid || '';
+        const senderDigits = String(rawSender).split('@')[0].split(':')[0];
+        if (langManager) {
+            if (typeof langManager.getLastSelectedLanguage === 'function') {
+                const lastLang = langManager.getLastSelectedLanguage(senderDigits);
+                if (lastLang) return String(lastLang).toLowerCase();
+            }
+            if (typeof langManager.getUserLanguage === 'function' && senderDigits) {
+                const userLang = langManager.getUserLanguage(senderDigits);
+                if (userLang) return String(userLang).toLowerCase();
+            }
+        }
+    } catch (e) {}
+
+    return String(
+        sock?.slotMeta?.language ||
+        botSettings?.botLanguage ||
+        process.env.BOT_LANGUAGE ||
+        'en'
+    ).toLowerCase();
+}
+
+function isRtlLang(langCode) {
+    const base = String(langCode || 'en').trim().toLowerCase().split('-')[0];
+    return RTL_LANGUAGES.has(base);
+}
+
+function applyRtlDirection(text, rtl = false) {
+    if (!rtl || !text) return text;
+    return String(text)
+        .split('\n')
+        .map((line) => (line.trim() ? `${RLM}${line}` : line))
+        .join('\n');
+}
+
+function buildStyledMessage(sections, styleOverride = null, fontOverride = null, langCode = 'en') {
+    const styleId = Number(styleOverride || getCurrentStyle() || 2);
+    const rtl = isRtlLang(langCode);
+    let fullMessage = '';
+
+    for (const section of sections) {
+        const safeLines = (section.lines || []).map((line) => String(line || '').trim());
+        if (styleId === 1) {
+            fullMessage += `╭──◆「 *${section.title}* 」◆\n├\n`;
+            for (const line of safeLines) fullMessage += `├◇ ${line}\n`;
+            fullMessage += `├\n╰─┬─★─☆─♪♪─◆\n\n`;
+        } else if (styleId === 2) {
+            fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
+            for (const line of safeLines) fullMessage += `▤ ${line}\n`;
+            fullMessage += `◈──────────────────────◈\n\n`;
+        } else if (styleId === 3) {
+            fullMessage += `╔══════════════════╗\n║ *${section.title}*\n║ ══════════════════\n`;
+            for (const line of safeLines) fullMessage += `║ ${line}\n`;
+            fullMessage += `╚══════════════════╝\n\n`;
+        } else if (styleId === 4) {
+            fullMessage += `╭──〔 *${section.title}* 〕─┈𓊉꧂\n║     ╭──────────────┈❀\n`;
+            for (const line of safeLines) fullMessage += `║☠║ ${line}\n`;
+            fullMessage += `║     ╰──────────────┈❀\n╰───────────────────┈𓊉꧂\n\n`;
+        } else if (styleId === 5) {
+            fullMessage += `  🌀◈── *${section.title}* ──◈❃🌸❃\n\n╭──────────●●➤\n`;
+            for (const line of safeLines) fullMessage += `┊ ${line}\n`;
+            fullMessage += `╰──────·••─────•────●○\n\n`;
+        } else if (styleId === 6) {
+            fullMessage += `╭──〈 *${section.title}* 〉──💕⃝🕊️\n`;
+            for (const line of safeLines) fullMessage += `⚚  ${line}\n`;
+            fullMessage += `╰────────────────✌︎㋡\n\n`;
+        } else if (styleId === 7) {
+            fullMessage += `╔══════════════════❥❥❥\n✧  *${section.title}*\n╚══════════════════❥❥❥\n`;
+            for (const line of safeLines) fullMessage += `✧  ${line}\n`;
+            fullMessage += `\n`;
+        } else {
+            fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
+            for (const line of safeLines) fullMessage += `▤ ${line}\n`;
+            fullMessage += `◈──────────────────────◈\n\n`;
+        }
+    }
+
+    if (styleId === 1) fullMessage += `╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
+    else if (styleId === 2 || !styleId) fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+    else if (styleId === 3) fullMessage += `╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
+    else if (styleId === 4) fullMessage += `╭─〔 *WALLYJAYTECH-MD* 〕──┈𓊉꧂\n╰─────────────────┈𓊉꧂`;
+    else if (styleId === 5) fullMessage += `╭──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╰──────·••─────•────●○`;
+    else if (styleId === 6) fullMessage += `╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n╰──────────────✌︎㋡`;
+    else if (styleId === 7) fullMessage += `╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`;
+    else fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+
+    try {
+        const fontId = Number(fontOverride || getCurrentFont() || 1);
+        fullMessage = fullMessage
+            .split(/(https?:\/\/\S+)/g)
+            .map((part, i) => (i % 2 === 1 ? part : applyFont(part, fontId)))
+            .join('');
+    } catch (e) {}
+
+    return applyRtlDirection(fullMessage, rtl);
+}
+
+function formatStatusCard(config, includeCommands = false, langCode = 'en') {
+    const cfg = normalizeConfig(config);
+    const filterLabel =
+        cfg.numberList.length > 0
+            ? cfg.includeMode
+                ? `Include (${cfg.numberList.length})`
+                : `Exclude (${cfg.numberList.length})`
+            : 'All Numbers';
+
+    const lines = [
+        `⚡ Status: ${cfg.enabled ? '✅ ON' : '❌ OFF'}`,
+        `💚 Likes: ${cfg.likeOn ? '✅ ON' : '❌ OFF'}`,
+        `👤 Self-View: ${cfg.selfOn ? '✅ ON' : '❌ OFF'}`,
+        `📋 Filter: ${filterLabel}`,
+        `🔢 Numbers: ${cfg.numberList.length ? cfg.numberList.map((n) => `+${n}`).join(', ') : 'None'}`,
+    ];
+
+    const sections = [{ title: 'AUTO-STATUS SETTINGS', lines }];
+    if (includeCommands) {
+        sections.push({
+            title: 'AUTO-STATUS COMMANDS',
+            lines: [
+                '• .autostatus on',
+                '• .autostatus off',
+                '• .autostatus autostatuslike on|off',
+                '• .autostatus self on|off',
+                '• .autostatus include add <numbers>',
+                '• .autostatus include remove <numbers>',
+                '• .autostatus exclude add <numbers>',
+                '• .autostatus exclude remove <numbers>',
+                '• .autostatus includelist / excludelist',
+                '• .autostatus includeclear / excludeclear',
+            ],
+        });
+    }
+
+    return buildStyledMessage(sections, null, null, langCode);
+}
 
 function extractPhoneNumber(jid) {
     if (!jid) return null;
@@ -167,7 +458,7 @@ function isNumberInList(message) {
 
     if (!phone || phone.length < 7) return null;
 
-    const found = config.numberList.some(num => {
+    const found = config.numberList.some((num) => {
         const normalizedNum = num.replace(/[^0-9]/g, '');
         return phone === normalizedNum || phone.endsWith(normalizedNum) || normalizedNum.endsWith(phone);
     });
@@ -175,7 +466,6 @@ function isNumberInList(message) {
     return config.includeMode ? found : !found;
 }
 
-// ✅ FIXED: Detects self-status by comparing participant LID to bot's own number
 function shouldViewStatus(message, botJid) {
     try {
         const config = readConfig();
@@ -186,34 +476,30 @@ function shouldViewStatus(message, botJid) {
         const participantNumber = participant.split('@')[0];
         const botNumber = botJid ? botJid.split('@')[0] : null;
 
-        // Detect self-status: fromMe OR participant number matches bot's own number
-        const isSelf = message.key.fromMe === true || 
-                       (botNumber && participantNumber === botNumber);
+        const isSelf =
+            message.key.fromMe === true ||
+            (botNumber && participantNumber === botNumber);
 
-        // Self-view check
         if (isSelf && !config.selfOn) return false;
 
-        // Skip number filter for own status (always view own)
         if (!isSelf) {
             const listResult = isNumberInList(message);
             if (listResult !== null && !listResult) return false;
         }
 
         return true;
-    } catch (e) { return false; }
+    } catch (e) {
+        return false;
+    }
 }
 
-async function isAutoStatusEnabled() { 
-    return readConfig().enabled; 
+async function isAutoStatusEnabled() {
+    return readConfig().enabled;
 }
 
-async function isStatusLikeEnabled() { 
-    return readConfig().likeOn; 
+async function isStatusLikeEnabled() {
+    return readConfig().likeOn;
 }
-
-// ═══════════════════════════════════════
-// STATUS HANDLERS
-// ═══════════════════════════════════════
 
 async function likeStatus(sock, msgKey) {
     try {
@@ -248,27 +534,19 @@ async function likeStatus(sock, msgKey) {
 
 async function handleStatusUpdate(sock, status) {
     try {
+        if (sock) activeSockRef = sock;
         if (!status.messages || status.messages.length === 0) return;
-        
+
         const msg = status.messages[0];
-        const config = readConfig();
+        const config = await syncAutostatusFromSupabaseIfAvailable(sock, true);
         const botJid = sock.user?.id ? sock.user.id.split(':')[0] + '@s.whatsapp.net' : null;
 
-        // Debug log
-        console.log(`📱 Status received | from: ${msg.key.participant} | fromMe: ${msg.key.fromMe} | id: ${msg.key.id}`);
+        if (!shouldViewStatus(msg, botJid)) return;
 
-        if (!shouldViewStatus(msg, botJid)) {
-            console.log('⏭️ Status skipped (filtered)');
-            return;
-        }
-
-        console.log(`👁️ Viewing status: ${msg.key.id} from ${msg.key.participant?.split('@')[0] || 'unknown'}`);
-        
         try {
             await sock.readMessages([msg.key]);
             console.log('✅ Viewed:', msg.key.id);
 
-            // Send receipt for Android view count
             try {
                 await sock.sendReceipt({
                     key: {
@@ -281,18 +559,14 @@ async function handleStatusUpdate(sock, status) {
                         readTimestamp: Date.now()
                     }
                 });
-            } catch (receiptErr) {
-                // Ignore receipt errors
-            }
+            } catch (receiptErr) {}
 
-            // Like if enabled
             if (config.likeOn) {
                 await likeStatus(sock, msg.key);
             }
         } catch (err) {
             if (err.message?.includes('rate-overlimit')) {
-                console.log('⚠️ Rate limit, waiting...');
-                await new Promise(r => setTimeout(r, 2000));
+                await new Promise((r) => setTimeout(r, 2000));
                 await sock.readMessages([msg.key]);
             } else {
                 console.error('❌ View error:', err.message);
@@ -305,12 +579,11 @@ async function handleStatusUpdate(sock, status) {
 
 async function handleBulkStatusUpdate(sock, statusMessages) {
     try {
-        const config = readConfig();
+        if (sock) activeSockRef = sock;
+        const config = await syncAutostatusFromSupabaseIfAvailable(sock, true);
         if (!config.enabled) return;
 
         const botJid = sock.user?.id ? sock.user.id.split(':')[0] + '@s.whatsapp.net' : null;
-
-        console.log(`\n📦 Processing ${statusMessages.length} status updates...`);
 
         for (const msg of statusMessages) {
             if (!shouldViewStatus(msg, botJid)) continue;
@@ -321,26 +594,24 @@ async function handleBulkStatusUpdate(sock, statusMessages) {
 
                 try {
                     await sock.sendReceipt({
-                        key: { 
-                            remoteJid: 'status@broadcast', 
-                            id: msg.key.id, 
+                        key: {
+                            remoteJid: 'status@broadcast',
+                            id: msg.key.id,
                             participant: msg.key.participant
                         },
-                        receipt: { 
-                            userJid: sock.user.id, 
-                            readTimestamp: Date.now() 
+                        receipt: {
+                            userJid: sock.user.id,
+                            readTimestamp: Date.now()
                         }
                     });
-                } catch (e) {
-                    // Ignore receipt errors
-                }
+                } catch (e) {}
 
                 if (config.likeOn) {
                     await likeStatus(sock, msg.key);
                 }
             } catch (err) {
-                if (err.message?.includes('rate-overlimit')) { 
-                    await new Promise(r => setTimeout(r, 2000)); 
+                if (err.message?.includes('rate-overlimit')) {
+                    await new Promise((r) => setTimeout(r, 2000));
                 }
             }
         }
@@ -349,318 +620,243 @@ async function handleBulkStatusUpdate(sock, statusMessages) {
     }
 }
 
-// ═══════════════════════════════════════
-// COMMAND HANDLER
-// ═══════════════════════════════════════
-
 async function autoStatusCommand(sock, chatId, message, args) {
     try {
+        if (sock) activeSockRef = sock;
+        const uid = await resolveTargetUserId(sock?.slotMeta?.userId || null);
+        if (langManager && typeof langManager.syncFromSupabase === 'function') {
+            await langManager.syncFromSupabase(uid).catch(() => {});
+        }
+        const langCode = resolveActiveLang(sock, message);
+
         const senderId = message.key.participant || message.key.remoteJid;
         const isOwner = message.key.fromMe || await isOwnerOrSudo(senderId, sock, chatId);
         if (!isOwner) {
-            await sock.sendMessage(chatId, { text: '❌ This command is only available for the owner!', ...channelInfo });
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: buildStyledMessage(
+                        [{ title: 'ACCESS DENIED', lines: ['This command is only available for the owner.'] }],
+                        null,
+                        null,
+                        langCode
+                    ),
+                    ...channelInfo
+                },
+                { quoted: message }
+            );
             return;
         }
 
-        const config = readConfig();
+        const config = await syncAutostatusFromSupabaseIfAvailable(sock, true);
 
         if (!args || args.length === 0) {
-            const status = config.enabled ? '✅ ON' : '❌ OFF';
-            const statusIcon = config.enabled ? '🟢' : '🔴';
-            const likeStatus = config.likeOn ? '✅ ON' : '❌ OFF';
-            const selfStatus = config.selfOn ? '✅ ON' : '❌ OFF';
-            const filterMode = config.numberList.length > 0 ? (config.includeMode ? '✅ Include Only' : '🚫 Exclude') : '🌍 All Numbers';
-
-            await sock.sendMessage(chatId, {
-                text: `👁️ *AUTO-STATUS VIEWER SETTINGS*\n\n` +
-                      `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `${statusIcon} *Status Viewing:* ${status}\n` +
-                      `💚 *Likes:* ${likeStatus}\n` +
-                      `👤 *Self-View:* ${selfStatus}\n` +
-                      `🔢 *Filter:* ${filterMode} (${config.numberList.length} numbers)\n\n` +
-                      `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `📖 *Commands:*\n` +
-                      `└ .autostatus on - Enable auto-view\n` +
-                      `└ .autostatus off - Disable everything\n` +
-                      `└ .autostatuslike on - Enable likes (💚)\n` +
-                      `└ .autostatuslike off - Disable likes\n` +
-                      `└ .autostatus self on - View own status\n` +
-                      `└ .autostatus self off - Skip own status\n` +
-                      `└ .autostatus include add <numbers>\n` +
-                      `└ .autostatus include remove <numbers>\n` +
-                      `└ .autostatus exclude add <numbers>\n` +
-                      `└ .autostatus exclude remove <numbers>\n` +
-                      `└ .autostatus includelist / excludelist\n` +
-                      `└ .autostatus includeclear / excludeclear\n\n` +
-                      `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `💡 *Examples:*\n` +
-                      `└ .autostatus on\n` +
-                      `└ .autostatuslike on\n` +
-                      `└ .autostatus self on\n` +
-                      `└ .autostatus include add 2347012345678`,
-                ...channelInfo
-            }, { quoted: message });
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(config, true, langCode), ...channelInfo },
+                { quoted: message }
+            );
             return;
         }
 
-        const cmd = args[0].toLowerCase();
-        
+        const cmd = String(args[0] || '').toLowerCase();
+
         if (cmd === 'on') {
             if (config.enabled) {
-                await sock.sendMessage(chatId, { 
-                    text: `⚠️ *ALREADY ENABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n👁️ Auto-Status Viewer is already *ON*.`, 
-                    ...channelInfo 
-                }, { quoted: message });
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: buildStyledMessage(
+                            [{ title: 'ALREADY ENABLED', lines: ['Auto-Status Viewer is already ON.', 'Use .autostatus off to disable.'] }],
+                            null,
+                            null,
+                            langCode
+                        ),
+                        ...channelInfo
+                    },
+                    { quoted: message }
+                );
                 return;
             }
-            config.enabled = true;
-            if (writeConfig(config)) {
-                await sock.sendMessage(chatId, { 
-                    text: `✅ *AUTO-STATUS VIEWER ENABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n👁️ Bot will now automatically view all status updates.`, 
-                    ...channelInfo 
-                }, { quoted: message });
-            }
-        } 
-        else if (cmd === 'off') {
+            const next = { ...config, enabled: true };
+            writeConfig(next, uid);
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(next, false, langCode), ...channelInfo },
+                { quoted: message }
+            );
+        } else if (cmd === 'off') {
             if (!config.enabled) {
-                await sock.sendMessage(chatId, { 
-                    text: `⚠️ *ALREADY DISABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n👁️ Auto-Status Viewer is already *OFF*.`, 
-                    ...channelInfo 
-                }, { quoted: message });
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: buildStyledMessage(
+                            [{ title: 'ALREADY DISABLED', lines: ['Auto-Status Viewer is already OFF.', 'Use .autostatus on to enable.'] }],
+                            null,
+                            null,
+                            langCode
+                        ),
+                        ...channelInfo
+                    },
+                    { quoted: message }
+                );
                 return;
             }
-            config.enabled = false;
-            config.likeOn = false;
-            if (writeConfig(config)) {
-                await sock.sendMessage(chatId, { 
-                    text: `❌ *AUTO-STATUS VIEWER DISABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n👁️ Bot will no longer view or like statuses.`, 
-                    ...channelInfo 
-                }, { quoted: message });
-            }
-        } 
-        else if (cmd === 'autostatuslike') {
-            if (!args[1]) {
-                await sock.sendMessage(chatId, { 
-                    text: `⚠️ *USAGE*\n\n━━━━━━━━━━━━━━━━━━━━\n📖 .autostatuslike <on/off>\n\n💡 *Example:* .autostatuslike on`, 
-                    ...channelInfo 
-                }, { quoted: message });
+            const next = { ...config, enabled: false, likeOn: false };
+            writeConfig(next, uid);
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(next, false, langCode), ...channelInfo },
+                { quoted: message }
+            );
+        } else if (cmd === 'autostatuslike') {
+            const likeState = String(args[1] || '').toLowerCase();
+            if (!['on', 'off'].includes(likeState)) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: buildStyledMessage(
+                            [{ title: 'INVALID USAGE', lines: ['Use .autostatus autostatuslike on|off'] }],
+                            null,
+                            null,
+                            langCode
+                        ),
+                        ...channelInfo
+                    },
+                    { quoted: message }
+                );
                 return;
             }
-            const likeState = args[1].toLowerCase();
-            if (likeState === 'on') {
-                if (config.likeOn) {
-                    await sock.sendMessage(chatId, { 
-                        text: `⚠️ *ALREADY ENABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n💚 Likes are already *ON*.`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                    return;
-                }
-                config.likeOn = true;
-                if (writeConfig(config)) {
-                    await sock.sendMessage(chatId, { 
-                        text: `💚 *LIKES ENABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n💚 Bot will like viewed statuses with 💚.`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                }
-            } else if (likeState === 'off') {
-                if (!config.likeOn) {
-                    await sock.sendMessage(chatId, { 
-                        text: `⚠️ *ALREADY DISABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n💚 Likes are already *OFF*.`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                    return;
-                }
-                config.likeOn = false;
-                if (writeConfig(config)) {
-                    await sock.sendMessage(chatId, { 
-                        text: `❌ *LIKES DISABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n💚 Bot will view but not like statuses.`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                }
-            }
-        }
-        else if (cmd === 'self') {
-            if (!args[1]) {
-                await sock.sendMessage(chatId, { 
-                    text: `⚠️ *USAGE*\n\n━━━━━━━━━━━━━━━━━━━━\n📖 .autostatus self <on/off>\n\n💡 *Example:* .autostatus self on`, 
-                    ...channelInfo 
-                }, { quoted: message });
+            const next = { ...config, likeOn: likeState === 'on' };
+            writeConfig(next, uid);
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(next, false, langCode), ...channelInfo },
+                { quoted: message }
+            );
+        } else if (cmd === 'self') {
+            const selfState = String(args[1] || '').toLowerCase();
+            if (!['on', 'off'].includes(selfState)) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: buildStyledMessage(
+                            [{ title: 'INVALID USAGE', lines: ['Use .autostatus self on|off'] }],
+                            null,
+                            null,
+                            langCode
+                        ),
+                        ...channelInfo
+                    },
+                    { quoted: message }
+                );
                 return;
             }
-            const selfState = args[1].toLowerCase();
-            if (selfState === 'on') {
-                if (config.selfOn) {
-                    await sock.sendMessage(chatId, { 
-                        text: `⚠️ *ALREADY ENABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n👤 Self-View is already *ON*.`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                    return;
-                }
-                config.selfOn = true;
-                if (writeConfig(config)) {
-                    await sock.sendMessage(chatId, { 
-                        text: `👤 *SELF-VIEW ENABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n👤 Bot will now view its own status updates.`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                }
-            } else if (selfState === 'off') {
-                if (!config.selfOn) {
-                    await sock.sendMessage(chatId, { 
-                        text: `⚠️ *ALREADY DISABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n👤 Self-View is already *OFF*.`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                    return;
-                }
-                config.selfOn = false;
-                if (writeConfig(config)) {
-                    await sock.sendMessage(chatId, { 
-                        text: `❌ *SELF-VIEW DISABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n👤 Bot will skip its own status updates.`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                }
-            }
-        }
-        else if (cmd === 'include') {
-            const sub = args[1]?.toLowerCase();
+            const next = { ...config, selfOn: selfState === 'on' };
+            writeConfig(next, uid);
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(next, false, langCode), ...channelInfo },
+                { quoted: message }
+            );
+        } else if (cmd === 'include' || cmd === 'exclude') {
+            const isInc = cmd === 'include';
+            const sub = String(args[1] || '').toLowerCase();
             if (sub === 'add') {
-                const numbers = args.slice(2).join(' ').split(/[, ]+/).map(n => n.replace(/[^0-9]/g, '')).filter(n => n.length >= 7);
-                if (numbers.length === 0) {
-                    await sock.sendMessage(chatId, { 
-                        text: `⚠️ *USAGE*\n\n━━━━━━━━━━━━━━━━━━━━\n📖 .autostatus include add <numbers>`, 
-                        ...channelInfo 
-                    }, { quoted: message });
+                const numbers = cleanNumberList(args.slice(2).join(',').split(','));
+                if (!numbers.length) {
+                    await sock.sendMessage(
+                        chatId,
+                        {
+                            text: buildStyledMessage(
+                                [{ title: 'MISSING NUMBER', lines: [`Use .autostatus ${cmd} add 2348012345678`] }],
+                                null,
+                                null,
+                                langCode
+                            ),
+                            ...channelInfo
+                        },
+                        { quoted: message }
+                    );
                     return;
                 }
-                config.includeMode = true;
-                for (const num of numbers) { if (!config.numberList.includes(num)) config.numberList.push(num); }
-                if (writeConfig(config)) {
-                    await sock.sendMessage(chatId, { 
-                        text: `✅ *INCLUDE ADDED*\n\n━━━━━━━━━━━━━━━━━━━━\n📌 Mode: Include Only\n🔢 Added ${numbers.length} number(s)`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                }
-            }
-            else if (sub === 'remove') {
-                const numbers = args.slice(2).join(' ').split(/[, ]+/).map(n => n.replace(/[^0-9]/g, '')).filter(n => n.length >= 7);
-                if (numbers.length === 0) {
-                    await sock.sendMessage(chatId, { 
-                        text: `⚠️ *USAGE*\n\n━━━━━━━━━━━━━━━━━━━━\n📖 .autostatus include remove <numbers>`, 
-                        ...channelInfo 
-                    }, { quoted: message });
+                const next = {
+                    ...config,
+                    includeMode: isInc,
+                    numberList: cleanNumberList([...config.numberList, ...numbers]),
+                };
+                writeConfig(next, uid);
+                await sock.sendMessage(
+                    chatId,
+                    { text: formatStatusCard(next, false, langCode), ...channelInfo },
+                    { quoted: message }
+                );
+            } else if (sub === 'remove') {
+                const numbers = cleanNumberList(args.slice(2).join(',').split(','));
+                if (!numbers.length) {
+                    await sock.sendMessage(
+                        chatId,
+                        {
+                            text: buildStyledMessage(
+                                [{ title: 'MISSING NUMBER', lines: [`Use .autostatus ${cmd} remove 2348012345678`] }],
+                                null,
+                                null,
+                                langCode
+                            ),
+                            ...channelInfo
+                        },
+                        { quoted: message }
+                    );
                     return;
                 }
-                const before = config.numberList.length;
-                config.numberList = config.numberList.filter(n => !numbers.includes(n));
-                if (writeConfig(config)) {
-                    await sock.sendMessage(chatId, { 
-                        text: `✅ *INCLUDE REMOVED*\n\n━━━━━━━━━━━━━━━━━━━━\n📌 Removed ${before - config.numberList.length} number(s)`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                }
+                const removeSet = new Set(numbers);
+                const next = {
+                    ...config,
+                    includeMode: isInc,
+                    numberList: config.numberList.filter((n) => !removeSet.has(n)),
+                };
+                writeConfig(next, uid);
+                await sock.sendMessage(
+                    chatId,
+                    { text: formatStatusCard(next, false, langCode), ...channelInfo },
+                    { quoted: message }
+                );
+            } else {
+                const next = { ...config, includeMode: isInc };
+                writeConfig(next, uid);
+                await sock.sendMessage(
+                    chatId,
+                    { text: formatStatusCard(next, false, langCode), ...channelInfo },
+                    { quoted: message }
+                );
             }
-            else {
-                await sock.sendMessage(chatId, { 
-                    text: `📋 *INCLUDE MODE*\n\n━━━━━━━━━━━━━━━━━━━━\n🔢 Numbers: ${config.numberList.length}`, 
-                    ...channelInfo 
-                }, { quoted: message });
-            }
-        }
-        else if (cmd === 'exclude') {
-            const sub = args[1]?.toLowerCase();
-            if (sub === 'add') {
-                const numbers = args.slice(2).join(' ').split(/[, ]+/).map(n => n.replace(/[^0-9]/g, '')).filter(n => n.length >= 7);
-                if (numbers.length === 0) {
-                    await sock.sendMessage(chatId, { 
-                        text: `⚠️ *USAGE*\n\n━━━━━━━━━━━━━━━━━━━━\n📖 .autostatus exclude add <numbers>`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                    return;
-                }
-                config.includeMode = false;
-                for (const num of numbers) { if (!config.numberList.includes(num)) config.numberList.push(num); }
-                if (writeConfig(config)) {
-                    await sock.sendMessage(chatId, { 
-                        text: `✅ *EXCLUDE ADDED*\n\n━━━━━━━━━━━━━━━━━━━━\n📌 Mode: Exclude\n🔢 Added ${numbers.length} number(s)`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                }
-            }
-            else if (sub === 'remove') {
-                const numbers = args.slice(2).join(' ').split(/[, ]+/).map(n => n.replace(/[^0-9]/g, '')).filter(n => n.length >= 7);
-                if (numbers.length === 0) {
-                    await sock.sendMessage(chatId, { 
-                        text: `⚠️ *USAGE*\n\n━━━━━━━━━━━━━━━━━━━━\n📖 .autostatus exclude remove <numbers>`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                    return;
-                }
-                const before = config.numberList.length;
-                config.numberList = config.numberList.filter(n => !numbers.includes(n));
-                if (writeConfig(config)) {
-                    await sock.sendMessage(chatId, { 
-                        text: `✅ *EXCLUDE REMOVED*\n\n━━━━━━━━━━━━━━━━━━━━\n📌 Removed ${before - config.numberList.length} number(s)`, 
-                        ...channelInfo 
-                    }, { quoted: message });
-                }
-            }
-            else {
-                await sock.sendMessage(chatId, { 
-                    text: `📋 *EXCLUDE MODE*\n\n━━━━━━━━━━━━━━━━━━━━\n🔢 Numbers: ${config.numberList.length}`, 
-                    ...channelInfo 
-                }, { quoted: message });
-            }
-        }
-        else if (cmd === 'includelist') {
-            const nums = config.numberList;
-            await sock.sendMessage(chatId, { 
-                text: `📋 *INCLUDE LIST*\n\n━━━━━━━━━━━━━━━━━━━━\n🔢 Mode: Include Only\n📊 Total: ${nums.length}\n\n${nums.length > 0 ? nums.map((n, i) => `${i + 1}. +${n}`).join('\n') : '└ No numbers'}`, 
-                ...channelInfo 
-            }, { quoted: message });
-        }
-        else if (cmd === 'excludelist') {
-            const nums = config.numberList;
-            await sock.sendMessage(chatId, { 
-                text: `📋 *EXCLUDE LIST*\n\n━━━━━━━━━━━━━━━━━━━━\n🔢 Mode: Exclude\n📊 Total: ${nums.length}\n\n${nums.length > 0 ? nums.map((n, i) => `${i + 1}. +${n}`).join('\n') : '└ No numbers'}`, 
-                ...channelInfo 
-            }, { quoted: message });
-        }
-        else if (cmd === 'includeclear') {
-            if (config.numberList.length === 0) {
-                await sock.sendMessage(chatId, { 
-                    text: `⚠️ *ALREADY EMPTY*\n\n━━━━━━━━━━━━━━━━━━━━\n📋 Include list is already empty.`, 
-                    ...channelInfo 
-                }, { quoted: message });
-                return;
-            }
-            config.numberList = [];
-            if (writeConfig(config)) {
-                await sock.sendMessage(chatId, { 
-                    text: `✅ *INCLUDE LIST CLEARED*\n\n━━━━━━━━━━━━━━━━━━━━\n📌 All numbers removed.\n🌍 Will view all statuses.`, 
-                    ...channelInfo 
-                }, { quoted: message });
-            }
-        }
-        else if (cmd === 'excludeclear') {
-            if (config.numberList.length === 0) {
-                await sock.sendMessage(chatId, { 
-                    text: `⚠️ *ALREADY EMPTY*\n\n━━━━━━━━━━━━━━━━━━━━\n📋 Exclude list is already empty.`, 
-                    ...channelInfo 
-                }, { quoted: message });
-                return;
-            }
-            config.numberList = [];
-            if (writeConfig(config)) {
-                await sock.sendMessage(chatId, { 
-                    text: `✅ *EXCLUDE LIST CLEARED*\n\n━━━━━━━━━━━━━━━━━━━━\n📌 All numbers removed.\n🌍 Will view all statuses.`, 
-                    ...channelInfo 
-                }, { quoted: message });
-            }
-        }
-        else {
-            await sock.sendMessage(chatId, { 
-                text: `⚠️ *INVALID COMMAND*\n\n━━━━━━━━━━━━━━━━━━━━\n📖 Use .autostatus to see all options.`, 
-                ...channelInfo 
-            }, { quoted: message });
+        } else if (cmd === 'includelist' || cmd === 'excludelist') {
+            const title = cmd === 'includelist' ? 'INCLUDE LIST' : 'EXCLUDE LIST';
+            const lines = config.numberList.length
+                ? config.numberList.map((n, i) => `${i + 1}. +${n}`)
+                : ['No numbers configured.'];
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: buildStyledMessage([{ title, lines }], null, null, langCode),
+                    ...channelInfo
+                },
+                { quoted: message }
+            );
+        } else if (cmd === 'includeclear' || cmd === 'excludeclear') {
+            const next = { ...config, numberList: [] };
+            writeConfig(next, uid);
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(next, false, langCode), ...channelInfo },
+                { quoted: message }
+            );
+        } else {
+            await sock.sendMessage(
+                chatId,
+                { text: formatStatusCard(config, true, langCode), ...channelInfo },
+                { quoted: message }
+            );
         }
     } catch (e) {
         console.error('❌ Command error:', e.message);
@@ -673,6 +869,7 @@ module.exports = {
     autoStatusCommand,
     isAutoStatusEnabled,
     isStatusLikeEnabled,
+    buildStyledMessage,
     readConfig,
     writeConfig
 };
