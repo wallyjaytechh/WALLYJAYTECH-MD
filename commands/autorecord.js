@@ -25,6 +25,7 @@ let botSettings = {};
 try { botSettings = require('../settings'); } catch (e) {}
 
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autorecord.json');
+const AUTORECORDTYPE_CONFIG_PATH = path.join(__dirname, '..', 'data', 'autorecordtype.json');
 const VALID_DURATIONS = [5, 10, 20, 30];
 const DEFAULT_DURATION = 5;
 const RLM = '\u200F';
@@ -47,6 +48,20 @@ const DEFAULT_CONFIG = {
     includeNumbers: [],
     excludeNumbers: [],
 };
+
+function disarmAutorecordtypeDisk() {
+    try {
+        if (fs.existsSync(AUTORECORDTYPE_CONFIG_PATH)) {
+            const currentArt = JSON.parse(fs.readFileSync(AUTORECORDTYPE_CONFIG_PATH, 'utf8'));
+            if (currentArt && currentArt.enabled) {
+                fs.writeFileSync(
+                    AUTORECORDTYPE_CONFIG_PATH,
+                    JSON.stringify({ ...currentArt, enabled: false }, null, 2)
+                );
+            }
+        }
+    } catch (e) {}
+}
 
 function normalizeToken(val) {
     return String(val || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
@@ -162,7 +177,7 @@ async function resolveTargetUserId(userIdOverride = null) {
     return null;
 }
 
-async function pushAutorecordToSupabase(normalized, userIdOverride = null) {
+async function pushAutorecordToSupabase(normalized, userIdOverride = null, disarmMaster = false) {
     const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
     const userId = await resolveTargetUserId(userIdOverride);
     if (!supabaseUrl || !supabaseKey || !userId) return;
@@ -176,6 +191,15 @@ async function pushAutorecordToSupabase(normalized, userIdOverride = null) {
         const count = activeInfiniteRecordSessions.size;
         const nextControls = {
             ...existingControls,
+            ...(disarmMaster
+                ? {
+                      autorecordtype: false,
+                      autorecordtypeConfig: {
+                          ...(existingControls.autorecordtypeConfig || {}),
+                          enabled: false,
+                      },
+                  }
+                : {}),
             autorecord: normalized.enabled, autorecordMode: normalized.mode, autorecordDuration: normalized.duration,
             autorecordInfinite: normalized.infinite, autorecordIncludeMode: normalized.includeMode,
             autorecordNumberList: normalized.numberList, autorecordActiveSessions: count,
@@ -190,7 +214,7 @@ async function pushAutorecordToSupabase(normalized, userIdOverride = null) {
 }
 
 async function syncSessionCountToSupabase(userIdOverride = null) {
-    await pushAutorecordToSupabase(readAutorecordConfig(), userIdOverride);
+    await pushAutorecordToSupabase(readAutorecordConfig(), userIdOverride, false);
 }
 
 function writeConfigDiskOnly(normalized) {
@@ -204,8 +228,9 @@ function writeConfigDiskOnly(normalized) {
 function saveAutorecordConfig(nextConfig, userIdOverride = null) {
     const normalized = normalizeAutorecordConfig(nextConfig);
     writeConfigDiskOnly(normalized);
+    disarmAutorecordtypeDisk();
     if (!normalized.enabled || !normalized.infinite) stopAllInfiniteRecordings(true, activeSockRef);
-    pushAutorecordToSupabase(normalized, userIdOverride).catch(() => {});
+    pushAutorecordToSupabase(normalized, userIdOverride, true).catch(() => {});
     return normalized;
 }
 
