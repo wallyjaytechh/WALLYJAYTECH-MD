@@ -554,14 +554,7 @@ function isChannelStatusMessage(msg) {
     const participant = String(msg?.key?.participant || msg?.participant || '');
     const isNewsletter = remote.endsWith('@newsletter') || participant.endsWith('@newsletter');
     if (!isNewsletter) return false;
-    const m = msg?.message || {};
-    return Boolean(
-        m.statusMessage ||
-        m.ephemeralMessage?.message?.statusMessage ||
-        m.viewOnceMessage?.message?.statusMessage ||
-        msg?.isStatus === true ||
-        msg?.key?.status === true
-    );
+    return Boolean(msg?.key?.server_id);
 }
 
 function getChannelJid(msg) {
@@ -658,7 +651,6 @@ async function likeStatus(sock, msg, cfg, isSelf = false) {
 
     const posterJid = isSelf ? myJid : await getPosterJid(sock, { ...key, participant: rawParticipant });
 
-    // Extract group JID if this is a Group Status
     const groupJid =
         msg.message?.groupStatusMessageV2?.message?.contextInfo?.remoteJid ||
         msg.message?.statusMentionMessage?.message?.contextInfo?.remoteJid ||
@@ -687,7 +679,7 @@ async function likeStatus(sock, msg, cfg, isSelf = false) {
 async function processSingleStatusMessage(sock, msg, cfg) {
     const allowed = await shouldViewStatus(sock, msg, cfg);
     process.stderr.write(
-        `📥 Status: ${JSON.stringify(msg?.key)} allowed: ${allowed} selfOn: ${cfg.selfOn} viewMode: ${cfg.viewMode} likeOn: ${cfg.likeOn} random: ${cfg.randomEmoji}\n`
+        `📥 Status: ${JSON.stringify(msg?.key)} types: ${JSON.stringify(Object.keys(msg?.message || {}))} allowed: ${allowed} selfOn: ${cfg.selfOn} viewMode: ${cfg.viewMode} likeOn: ${cfg.likeOn} random: ${cfg.randomEmoji}\n`
     );
     if (!allowed) return;
 
