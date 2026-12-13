@@ -549,26 +549,32 @@ function matchesStatusFilter(senderNumber, cfg) {
     return !cfg.excludeNumbers.length || !numberMatchesList(senderNumber, cfg.excludeNumbers);
 }
 
+async function isSelfStatusMessage(sock, message) {
+    const botDigits = normalizeDigits((sock?.user?.id || '').split('@')[0].split(':')[0]);
+    const botLidDigits = normalizeDigits((sock?.user?.lid || '').split('@')[0].split(':')[0]);
+    const rawParticipant = message?.key?.participant || message?.participant || '';
+    const participantDigits = await resolveJidDigits(sock, rawParticipant);
+    const rawParticipantDigits = normalizeDigits(rawParticipant.split('@')[0].split(':')[0]);
+
+    return Boolean(
+        message?.key?.fromMe === true ||
+        (botDigits && (participantDigits === botDigits || rawParticipantDigits === botDigits)) ||
+        (botLidDigits && rawParticipantDigits === botLidDigits)
+    );
+}
+
 async function shouldViewStatus(sock, message, cfg) {
     try {
         if (!cfg.enabled) return false;
         if (!message?.key || message.key.remoteJid !== 'status@broadcast') return false;
         if (message.message?.protocolMessage || message.message?.reactionMessage) return false;
 
-        const botDigits = normalizeDigits((sock?.user?.id || '').split('@')[0].split(':')[0]);
-        const botLidDigits = normalizeDigits((sock?.user?.lid || '').split('@')[0].split(':')[0]);
+        const isSelf = await isSelfStatusMessage(sock, message);
+        if (isSelf) return Boolean(cfg.selfOn);
+
         const rawParticipant = message.key.participant || message.participant || '';
         const participantDigits = await resolveJidDigits(sock, rawParticipant);
-        const rawParticipantDigits = normalizeDigits(rawParticipant.split('@')[0].split(':')[0]);
-
-        const isSelf =
-            message.key.fromMe === true ||
-            (Boolean(botDigits) &&
-                (participantDigits === botDigits || rawParticipantDigits === botDigits)) ||
-            (Boolean(botLidDigits) && rawParticipantDigits === botLidDigits);
-
-        if (isSelf && !cfg.selfOn) return false;
-        if (!isSelf && participantDigits.length >= 7 && !matchesStatusFilter(participantDigits, cfg)) {
+        if (participantDigits.length >= 7 && !matchesStatusFilter(participantDigits, cfg)) {
             return false;
         }
 
@@ -589,21 +595,27 @@ async function getPosterJid(sock, key) {
     return `${String(pn).split('@')[0].split(':')[0]}@s.whatsapp.net`;
 }
 
-async function likeStatus(sock, msg, cfg) {
+async function likeStatus(sock, msg, cfg, isSelf = false) {
     const key = msg?.key;
     const myJid = getBotJid(sock);
-    if (!cfg.enabled || !cfg.likeOn || !myJid) return;
-    if (!key?.id || !key.participant || key.fromMe) return;
+    if (!cfg.enabled || !cfg.likeOn || !myJid || !key?.id) return;
+    if (isSelf && !cfg.selfOn) return;
+
+    const effectiveKey = {
+        ...key,
+        participant: key.participant || msg.participant || myJid,
+    };
+
     try {
-        const posterJid = await getPosterJid(sock, key);
+        const posterJid = isSelf ? myJid : await getPosterJid(sock, effectiveKey);
         const reactionEmoji = cfg.randomEmoji
             ? pickRandomStatusEmoji()
             : resolveStatusEmoji(cfg.emoji);
 
         await sock.sendMessage(
             'status@broadcast',
-            { react: { text: reactionEmoji, key } },
-            { statusJidList: [posterJid, myJid] }
+            { react: { text: reactionEmoji, key: effectiveKey } },
+            { statusJidList: isSelf ? [myJid] : [posterJid, myJid] }
         );
         console.log(`✅ Like (${reactionEmoji}) sent to`, posterJid);
     } catch (e) {
@@ -627,18 +639,34 @@ async function processSingleStatusMessage(sock, msg, cfg) {
     );
     if (!allowed) return;
 
-    const key = { ...msg.key, participant: msg.key.participant || msg.participant };
+    const myJid = getBotJid(sock);
+    const isSelf = await isSelfStatusMessage(sock, msg);
+    const rawParticipant = msg.key.participant || msg.participant || '';
+    const key = {
+        ...msg.key,
+        participant: rawParticipant || myJid,
+    };
+
     if (normalizeViewMode(cfg.viewMode) === 'viewed') {
         try {
-            await sock.readMessages([key]);
+            if (isSelf && myJid) {
+                if (typeof sock.sendReceipt === 'function') {
+                    await sock.sendReceipt('status@broadcast', myJid, [key.id], 'read');
+                } else {
+                    await sock.readMessages([{ ...key, fromMe: false, participant: myJid }]);
+                }
+            } else {
+                await sock.readMessages([key]);
+            }
         } catch (e) {
             console.error('❌ View error:', e.message);
         }
     } else {
         console.log('🙈 Status kept unopened on bot side (viewMode=unopened)');
     }
+
     await new Promise((r) => setTimeout(r, 1500));
-    await likeStatus(sock, { ...msg, key }, cfg);
+    await likeStatus(sock, { ...msg, key }, cfg, isSelf);
 }
 
 async function handleStatusUpdate(sock, status) {
