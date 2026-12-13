@@ -107,6 +107,11 @@ try {
     autotypingLangMod = require('./language/autotyping_lang');
 } catch (e) {}
 
+let autorecordLangMod = null;
+try {
+    autorecordLangMod = require('./language/autorecord_lang');
+} catch (e) {}
+
 function normalizeCommandToken(token) {
     return String(token || '')
         .normalize('NFD')
@@ -144,6 +149,22 @@ function isAutotypingCommandForActiveLang(rawFirstToken, senderId) {
         }
     }
     if (normalized === 'autotyping' && (activeLang === 'en' || activeLang === 'pcm')) {
+        return true;
+    }
+    return false;
+}
+
+function isAutorecordCommandForActiveLang(rawFirstToken, senderId) {
+    const normalized = normalizeCommandToken(rawFirstToken);
+    if (!normalized) return false;
+    const activeLang = resolveActiveLangCode(senderId);
+    if (typeof autorecordLangMod?.getAutorecordText === 'function') {
+        const expectedCmd = autorecordLangMod.getAutorecordText(activeLang, 'cmdName');
+        if (expectedCmd && normalizeCommandToken(expectedCmd) === normalized) {
+            return true;
+        }
+    }
+    if (normalized === 'autorecord' && (activeLang === 'en' || activeLang === 'pcm')) {
         return true;
     }
     return false;
@@ -316,13 +337,67 @@ const languageCommand = require('./commands/language');
 const commandAliases = {
     'code': ['code', 'código', 'codice', 'код', 'كود', '代码', '코드', 'コード', 'कोड', 'کوڈ', 'কোড', 'koodu', 'kóòdù', 'kode', 'kod', 'mã', 'குறியீடு'],
     'menu': ['menu', 'menü', 'menú', 'ndepụta', 'àtòjọ', 'القائمة', '菜单', 'मेनू', 'menú', 'меню', 'مینو', 'মেনু', 'menu', 'menù', 'menu', 'メニュー', 'menu', 'menü', '메뉴', 'thựcđơn', 'பட்டியல்'],
-    'language': ['language', 'sprache', 'harshe', 'asụsụ', 'èdè', 'langue', 'اللغة', '语言', 'भाषा', 'idioma', 'язык', 'زبان', 'ভাষা', 'langue', 'lingua', 'bahasa', '言語', 'lugha', 'dil', '언어', 'ngônngữ', 'மொழி']
+    'language': ['language', 'sprache', 'harshe', 'asụsụ', 'èdè', 'langue', 'اللغة', '语言', 'भाषा', 'idioma', 'язык', 'زبان', 'ভাষা', 'langue', 'lingua', 'bahasa', '言語', 'lugha', 'dil', '언어', 'ngônngữ', 'மொழி'],
+    'autorecord': [
+        'autorecord',
+        'rikodin_murya',
+        'gbàsílé_ohùn',
+        'ndekọ_olu',
+        'enregauto',
+        'autoaufnahme',
+        'تسجيل_تلقائي',
+        '自动录音',
+        'ऑटोरिकॉर्ड',
+        'autograbacion',
+        'gravacaoauto',
+        'автозапись',
+        'آٹو_ریکارڈ',
+        'অটোরেকর্ড',
+        'regauto',
+        'rekam_otomatis',
+        '自動録音',
+        'rekodi_otomatiki',
+        'otokaydet',
+        '자동녹음',
+        'tựđộngghi',
+        'தானியங்கிபதிவு',
+    ],
 };
 
-function resolveCommand(input) {
+function isAliasAllowedForActiveLang(canonicalCommand, normalizedToken, senderId) {
+    const activeLang = resolveActiveLangCode(senderId);
+
+    if (canonicalCommand === 'autoread') {
+        const expected = normalizeCommandToken(getAutoreadText(activeLang, 'cmdName'));
+        return normalizedToken === expected || (normalizedToken === 'autoread' && (activeLang === 'en' || activeLang === 'pcm'));
+    }
+
+    if (canonicalCommand === 'autotyping') {
+        const expected = normalizeCommandToken(
+            autotypingLangMod?.getAutotypingText?.(activeLang, 'cmdName') || 'autotyping'
+        );
+        return normalizedToken === expected || (normalizedToken === 'autotyping' && (activeLang === 'en' || activeLang === 'pcm'));
+    }
+
+    if (canonicalCommand === 'autorecord') {
+        const expected = normalizeCommandToken(
+            autorecordLangMod?.getAutorecordText?.(activeLang, 'cmdName') || 'autorecord'
+        );
+        return normalizedToken === expected || (normalizedToken === 'autorecord' && (activeLang === 'en' || activeLang === 'pcm'));
+    }
+
+    return true;
+}
+
+function resolveCommand(input, senderId = null) {
     const cmd = normalizeCommandToken(String(input || '').replace(/^\./, ''));
     for (const [command, aliases] of Object.entries(commandAliases)) {
-        if (aliases.some((a) => normalizeCommandToken(a) === cmd)) return command;
+        if (aliases.some((a) => normalizeCommandToken(a) === cmd)) {
+            if (senderId && !isAliasAllowedForActiveLang(command, cmd, senderId)) {
+                return '';
+            }
+            return command;
+        }
     }
     return cmd;
 }
@@ -547,11 +622,28 @@ const rawText = commandWithoutPrefix;
 const rawFirstToken = normalizeCommandToken(rawText.trim().split(/\s+/)[0] || '');
 const isAutoreadAlias = isAutoreadCommandForActiveLang(rawFirstToken, senderId);
 const isAutotypingAlias = isAutotypingCommandForActiveLang(rawFirstToken, senderId);
+const isAutorecordAlias = isAutorecordCommandForActiveLang(rawFirstToken, senderId);
+
+const isForeignLocalizedAlias =
+    !isAutoreadAlias &&
+    !isAutotypingAlias &&
+    !isAutorecordAlias &&
+    Object.entries(commandAliases).some(([canonical, aliases]) => {
+        if (!['autoread', 'autotyping', 'autorecord'].includes(canonical)) return false;
+        return aliases.some((a) => normalizeCommandToken(a) === rawFirstToken);
+    });
+
+if (isForeignLocalizedAlias) {
+    return;
+}
+
 const resolvedCommand = isAutoreadAlias
     ? 'autoread'
     : isAutotypingAlias
         ? 'autotyping'
-        : resolveCommand(rawFirstToken);
+        : isAutorecordAlias
+            ? 'autorecord'
+            : resolveCommand(rawFirstToken, senderId);
 const args = rawText.replace(/^[^\s]*\s?/, '');
 const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
 
@@ -630,7 +722,7 @@ log(`📝 Command used in ${isGroup ? 'group' : 'private'}: ${resolvedCommand} (
         const isAdminCommand = adminCommands.some(cmd => userMessage.startsWith(cmd));
 
         // List of owner commands
-        const ownerCommands = ['.mode', '.autostatus', '.autostatusreact', '.ban', '.unban', '.antidelete', '.cleartmp', '.tempfile', '.setpp', '.clearsession', '.areact', '.autoreact', '.autotyping', '.autoread', '.pmblocker'];
+        const ownerCommands = ['.mode', '.autostatus', '.autostatusreact', '.ban', '.unban', '.antidelete', '.cleartmp', '.tempfile', '.setpp', '.clearsession', '.areact', '.autoreact', '.autotyping', '.autorecord', '.autoread', '.pmblocker'];
         const isOwnerCommand = ownerCommands.some(cmd => userMessage.startsWith(cmd));
 
         let isSenderAdmin = false;
@@ -1678,11 +1770,11 @@ case userMessage.startsWith('.autorecord'):
                 }
                 commandExecuted = true;
                 break;
-            case isAutoreadAlias:
+            case isAutorecordAlias:
                 {
-                    const autoreadRawArgs = rawText.replace(/^[^\s]+\s*/i, '').trim();
-                    const autoreadSplit = autoreadRawArgs ? autoreadRawArgs.split(/\s+/) : [];
-                    await autoreadCommand(sock, chatId, message, autoreadSplit, autoreadSplit);
+                    const autorecordRawArgs = rawText.replace(/^[^\s]+\s*/i, '').trim();
+                    const autorecordSplit = autorecordRawArgs ? autorecordRawArgs.split(/\s+/) : [];
+                    await autorecordCommand(sock, chatId, message, autorecordSplit, autorecordSplit);
                 }
                 commandExecuted = true;
                 break;
@@ -1920,8 +2012,9 @@ case userMessage.startsWith('.checkplan'):
         log('📤 SWITCH END. commandExecuted:', commandExecuted);
 
         if (commandExecuted !== false) {
-            log('✅ Command executed, showing typing indicator');
+            log('✅ Command executed, showing typing/recording indicator');
             await showTypingAfterCommand(sock, chatId, message);
+            await showRecordingAfterCommand(sock, chatId, message);
         }
 
         if (userMessage.startsWith('.')) {
