@@ -377,7 +377,9 @@ function getCommandListSection(langCode = 'en') {
     const offCmd = getAutostatusText(langCode, 'cmdOff');
     const likeCmd = getAutostatusText(langCode, 'cmdLike');
     const reactionCmd = getAutostatusText(langCode, 'cmdReaction');
+    const randomCmd = getAutostatusText(langCode, 'cmdRandom');
     const resetCmd = getAutostatusText(langCode, 'cmdReset');
+    const emojisCmd = getAutostatusText(langCode, 'cmdEmojis');
     const selfCmd = getAutostatusText(langCode, 'cmdSelf');
     const incCmd = getAutostatusText(langCode, 'cmdInc');
     const excCmd = getAutostatusText(langCode, 'cmdExc');
@@ -398,10 +400,10 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} ${likeCmd} ${onCmd}`,
             `• .${cmd} ${likeCmd} ${offCmd}`,
             `• .${cmd} ${reactionCmd} ${emojiHint}`,
-            `• .${cmd} ${reactionCmd} random ${onCmd}`,
-            `• .${cmd} ${reactionCmd} random ${offCmd}`,
+            `• .${cmd} ${reactionCmd} ${randomCmd} ${onCmd}`,
+            `• .${cmd} ${reactionCmd} ${randomCmd} ${offCmd}`,
             `• .${cmd} ${reactionCmd} ${resetCmd}`,
-            `• .${cmd} emojis`,
+            `• .${cmd} ${emojisCmd}`,
             `• .${cmd} ${selfCmd} ${onCmd}`,
             `• .${cmd} ${selfCmd} ${offCmd}`,
             `• .${cmd} +${incCmd} ${numsHint}`,
@@ -423,8 +425,11 @@ function formatAllowedEmojisCard(langCode = 'en') {
         lines: [cat.emojis.join(' ')],
     }));
     sections.push({
-        title: `ALLOWED EMOJIS (${ALLOWED_STATUS_EMOJIS.length})`,
-        lines: [`Default: ${DEFAULT_STATUS_EMOJI}`],
+        title: `${getAutostatusText(langCode, 'allowedEmojisTitle')} (${ALLOWED_STATUS_EMOJIS.length})`,
+        lines: [
+            getAutostatusText(langCode, 'pickFromListLine'),
+            `${DEFAULT_STATUS_EMOJI}`,
+        ],
     });
     return buildStyledMessage(sections, null, null, langCode);
 }
@@ -446,15 +451,16 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
             : clearedTarget === 'include'
               ? getAutostatusText(langCode, 'include')
               : null;
+    const randomLabel = getAutostatusText(langCode, 'randomMode');
 
     const lines = [
         `⚡ ${getAutostatusText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
         `${cfg.randomEmoji ? '🎲' : cfg.emoji} ${getAutostatusText(langCode, 'likes')}: ${formatBoolWithSign(cfg.likeOn, langCode)}`,
-        `🎯 ${getAutostatusText(langCode, 'reactionEmoji')}: ${cfg.randomEmoji ? `🎲 Random (${cfg.emoji})` : cfg.emoji}`,
+        `🎯 ${getAutostatusText(langCode, 'reactionEmoji')}: ${cfg.randomEmoji ? `🎲 ${randomLabel} (${cfg.emoji})` : cfg.emoji}`,
         `👤 ${getAutostatusText(langCode, 'selfView')}: ${formatBoolWithSign(cfg.selfOn, langCode)}`,
         `📋 ${getAutostatusText(langCode, 'filter')}: ${filterLabel}`,
     ];
-    if (clearedLabel) lines.push(`🗑️ Cleared: ${clearedLabel} (0)`);
+    if (clearedLabel) lines.push(`🗑️ ${clearedLabel} (0)`);
     lines.push(
         `➕ ${getAutostatusText(langCode, 'inc')}: ${formatCompactNums(cfg.includeNumbers, langCode)}`,
         `➖ ${getAutostatusText(langCode, 'exc')}: ${formatCompactNums(cfg.excludeNumbers, langCode)}`
@@ -682,7 +688,9 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
         const offCmd = getAutostatusText(langCode, 'cmdOff');
         const likeCmd = getAutostatusText(langCode, 'cmdLike');
         const reactionCmd = getAutostatusText(langCode, 'cmdReaction');
+        const randomCmd = getAutostatusText(langCode, 'cmdRandom');
         const resetCmd = getAutostatusText(langCode, 'cmdReset');
+        const emojisCmd = getAutostatusText(langCode, 'cmdEmojis');
         const selfCmd = getAutostatusText(langCode, 'cmdSelf');
         const incCmd = getAutostatusText(langCode, 'cmdInc');
         const excCmd = getAutostatusText(langCode, 'cmdExc');
@@ -696,7 +704,7 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
             await sock.sendMessage(chatId, { text: formatStatusCard(current, true, langCode) }, { quoted: message });
             return;
         }
-        if (normalizeToken(effectiveArgs[0]) === 'emojis') {
+        if (first === 'emojis') {
             await sock.sendMessage(chatId, { text: formatAllowedEmojisCard(langCode) }, { quoted: message });
             return;
         }
@@ -750,8 +758,8 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                     chatId,
                     {
                         text: formatUsageCard(
-                            'INVALID USAGE',
-                            `Use ${onCmd} or ${offCmd}`,
+                            `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
+                            `${onCmd} | ${offCmd}`,
                             `.${cmd} ${likeCmd} ${onCmd}`,
                             langCode
                         ),
@@ -807,7 +815,7 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                         text: formatUsageCard(
                             getAutostatusText(langCode, 'invalidEmojiTitle'),
                             getAutostatusText(langCode, 'invalidEmojiLine'),
-                            `.${cmd} ${reactionCmd} ${emojiHint} | .${cmd} emojis`,
+                            `.${cmd} ${reactionCmd} ${emojiHint} | .${cmd} ${emojisCmd}`,
                             langCode
                         ),
                     },
@@ -819,16 +827,16 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 await sock.sendMessage(chatId, { text: formatAllowedEmojisCard(langCode) }, { quoted: message });
                 return;
             }
-            if (normalizeToken(effectiveArgs[1]) === 'random') {
+            if (second === 'random') {
                 const randMode = resolveAutostatusSubcommand(effectiveArgs[2], langCode);
                 if (randMode !== 'on' && randMode !== 'off') {
                     await sock.sendMessage(
                         chatId,
                         {
                             text: formatUsageCard(
-                                'INVALID USAGE',
-                                `Use ${onCmd} or ${offCmd}`,
-                                `.${cmd} ${reactionCmd} random ${onCmd}|${offCmd}`,
+                                `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
+                                `${onCmd} | ${offCmd}`,
+                                `.${cmd} ${reactionCmd} ${randomCmd} ${onCmd}|${offCmd}`,
                                 langCode
                             ),
                         },
@@ -858,8 +866,8 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                         {
                             text: formatAlreadyCard(
                                 getAutostatusText(langCode, 'alreadySetTitle'),
-                                `🎲 Random: ${formatBoolWithSign(current.randomEmoji, langCode)}`,
-                                `.${cmd} ${reactionCmd} random ${targetRandom ? offCmd : onCmd}`,
+                                `🎲 ${getAutostatusText(langCode, 'randomMode')}: ${formatBoolWithSign(current.randomEmoji, langCode)}`,
+                                `.${cmd} ${reactionCmd} ${randomCmd} ${targetRandom ? offCmd : onCmd}`,
                                 langCode
                             ),
                         },
@@ -912,7 +920,7 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                     {
                         text: formatUsageCard(
                             getAutostatusText(langCode, 'invalidEmojiTitle'),
-                            `Pick an emoji from the dashboard picker or run .${cmd} emojis`,
+                            getAutostatusText(langCode, 'invalidEmojiLine'),
                             `.${cmd} ${reactionCmd} 🔥`,
                             langCode
                         ),
@@ -947,8 +955,8 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                     chatId,
                     {
                         text: formatUsageCard(
-                            'INVALID USAGE',
-                            `Use ${onCmd} or ${offCmd}`,
+                            `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
+                            `${onCmd} | ${offCmd}`,
                             `.${cmd} ${selfCmd} ${onCmd}`,
                             langCode
                         ),
