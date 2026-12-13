@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { SUPPORTED_LANGUAGES, isRtlLang, getAutorecordText, resolveAutorecordSubcommand } = require('../language/autorecord_lang');
+const infinitePresence = require('../lib/infinitePresence');
 
 let getCurrentStyle = () => 2;
 let getCurrentFont = () => 1;
@@ -26,7 +27,6 @@ try { botSettings = require('../settings'); } catch (e) {}
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autorecord.json');
 const VALID_DURATIONS = [5, 10, 20, 30];
 const DEFAULT_DURATION = 5;
-const INFINITE_REFRESH_MS = 6000;
 const RLM = '\u200F';
 
 const activeInfiniteRecordSessions = new Map();
@@ -463,73 +463,36 @@ async function sendPresenceToTargets(sock, jids, state) {
 
 function stopInfiniteRecording(chatId, force = false, sock = null) {
     if (!force) return false;
-    const session = activeInfiniteRecordSessions.get(chatId);
-    if (!session) return false;
-    if (session.intervalId) clearInterval(session.intervalId);
-    const targets = Array.isArray(session.targets) && session.targets.length ? session.targets : [chatId];
     activeInfiniteRecordSessions.delete(chatId);
-    sendPresenceToTargets(sock || session.sock || activeSockRef, targets, 'paused').catch(() => {});
-    syncSessionCountToSupabase().catch(() => {});
-    return true;
+    const stopped = infinitePresence.stopMode(chatId, 'recording', sock || activeSockRef);
+    if (stopped) syncSessionCountToSupabase().catch(() => {});
+    return stopped;
 }
 
 function stopAllInfiniteRecordings(force = false, sock = null) {
     if (!force) return 0;
-    let count = 0;
-    for (const [chatId, session] of Array.from(activeInfiniteRecordSessions.entries())) {
-        if (session?.intervalId) clearInterval(session.intervalId);
-        const targets = Array.isArray(session?.targets) && session.targets.length ? session.targets : [chatId];
-        activeInfiniteRecordSessions.delete(chatId);
-        sendPresenceToTargets(sock || session?.sock || activeSockRef, targets, 'paused').catch(() => {});
-        count++;
-    }
+    activeInfiniteRecordSessions.clear();
+    const count = infinitePresence.stopAllForMode('recording', sock || activeSockRef);
     if (count > 0) syncSessionCountToSupabase().catch(() => {});
     return count;
 }
 
 async function startInfiniteRecording(sock, chatId, message = null) {
     if (sock) activeSockRef = sock;
-    if (!readAutorecordConfig().enabled || !readAutorecordConfig().infinite) {
+    const isStillActive = () => {
+        const cfg = readAutorecordConfig();
+        return Boolean(cfg.enabled && cfg.infinite);
+    };
+    if (!isStillActive()) {
         stopAllInfiniteRecordings(true, sock);
         return false;
     }
-    stopInfiniteRecording(chatId, true, sock);
+
     const targets = getPresenceTargets(chatId, message);
     if (!targets.length) return false;
 
-    const pulseRecording = async () => {
-        const currentCfg = readAutorecordConfig();
-        if (!currentCfg.enabled || !currentCfg.infinite) {
-            stopInfiniteRecording(chatId, true, sock);
-            return;
-        }
-        for (const jid of targets) {
-            try { await (sock || activeSockRef)?.presenceSubscribe?.(jid); } catch (e) {}
-            try { await (sock || activeSockRef)?.sendPresenceUpdate?.('available', jid); } catch (e) {}
-            try { await (sock || activeSockRef)?.sendPresenceUpdate?.('recording', jid); } catch (e) {}
-        }
-    };
-
-    try { await pulseRecording(); } catch (e) {}
-    if (!readAutorecordConfig().enabled || !readAutorecordConfig().infinite) {
-        stopInfiniteRecording(chatId, true, sock);
-        return false;
-    }
-
-    const session = { chatId, targets, sock, startTime: Date.now(), refreshCount: 0 };
-    session.intervalId = setInterval(async () => {
-        try {
-            const currentCfg = readAutorecordConfig();
-            if (!currentCfg.enabled || !currentCfg.infinite) {
-                stopInfiniteRecording(chatId, true, sock);
-                return;
-            }
-            await pulseRecording();
-            session.refreshCount++;
-        } catch (e) {}
-    }, INFINITE_REFRESH_MS);
-
-    activeInfiniteRecordSessions.set(chatId, session);
+    activeInfiniteRecordSessions.set(chatId, { chatId, targets, startTime: Date.now() });
+    await infinitePresence.startMode(sock || activeSockRef, chatId, targets, 'recording', isStillActive);
     await syncSessionCountToSupabase(sock?.slotMeta?.userId || null).catch(() => {});
     return true;
 }
