@@ -553,6 +553,7 @@ function getCommandListSection(langCode = 'en') {
         lines: [
             `• .${cmd} ${onCmd} / ${offCmd}`,
             `• .${cmd} ${blueCmd} / ${viewedCmd}`,
+            `• .${cmd} voicenote played|unplayed`,
             `• .${cmd} ${allCmd}`,
             `• .${cmd} ${groupsCmd}`,
             `• .${cmd} ${dmsCmd}`,
