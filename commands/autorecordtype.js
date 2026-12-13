@@ -31,6 +31,7 @@ const RECORD_PATH = path.join(__dirname, '..', 'data', 'autorecord.json');
 const VALID_DURATIONS = [5, 10, 20, 30];
 const DEFAULT_DURATION = 5;
 const SWITCH_INTERVAL_MS = 5000;
+const SHORT_FIVE_STEP_MS = 2500;
 const RLM = '\u200F';
 
 const activeAlternatingSessions = new Map();
@@ -594,7 +595,9 @@ async function startAlternatingSession(sock, chatId, message = null) {
     }
 
     const durSec = VALID_DURATIONS.includes(cfg.duration) ? cfg.duration : DEFAULT_DURATION;
-    const maxSwitches = Math.max(1, Math.floor((durSec * 1000) / SWITCH_INTERVAL_MS));
+    const isShortFiveSec = durSec === 5;
+    const stepMs = isShortFiveSec ? SHORT_FIVE_STEP_MS : SWITCH_INTERVAL_MS;
+    const maxSwitches = isShortFiveSec ? 1 : Math.max(1, Math.floor((durSec * 1000) / SWITCH_INTERVAL_MS));
     let switchesDone = 0;
     let isRecording = true;
 
@@ -617,18 +620,25 @@ async function startAlternatingSession(sock, chatId, message = null) {
                     return;
                 }
                 switchesDone++;
-                if (switchesDone >= maxSwitches) {
+                if (switchesDone > maxSwitches) {
                     stopAlternatingSession(chatId, true, sock);
                     await sendPresenceToTargets(sock, targets, 'paused');
                     return;
                 }
                 isRecording = !isRecording;
                 await sendPresenceToTargets(sock, targets, isRecording ? 'recording' : 'composing');
+                if (switchesDone === maxSwitches) {
+                    session.timerId = setTimeout(async () => {
+                        stopAlternatingSession(chatId, true, sock);
+                        await sendPresenceToTargets(sock, targets, 'paused');
+                    }, stepMs);
+                    return;
+                }
                 scheduleNext();
             } catch (e) {
                 stopAlternatingSession(chatId, true, sock);
             }
-        }, SWITCH_INTERVAL_MS);
+        }, stepMs);
     };
 
     scheduleNext();
