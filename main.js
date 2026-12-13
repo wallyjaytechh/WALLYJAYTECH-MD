@@ -117,14 +117,14 @@ function normalizeCommandToken(token) {
 
 function resolveActiveLangCode(senderId) {
     const digits = String(senderId || '').split('@')[0].split(':')[0];
-    return (
+    return String(
         (typeof langManager?.getLastSelectedLanguage === 'function' &&
             langManager.getLastSelectedLanguage(digits)) ||
         (typeof langManager?.getUserLanguage === 'function' &&
             langManager.getUserLanguage(digits)) ||
         settings?.botLanguage ||
         'en'
-    );
+    ).toLowerCase();
 }
 
 function isAutoreadCommandForActiveLang(rawFirstToken, senderId) {
@@ -136,13 +136,15 @@ function isAutoreadCommandForActiveLang(rawFirstToken, senderId) {
 function isAutotypingCommandForActiveLang(rawFirstToken, senderId) {
     const normalized = normalizeCommandToken(rawFirstToken);
     if (!normalized) return false;
-    if (normalized === 'autotyping') return true;
     const activeLang = resolveActiveLangCode(senderId);
     if (typeof autotypingLangMod?.getAutotypingText === 'function') {
         const expectedCmd = autotypingLangMod.getAutotypingText(activeLang, 'cmdName');
         if (expectedCmd && normalizeCommandToken(expectedCmd) === normalized) {
             return true;
         }
+    }
+    if (normalized === 'autotyping' && (activeLang === 'en' || activeLang === 'pcm')) {
+        return true;
     }
     return false;
 }
@@ -1668,7 +1670,7 @@ case userMessage.startsWith('.autorecord'):
                 break;
             case userMessage === '.jid': await groupJidCommand(sock, chatId, message);
                 break;
-            case isAutotypingAlias || userMessage.startsWith('.autotyping'):
+            case isAutotypingAlias:
                 {
                     const autotypingRawArgs = rawText.replace(/^[^\s]+\s*/i, '').trim();
                     const autotypingSplit = autotypingRawArgs ? autotypingRawArgs.split(/\s+/) : [];
