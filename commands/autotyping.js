@@ -178,9 +178,19 @@ function isCommandAllowedForLang(message, langCode) {
     const firstPart = rawText.split(/\s+/)[0] || '';
     const withoutPrefix = firstPart.replace(/^[./!#]+/, '');
     if (!withoutPrefix) return true;
-    const expectedCmd = getAutotypingText(langCode, 'cmdName');
-    const normalized = normalizeToken(withoutPrefix);
-    return normalized === normalizeToken(expectedCmd) || normalized === 'autotyping';
+
+    const normalizedInput = normalizeToken(withoutPrefix);
+    const expectedCmd = normalizeToken(getAutotypingText(langCode, 'cmdName'));
+
+    if (normalizedInput === expectedCmd) {
+        return true;
+    }
+
+    if (normalizedInput === 'autotyping' && (langCode === 'en' || langCode === 'pcm')) {
+        return true;
+    }
+
+    return false;
 }
 
 function getSupabaseCredentials() {
