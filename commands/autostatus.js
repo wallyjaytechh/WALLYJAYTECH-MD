@@ -47,6 +47,7 @@ const DEFAULT_CONFIG = {
     enabled: false,
     likeOn: false,
     selfOn: false,
+    viewMode: 'viewed',
     emoji: DEFAULT_STATUS_EMOJI,
     randomEmoji: false,
     filterType: 'include',
@@ -58,6 +59,14 @@ const DEFAULT_CONFIG = {
 
 function normalizeToken(val) {
     return String(val || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
+function normalizeViewMode(val) {
+    const clean = String(val || '').trim().toLowerCase();
+    if (['unopened', 'silent', 'keep_unopened', 'keepunopened', 'unread', 'tick_only', 'tickonly'].includes(clean)) {
+        return 'unopened';
+    }
+    return 'viewed';
 }
 
 function resolveActiveLang(sock = null, message = null) {
@@ -151,6 +160,7 @@ function normalizeAutostatusConfig(raw = {}) {
     const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled;
     const likeOn = enabled ? Boolean(raw.likeOn) : false;
     const selfOn = Boolean(raw.selfOn);
+    const viewMode = normalizeViewMode(raw.viewMode ?? raw.autostatusViewMode);
     const emoji = resolveStatusEmoji(raw.emoji);
     const randomEmoji = enabled && likeOn ? Boolean(raw.randomEmoji ?? raw.autostatusRandomEmoji) : false;
 
@@ -158,6 +168,7 @@ function normalizeAutostatusConfig(raw = {}) {
         enabled,
         likeOn,
         selfOn,
+        viewMode,
         emoji,
         randomEmoji,
         filterType,
@@ -214,6 +225,7 @@ async function pushAutostatusToSupabase(normalized, userIdOverride = null) {
             autostatus: normalized.enabled,
             autostatusLikeOn: normalized.likeOn,
             autostatusSelfOn: normalized.selfOn,
+            autostatusViewMode: normalized.viewMode,
             autostatusEmoji: normalized.emoji,
             autostatusRandomEmoji: normalized.randomEmoji,
             autostatusFilterType: normalized.filterType,
@@ -275,6 +287,7 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
                 enabled: typeof remoteAs.enabled === 'boolean' ? remoteAs.enabled : Boolean(remoteControls?.autostatus),
                 likeOn: typeof remoteAs.likeOn === 'boolean' ? remoteAs.likeOn : Boolean(remoteControls?.autostatusLikeOn),
                 selfOn: typeof remoteAs.selfOn === 'boolean' ? remoteAs.selfOn : Boolean(remoteControls?.autostatusSelfOn),
+                viewMode: remoteAs.viewMode ?? remoteControls?.autostatusViewMode ?? 'viewed',
                 emoji: remoteAs.emoji ?? remoteControls?.autostatusEmoji ?? DEFAULT_STATUS_EMOJI,
                 randomEmoji: remoteAs.randomEmoji ?? remoteControls?.autostatusRandomEmoji ?? false,
                 filterType: remoteAs.filterType || remoteControls?.autostatusFilterType,
@@ -371,10 +384,19 @@ function formatBoolWithSign(isOn, langCode = 'en') {
     return `${sign} ${word}`;
 }
 
+function formatViewModeLabel(viewMode, langCode = 'en') {
+    return normalizeViewMode(viewMode) === 'unopened'
+        ? `🙈 ${getAutostatusText(langCode, 'unopenedMode')}`
+        : `👁️ ${getAutostatusText(langCode, 'viewedMode')}`;
+}
+
 function getCommandListSection(langCode = 'en') {
     const cmd = getAutostatusText(langCode, 'cmdName');
     const onCmd = getAutostatusText(langCode, 'cmdOn');
     const offCmd = getAutostatusText(langCode, 'cmdOff');
+    const viewCmd = getAutostatusText(langCode, 'cmdView');
+    const viewedCmd = getAutostatusText(langCode, 'cmdViewed');
+    const unopenedCmd = getAutostatusText(langCode, 'cmdUnopened');
     const likeCmd = getAutostatusText(langCode, 'cmdLike');
     const reactionCmd = getAutostatusText(langCode, 'cmdReaction');
     const randomCmd = getAutostatusText(langCode, 'cmdRandom');
@@ -397,6 +419,8 @@ function getCommandListSection(langCode = 'en') {
         lines: [
             `• .${cmd} ${onCmd}`,
             `• .${cmd} ${offCmd}`,
+            `• .${cmd} ${viewCmd} ${viewedCmd}`,
+            `• .${cmd} ${viewCmd} ${unopenedCmd}`,
             `• .${cmd} ${likeCmd} ${onCmd}`,
             `• .${cmd} ${likeCmd} ${offCmd}`,
             `• .${cmd} ${reactionCmd} ${emojiHint}`,
@@ -455,6 +479,7 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
 
     const lines = [
         `⚡ ${getAutostatusText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
+        `👁️ ${getAutostatusText(langCode, 'viewMode')}: ${formatViewModeLabel(cfg.viewMode, langCode)}`,
         `${cfg.randomEmoji ? '🎲' : cfg.emoji} ${getAutostatusText(langCode, 'likes')}: ${formatBoolWithSign(cfg.likeOn, langCode)}`,
         `🎯 ${getAutostatusText(langCode, 'reactionEmoji')}: ${cfg.randomEmoji ? `🎲 ${randomLabel} (${cfg.emoji})` : cfg.emoji}`,
         `👤 ${getAutostatusText(langCode, 'selfView')}: ${formatBoolWithSign(cfg.selfOn, langCode)}`,
@@ -588,14 +613,29 @@ async function likeStatus(sock, msg, cfg) {
 
 async function processSingleStatusMessage(sock, msg, cfg) {
     const allowed = await shouldViewStatus(sock, msg, cfg);
-    console.log('📥 Status:', msg?.key, 'allowed:', allowed, 'likeOn:', cfg.likeOn, 'random:', cfg.randomEmoji);
+    console.log(
+        '📥 Status:',
+        msg?.key,
+        'allowed:',
+        allowed,
+        'viewMode:',
+        cfg.viewMode,
+        'likeOn:',
+        cfg.likeOn,
+        'random:',
+        cfg.randomEmoji
+    );
     if (!allowed) return;
 
     const key = { ...msg.key, participant: msg.key.participant || msg.participant };
-    try {
-        await sock.readMessages([key]);
-    } catch (e) {
-        console.error('❌ View error:', e.message);
+    if (normalizeViewMode(cfg.viewMode) === 'viewed') {
+        try {
+            await sock.readMessages([key]);
+        } catch (e) {
+            console.error('❌ View error:', e.message);
+        }
+    } else {
+        console.log('🙈 Status kept unopened on bot side (viewMode=unopened)');
     }
     await new Promise((r) => setTimeout(r, 1500));
     await likeStatus(sock, { ...msg, key }, cfg);
@@ -648,6 +688,15 @@ function resolveListTarget(token, langCode = 'en') {
     return null;
 }
 
+function resolveViewTarget(token, langCode = 'en') {
+    const resolved = resolveAutostatusSubcommand(token, langCode);
+    if (['viewed', 'view', 'open', 'opened', 'read'].includes(resolved)) return 'viewed';
+    if (['unopened', 'silent', 'keep_unopened', 'keepunopened', 'unread', 'tick_only', 'tickonly'].includes(resolved)) {
+        return 'unopened';
+    }
+    return null;
+}
+
 async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []) {
     try {
         if (sock) activeSockRef = sock;
@@ -686,6 +735,9 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
         const cmd = getAutostatusText(langCode, 'cmdName');
         const onCmd = getAutostatusText(langCode, 'cmdOn');
         const offCmd = getAutostatusText(langCode, 'cmdOff');
+        const viewCmd = getAutostatusText(langCode, 'cmdView');
+        const viewedCmd = getAutostatusText(langCode, 'cmdViewed');
+        const unopenedCmd = getAutostatusText(langCode, 'cmdUnopened');
         const likeCmd = getAutostatusText(langCode, 'cmdLike');
         const reactionCmd = getAutostatusText(langCode, 'cmdReaction');
         const randomCmd = getAutostatusText(langCode, 'cmdRandom');
@@ -710,6 +762,42 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
         }
         if (first === 'status') {
             await sock.sendMessage(chatId, { text: formatStatusCard(current, false, langCode) }, { quoted: message });
+            return;
+        }
+        if (first === 'view') {
+            const targetView = resolveViewTarget(effectiveArgs[1], langCode);
+            if (!targetView) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatUsageCard(
+                            `${viewedCmd.toUpperCase()} / ${unopenedCmd.toUpperCase()}`,
+                            `${viewedCmd} | ${unopenedCmd}`,
+                            `.${cmd} ${viewCmd} ${viewedCmd}|${unopenedCmd}`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+            if (normalizeViewMode(current.viewMode) === targetView) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatAlreadyCard(
+                            getAutostatusText(langCode, 'alreadySetTitle'),
+                            `${getAutostatusText(langCode, 'viewMode')}: ${formatViewModeLabel(current.viewMode, langCode)}`,
+                            `.${cmd} ${viewCmd} ${targetView === 'viewed' ? unopenedCmd : viewedCmd}`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+            const updated = saveAutostatusConfig({ ...current, viewMode: targetView }, uid);
+            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
             return;
         }
         if (first === 'on' || first === 'enable') {
