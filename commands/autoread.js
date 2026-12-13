@@ -98,6 +98,7 @@ const DEFAULT_CONFIG = {
     enabled: false,
     style: 'viewed', // 'blue_tick_only' | 'viewed'
     markViewed: true,
+    voiceNoteReadType: 'played', // 'played' | 'unplayed'
     allChats: true,
     groups: true,
     dms: true,
@@ -142,6 +143,26 @@ function cleanNumberArray(arr) {
     );
 }
 
+function normalizeVoiceNoteReadType(raw = {}) {
+    const candidate =
+        raw.voiceNoteReadType ??
+        raw.voiceNoteMode ??
+        raw.autoreadVoiceNoteMode ??
+        raw.pttReadType ??
+        '';
+    const normalized = String(candidate || '').toLowerCase().trim();
+    if (
+        normalized === 'unplayed' ||
+        normalized === 'not_played' ||
+        normalized === 'notplayed' ||
+        normalized === 'unread_ptt' ||
+        raw.markVoiceNotePlayed === false
+    ) {
+        return 'unplayed';
+    }
+    return 'played';
+}
+
 function normalizeAutoreadConfig(raw = {}) {
     const filterType =
         raw.filterType === 'exclude'
@@ -170,6 +191,8 @@ function normalizeAutoreadConfig(raw = {}) {
         raw.style === 'blue_tick_only' || raw.markViewed === false
             ? 'blue_tick_only'
             : 'viewed';
+
+    const voiceNoteReadType = normalizeVoiceNoteReadType(raw);
 
     let allChats = typeof raw.allChats === 'boolean' ? raw.allChats : true;
     let groups = typeof raw.groups === 'boolean' ? raw.groups : true;
@@ -202,6 +225,7 @@ function normalizeAutoreadConfig(raw = {}) {
         enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled,
         style,
         markViewed: style === 'viewed',
+        voiceNoteReadType,
         allChats,
         groups,
         dms,
@@ -278,6 +302,7 @@ async function pushAutoreadToSupabase(normalized, userIdOverride = null) {
             ...existingControls,
             autoread: normalized.enabled,
             autoreadStyle: normalized.style,
+            autoreadVoiceNoteMode: normalized.voiceNoteReadType,
             autoreadConfig: normalized,
         };
 
@@ -368,6 +393,11 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null, force = false) {
                     remoteAr.style ||
                     remoteControls?.autoreadStyle ||
                     'viewed',
+                voiceNoteReadType:
+                    remoteAr.voiceNoteReadType ??
+                    remoteAr.voiceNoteMode ??
+                    remoteControls?.autoreadVoiceNoteMode ??
+                    'played',
             });
             if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
                 writeConfigDiskOnly(normalizedRemote);
@@ -546,6 +576,8 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
         cfg.style === 'blue_tick_only'
             ? getAutoreadText(langCode, 'blueTick')
             : getAutoreadText(langCode, 'viewed');
+    const voiceNoteLabel =
+        cfg.voiceNoteReadType === 'unplayed' ? 'Not Played' : 'Played';
     const filterLabel =
         cfg.filterType === 'exclude'
             ? getAutoreadText(langCode, 'exclude')
@@ -557,6 +589,7 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
             lines: [
                 `⚡ ${getAutoreadText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
                 `👁️ ${getAutoreadText(langCode, 'style')}: ${styleLabel}`,
+                `🎙️ Voice Note: ${voiceNoteLabel}`,
                 `🌐 ${getAutoreadText(langCode, 'allChats')}: ${formatBoolWithSign(cfg.allChats, langCode)}`,
                 `👥 ${getAutoreadText(langCode, 'groups')}: ${formatBoolWithSign(cfg.groups, langCode)}`,
                 `💬 ${getAutoreadText(langCode, 'dms')}: ${formatBoolWithSign(cfg.dms, langCode)}`,
@@ -662,6 +695,40 @@ function matchesFilter(senderNumber, cfg) {
     return !numberMatchesList(senderNumber, cfg.excludeNumbers);
 }
 
+function isVoiceNoteMessage(msg) {
+    const m = msg?.message;
+    if (!m) return false;
+    const audio =
+        m.audioMessage ||
+        m.ephemeralMessage?.message?.audioMessage ||
+        m.viewOnceMessage?.message?.audioMessage ||
+        m.viewOnceMessageV2?.message?.audioMessage ||
+        null;
+    return Boolean(audio && audio.ptt);
+}
+
+async function sendPlayedReceiptIfVoiceNote(sock, msg, remoteJid, cfg) {
+    if (cfg.voiceNoteReadType !== 'played') return;
+    if (!isVoiceNoteMessage(msg)) return;
+
+    const participant = msg.key?.participant || undefined;
+    const msgId = msg.key?.id;
+    if (!msgId) return;
+
+    try {
+        if (typeof sock.sendReadReceipt === 'function') {
+            await sock.sendReadReceipt(remoteJid, participant, [msgId], 'played');
+            return;
+        }
+    } catch (e) {}
+
+    try {
+        if (typeof sock.sendReceipt === 'function') {
+            await sock.sendReceipt(remoteJid, participant, [msgId], 'played');
+        }
+    } catch (e) {}
+}
+
 async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
     try {
         if (!sock || !msg?.key || msg.key.fromMe) return false;
@@ -691,6 +758,8 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
         } else {
             return false;
         }
+
+        await sendPlayedReceiptIfVoiceNote(sock, msg, remoteJid, cfg);
 
         if (cfg.style === 'blue_tick_only' && typeof sock.chatModify === 'function') {
             const ts = Number(
@@ -903,6 +972,43 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             style: 'viewed',
             markViewed: true,
         }, uid);
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false, langCode) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'voicenote' || first === 'ptt' || first === 'audio') {
+        const nextType =
+            ['unplayed', 'notplayed', 'not_played', 'off', 'false', 'unread'].includes(
+                normalizeToken(second)
+            )
+                ? 'unplayed'
+                : 'played';
+        if (current.voiceNoteReadType === nextType) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutoreadText(langCode, 'alreadySetTitle'),
+                        `*${nextType === 'unplayed' ? 'Not Played' : 'Played'}*`,
+                        `.${cmd} ${statusCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutoreadConfig(
+            {
+                ...current,
+                voiceNoteReadType: nextType,
+            },
+            uid
+        );
         await sock.sendMessage(
             chatId,
             { text: formatStatusCard(updated, false, langCode) },
