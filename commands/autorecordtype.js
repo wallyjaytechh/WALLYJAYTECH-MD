@@ -1,46 +1,108 @@
 const fs = require('fs');
 const path = require('path');
-const isOwnerOrSudo = require('../lib/isOwner');
+const { SUPPORTED_LANGUAGES, isRtlLang, getAutorecordtypeText, resolveAutorecordtypeSubcommand } = require('../language/autorecordtype_lang');
 const infinitePresence = require('../lib/infinitePresence');
+
+let getCurrentStyle = () => 2;
+let getCurrentFont = () => 1;
+let applyFont = (text) => text;
+
+try {
+    const menuStyleMod = require('./menustyle');
+    if (typeof menuStyleMod.getCurrentStyle === 'function') getCurrentStyle = menuStyleMod.getCurrentStyle;
+} catch (e) {}
+
+try {
+    const menuFontMod = require('./menufont');
+    if (typeof menuFontMod.getCurrentFont === 'function') getCurrentFont = menuFontMod.getCurrentFont;
+    if (typeof menuFontMod.applyFont === 'function') applyFont = menuFontMod.applyFont;
+} catch (e) {}
 
 let langManager = null;
 try { langManager = require('../language/manager'); } catch (e) {}
+
+let botSettings = {};
+try { botSettings = require('../settings'); } catch (e) {}
 
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autorecordtype.json');
 const TYPING_PATH = path.join(__dirname, '..', 'data', 'autotyping.json');
 const RECORD_PATH = path.join(__dirname, '..', 'data', 'autorecord.json');
 
-const VALID_MODES = ['all', 'dms', 'groups'];
 const VALID_DURATIONS = [5, 10, 20, 30];
 const DEFAULT_DURATION = 5;
 const SWITCH_INTERVAL_MS = 5000;
+const RLM = '\u200F';
 
-const activeRecordTypeSessions = new Map();
+const activeAlternatingSessions = new Map();
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
-
-const channelInfo = {
-    contextInfo: {
-        forwardingScore: 1,
-        isForwarded: true,
-        forwardedNewsletterMessageInfo: {
-            newsletterJid: '120363420618370733@newsletter',
-            newsletterName: 'WALLYJAYTECH-MD BOTS',
-            serverMessageId: -1
-        }
-    }
-};
 
 const DEFAULT_CONFIG = {
     enabled: false,
     mode: 'all',
     duration: DEFAULT_DURATION,
     infinite: false,
-    includeMode: false,
-    numberList: []
+    allChats: true,
+    groups: true,
+    dms: true,
+    filterType: 'include',
+    includeMode: true,
+    numberList: [],
+    includeNumbers: [],
+    excludeNumbers: [],
 };
 
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+function normalizeToken(val) {
+    return String(val || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+}
+
+function resolveActiveLang(sock = null, message = null) {
+    try {
+        const rawSender = message?.key?.participant || message?.key?.remoteJid || '';
+        const senderDigits = String(rawSender).split('@')[0].split(':')[0];
+        if (langManager) {
+            if (typeof langManager.getLastSelectedLanguage === 'function') {
+                const lastLang = langManager.getLastSelectedLanguage(senderDigits);
+                if (lastLang && SUPPORTED_LANGUAGES[String(lastLang).toLowerCase()]) return String(lastLang).toLowerCase();
+            }
+            if (typeof langManager.getUserLanguage === 'function' && senderDigits) {
+                const userLang = langManager.getUserLanguage(senderDigits);
+                if (userLang && SUPPORTED_LANGUAGES[String(userLang).toLowerCase()]) return String(userLang).toLowerCase();
+            }
+        }
+    } catch (e) {}
+    const fallback = String(sock?.slotMeta?.language || botSettings?.botLanguage || process.env.BOT_LANGUAGE || 'en').toLowerCase();
+    return SUPPORTED_LANGUAGES[fallback] ? fallback : 'en';
+}
+
+function isCommandAllowedForLang(message, langCode) {
+    const rawText = String(
+        message?.message?.conversation ||
+        message?.message?.extendedTextMessage?.text ||
+        message?.message?.imageMessage?.caption ||
+        message?.message?.videoMessage?.caption ||
+        ''
+    ).trim();
+    const firstPart = rawText.split(/\s+/)[0] || '';
+    const withoutPrefix = firstPart.replace(/^[./!#]+/, '');
+    if (!withoutPrefix) return true;
+    const normalizedInput = normalizeToken(withoutPrefix);
+    if (normalizedInput === 'autorecordtype') return true;
+    const expectedCmd = getAutorecordtypeText(langCode, 'cmdName');
+    return normalizedInput === normalizeToken(expectedCmd);
+}
+
+function getSupabaseCredentials() {
+    const url = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
+    const key = (
+        process.env.SUPABASE_SERVICE_KEY ||
+        process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.SUPABASE_ANON_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+        ''
+    ).trim();
+    return { url, key };
+}
 
 function normalizeDigits(val) {
     return String(val || '').replace(/\D/g, '');
@@ -51,22 +113,33 @@ function cleanNumberArray(arr) {
     return Array.from(new Set(arr.map((n) => normalizeDigits(n)).filter((n) => n.length >= 7)));
 }
 
-function normalizeConfig(raw = {}, fallbackEnabled = false) {
-    const mode = VALID_MODES.includes(raw.mode) ? raw.mode : 'all';
+function normalizeAutorecordtypeConfig(raw = {}) {
+    const filterType = raw.filterType === 'exclude' ? 'exclude' : raw.filterType === 'include' ? 'include' : typeof raw.includeMode === 'boolean' ? (raw.includeMode ? 'include' : 'exclude') : 'include';
+    const legacyList = cleanNumberArray(raw.numberList);
+    const rawInclude = cleanNumberArray(raw.includeNumbers);
+    const rawExclude = cleanNumberArray(raw.excludeNumbers);
+    const includeNumbers = rawInclude.length > 0 || Array.isArray(raw.includeNumbers) ? rawInclude : (filterType === 'include' ? legacyList : []);
+    const excludeNumbers = rawExclude.length > 0 || Array.isArray(raw.excludeNumbers) ? rawExclude : (filterType === 'exclude' ? legacyList : []);
+
+    let allChats = typeof raw.allChats === 'boolean' ? raw.allChats : true;
+    let groups = typeof raw.groups === 'boolean' ? raw.groups : true;
+    let dms = typeof raw.dms === 'boolean' ? raw.dms : true;
+    if (typeof raw.allChats !== 'boolean' && raw.mode) {
+        if (raw.mode === 'groups') { allChats = false; groups = true; dms = false; }
+        else if (raw.mode === 'dms') { allChats = false; groups = false; dms = true; }
+        else { allChats = true; groups = true; dms = true; }
+    }
+    const mode = !allChats && groups && !dms ? 'groups' : !allChats && !groups && dms ? 'dms' : 'all';
     const parsedDur = parseInt(raw.duration, 10);
     const duration = VALID_DURATIONS.includes(parsedDur) ? parsedDur : DEFAULT_DURATION;
     const infinite = Boolean(raw.infinite);
-    const includeMode = Boolean(raw.includeMode);
-    const numberList = cleanNumberArray(raw.numberList);
-    const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : Boolean(fallbackEnabled);
 
     return {
-        enabled,
-        mode,
-        duration,
-        infinite,
-        includeMode,
-        numberList,
+        enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled,
+        mode, duration, infinite, allChats, groups, dms, filterType,
+        includeMode: filterType === 'include',
+        numberList: filterType === 'include' ? includeNumbers : excludeNumbers,
+        includeNumbers, excludeNumbers,
     };
 }
 
@@ -86,17 +159,14 @@ function areConfigsEqual(a, b) {
     return true;
 }
 
-function readJsonConfig(filePath, fallbackEnabled = false) {
+function readJsonFileNormalized(filePath) {
     try {
-        if (fs.existsSync(filePath)) {
-            const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
-            return normalizeConfig(parsed, fallbackEnabled);
-        }
+        if (fs.existsSync(filePath)) return normalizeAutorecordtypeConfig(JSON.parse(fs.readFileSync(filePath, 'utf8')));
     } catch (e) {}
-    return normalizeConfig(DEFAULT_CONFIG, fallbackEnabled);
+    return { ...DEFAULT_CONFIG };
 }
 
-function writeJsonConfig(filePath, normalized) {
+function writeJsonFileDiskOnly(filePath, normalized) {
     try {
         const dir = path.dirname(filePath);
         if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
@@ -105,11 +175,10 @@ function writeJsonConfig(filePath, normalized) {
 }
 
 function readAutorecordtypeConfig() {
-    const artCfg = readJsonConfig(CONFIG_PATH, false);
-    const typingCfg = readJsonConfig(TYPING_PATH, false);
-    const recordCfg = readJsonConfig(RECORD_PATH, false);
+    const artCfg = readJsonFileNormalized(CONFIG_PATH);
+    const typingCfg = readJsonFileNormalized(TYPING_PATH);
+    const recordCfg = readJsonFileNormalized(RECORD_PATH);
 
-    // Auto-disarm if autorecordtype is ON but autotyping or autorecord diverged
     if (
         artCfg.enabled &&
         (!typingCfg.enabled ||
@@ -118,23 +187,15 @@ function readAutorecordtypeConfig() {
             !areConfigsEqual(artCfg, recordCfg))
     ) {
         const disarmed = { ...artCfg, enabled: false };
-        writeJsonConfig(CONFIG_PATH, disarmed);
+        writeJsonFileDiskOnly(CONFIG_PATH, disarmed);
         return disarmed;
     }
 
     return artCfg;
 }
 
-function getSupabaseCredentials() {
-    const url = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
-    const key = (
-        process.env.SUPABASE_SERVICE_KEY ||
-        process.env.SUPABASE_SERVICE_ROLE_KEY ||
-        process.env.SUPABASE_ANON_KEY ||
-        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-        ''
-    ).trim();
-    return { url, key };
+function isAutorecordtypeEnabled() {
+    return Boolean(readAutorecordtypeConfig().enabled);
 }
 
 async function resolveTargetUserId(userIdOverride = null) {
@@ -149,94 +210,61 @@ async function resolveTargetUserId(userIdOverride = null) {
     return null;
 }
 
-async function pushMasterConfigToSupabase(normalized, userIdOverride = null) {
+async function pushAutorecordtypeToSupabase(normalized, userIdOverride = null) {
     const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
     const userId = await resolveTargetUserId(userIdOverride);
     if (!supabaseUrl || !supabaseKey || !userId) return;
     try {
-        const getRes = await fetch(
-            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
-            { headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` } }
-        );
+        const getRes = await fetch(`${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`, {
+            headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
+        });
         if (!getRes.ok) return;
         const rows = await getRes.json();
-        const existingControls =
-            rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
-                ? rows[0].bot_controls
-                : {};
-
-        const count = activeRecordTypeSessions.size;
+        const existingControls = rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object' ? rows[0].bot_controls : {};
+        const count = activeAlternatingSessions.size;
         const subEnabled = Boolean(normalized.enabled);
-        const subPayload = {
-            ...normalized,
-            enabled: subEnabled,
-            activeSessions: subEnabled ? count : 0,
-        };
+        const subPayload = { ...normalized, enabled: subEnabled, activeSessions: subEnabled ? count : 0 };
 
         const nextControls = {
             ...existingControls,
-            autorecordtype: normalized.enabled,
-            autorecordtypeMode: normalized.mode,
-            autorecordtypeDuration: normalized.duration,
-            autorecordtypeInfinite: normalized.infinite,
-            autorecordtypeIncludeMode: normalized.includeMode,
-            autorecordtypeNumberList: normalized.numberList,
-            autorecordtypeActiveSessions: count,
+            autorecordtype: normalized.enabled, autorecordtypeMode: normalized.mode, autorecordtypeDuration: normalized.duration,
+            autorecordtypeInfinite: normalized.infinite, autorecordtypeIncludeMode: normalized.includeMode,
+            autorecordtypeNumberList: normalized.numberList, autorecordtypeActiveSessions: count,
             autorecordtypeConfig: { ...normalized, activeSessions: count },
 
-            autotyping: subEnabled,
-            autotypingMode: normalized.mode,
-            autotypingDuration: normalized.duration,
-            autotypingInfinite: normalized.infinite,
-            autotypingIncludeMode: normalized.includeMode,
-            autotypingNumberList: normalized.numberList,
-            autotypingActiveSessions: subEnabled ? count : 0,
+            autotyping: subEnabled, autotypingMode: normalized.mode, autotypingDuration: normalized.duration,
+            autotypingInfinite: normalized.infinite, autotypingIncludeMode: normalized.includeMode,
+            autotypingNumberList: normalized.numberList, autotypingActiveSessions: subEnabled ? count : 0,
             autotypingConfig: subPayload,
 
-            autorecord: subEnabled,
-            autorecordMode: normalized.mode,
-            autorecordDuration: normalized.duration,
-            autorecordInfinite: normalized.infinite,
-            autorecordIncludeMode: normalized.includeMode,
-            autorecordNumberList: normalized.numberList,
-            autorecordActiveSessions: subEnabled ? count : 0,
+            autorecord: subEnabled, autorecordMode: normalized.mode, autorecordDuration: normalized.duration,
+            autorecordInfinite: normalized.infinite, autorecordIncludeMode: normalized.includeMode,
+            autorecordNumberList: normalized.numberList, autorecordActiveSessions: subEnabled ? count : 0,
             autorecordConfig: subPayload,
         };
 
         await fetch(`${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`, {
             method: 'PATCH',
-            headers: {
-                'Content-Type': 'application/json',
-                apikey: supabaseKey,
-                Authorization: `Bearer ${supabaseKey}`,
-            },
+            headers: { 'Content-Type': 'application/json', apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
             body: JSON.stringify({ bot_controls: nextControls }),
         });
-    } catch (e) {
-        console.error('autorecordtype push error:', e.message);
-    }
+    } catch (e) { console.error('autorecordtype push error:', e.message); }
 }
 
 async function syncSessionCountToSupabase(userIdOverride = null) {
-    await pushMasterConfigToSupabase(readAutorecordtypeConfig(), userIdOverride);
+    await pushAutorecordtypeToSupabase(readAutorecordtypeConfig(), userIdOverride);
 }
 
 function saveAutorecordtypeConfig(nextConfig, userIdOverride = null) {
-    const normalized = normalizeConfig(nextConfig, false);
-    const subCfg = {
-        ...normalized,
-        enabled: Boolean(normalized.enabled),
-    };
+    const normalized = normalizeAutorecordtypeConfig(nextConfig);
+    const subCfg = { ...normalized, enabled: Boolean(normalized.enabled) };
 
-    writeJsonConfig(CONFIG_PATH, normalized);
-    writeJsonConfig(TYPING_PATH, subCfg);
-    writeJsonConfig(RECORD_PATH, subCfg);
+    writeJsonFileDiskOnly(CONFIG_PATH, normalized);
+    writeJsonFileDiskOnly(TYPING_PATH, subCfg);
+    writeJsonFileDiskOnly(RECORD_PATH, subCfg);
 
-    if (!normalized.enabled) {
-        stopAllAlternatingSessions(true, activeSockRef);
-    }
-
-    pushMasterConfigToSupabase(normalized, userIdOverride).catch(() => {});
+    if (!normalized.enabled) stopAllAlternatingSessions(true, activeSockRef);
+    pushAutorecordtypeToSupabase(normalized, userIdOverride).catch(() => {});
     return normalized;
 }
 
@@ -245,24 +273,20 @@ const REMOTE_SYNC_INTERVAL_MS = 3000;
 
 function extractRemoteSubConfig(controls = {}, prefix) {
     const cfgObj = controls[`${prefix}Config`] || {};
-    return normalizeConfig(
-        {
-            ...DEFAULT_CONFIG,
-            ...cfgObj,
-            ...(controls[`${prefix}Mode`] ? { mode: controls[`${prefix}Mode`] } : {}),
-            ...(controls[`${prefix}Duration`] !== undefined ? { duration: controls[`${prefix}Duration`] } : {}),
-            ...(controls[`${prefix}Infinite`] !== undefined ? { infinite: controls[`${prefix}Infinite`] } : {}),
-            ...(controls[`${prefix}IncludeMode`] !== undefined ? { includeMode: controls[`${prefix}IncludeMode`] } : {}),
-            ...(Array.isArray(controls[`${prefix}NumberList`]) ? { numberList: controls[`${prefix}NumberList`] } : {}),
-        },
-        controls[prefix]
-    );
+    return normalizeAutorecordtypeConfig({
+        ...cfgObj,
+        enabled: typeof cfgObj.enabled === 'boolean' ? cfgObj.enabled : Boolean(controls[prefix]),
+        mode: cfgObj.mode || controls[`${prefix}Mode`] || 'all',
+        duration: cfgObj.duration ?? controls[`${prefix}Duration`] ?? DEFAULT_DURATION,
+        infinite: typeof cfgObj.infinite === 'boolean' ? cfgObj.infinite : Boolean(controls[`${prefix}Infinite`]),
+        includeMode: typeof cfgObj.includeMode === 'boolean' ? cfgObj.includeMode : Boolean(controls[`${prefix}IncludeMode`]),
+        numberList: Array.isArray(cfgObj.numberList) ? cfgObj.numberList : controls[`${prefix}NumberList`] || [],
+    });
 }
 
 async function syncAutorecordtypeFromSupabaseIfAvailable(sock = null, force = false) {
     if (sock) activeSockRef = sock;
     if (sock?.slotMeta?.userId) activeUserId = sock.slotMeta.userId;
-
     const localCfg = readAutorecordtypeConfig();
     const now = Date.now();
     if (!force && now - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) {
@@ -270,66 +294,230 @@ async function syncAutorecordtypeFromSupabaseIfAvailable(sock = null, force = fa
         return localCfg;
     }
     lastRemoteSyncAt = now;
-
     const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
     const userId = await resolveTargetUserId(sock?.slotMeta?.userId || null);
     if (!supabaseUrl || !supabaseKey || !userId) {
         if (!localCfg.enabled) stopAllAlternatingSessions(true, sock || activeSockRef);
         return localCfg;
     }
-
     try {
-        const res = await fetch(
-            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
-            { headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` } }
-        );
+        const res = await fetch(`${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`, {
+            headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
+        });
         if (!res.ok) return localCfg;
         const rows = await res.json();
         const remoteControls = rows?.[0]?.bot_controls;
-        if (!remoteControls || typeof remoteControls !== 'object') return localCfg;
+        if (remoteControls && typeof remoteControls === 'object') {
+            const remoteArt = extractRemoteSubConfig(remoteControls, 'autorecordtype');
+            const remoteTyping = extractRemoteSubConfig(remoteControls, 'autotyping');
+            const remoteRecord = extractRemoteSubConfig(remoteControls, 'autorecord');
 
-        const remoteArt = extractRemoteSubConfig(remoteControls, 'autorecordtype');
-        const remoteTyping = extractRemoteSubConfig(remoteControls, 'autotyping');
-        const remoteRecord = extractRemoteSubConfig(remoteControls, 'autorecord');
+            const stillSynced =
+                remoteArt.enabled &&
+                remoteTyping.enabled &&
+                remoteRecord.enabled &&
+                areConfigsEqual(remoteArt, remoteTyping) &&
+                areConfigsEqual(remoteArt, remoteRecord);
 
-        const stillSynced =
-            remoteArt.enabled &&
-            remoteTyping.enabled &&
-            remoteRecord.enabled &&
-            areConfigsEqual(remoteArt, remoteTyping) &&
-            areConfigsEqual(remoteArt, remoteRecord);
-
-        const resolvedRemote = {
-            ...remoteArt,
-            enabled: stillSynced,
-        };
-
-        writeJsonConfig(CONFIG_PATH, resolvedRemote);
-        if (stillSynced) {
-            writeJsonConfig(TYPING_PATH, resolvedRemote);
-            writeJsonConfig(RECORD_PATH, resolvedRemote);
-        } else if (Boolean(remoteControls.autorecordtype)) {
-            await pushMasterConfigToSupabase(resolvedRemote, userId).catch(() => {});
+            const normalizedRemote = { ...remoteArt, enabled: stillSynced };
+            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
+                writeJsonFileDiskOnly(CONFIG_PATH, normalizedRemote);
+                if (stillSynced) {
+                    writeJsonFileDiskOnly(TYPING_PATH, normalizedRemote);
+                    writeJsonFileDiskOnly(RECORD_PATH, normalizedRemote);
+                }
+            }
+            if (!stillSynced && Boolean(remoteControls.autorecordtype)) {
+                pushAutorecordtypeToSupabase(normalizedRemote, userId).catch(() => {});
+            }
+            if (!normalizedRemote.enabled) stopAllAlternatingSessions(true, sock || activeSockRef);
+            return normalizedRemote;
         }
-
-        if (!resolvedRemote.enabled) {
-            stopAllAlternatingSessions(true, sock || activeSockRef);
-        }
-        return resolvedRemote;
-    } catch (e) {
-        console.error('autorecordtype sync error:', e.message);
-    }
-
+    } catch (e) { console.error('autorecordtype sync error:', e.message); }
     if (!localCfg.enabled) stopAllAlternatingSessions(true, sock || activeSockRef);
     return localCfg;
 }
 
+function applyRtlDirection(text, rtl = false) {
+    if (!rtl || !text) return text;
+    return String(text).split('\n').map((line) => (line.trim() ? `${RLM}${line}` : line)).join('\n');
+}
+
+function buildStyledMessage(sections, styleOverride = null, fontOverride = null, langCode = 'en') {
+    const styleId = Number(styleOverride || getCurrentStyle() || 2);
+    const rtl = isRtlLang(langCode);
+    let fullMessage = '';
+
+    for (const section of sections) {
+        const safeLines = (section.lines || []).map((line) => String(line || '').trim());
+        if (styleId === 1) {
+            fullMessage += `╭──◆「 *${section.title}* 」◆\n├\n`;
+            for (const line of safeLines) fullMessage += `├◇ ${line}\n`;
+            fullMessage += `├\n╰─┬─★─☆─♪♪─◆\n\n`;
+        } else if (styleId === 2) {
+            fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
+            for (const line of safeLines) fullMessage += `▤ ${line}\n`;
+            fullMessage += `◈──────────────────────◈\n\n`;
+        } else if (styleId === 3) {
+            fullMessage += `╔══════════════════╗\n║ *${section.title}*\n║ ══════════════════\n`;
+            for (const line of safeLines) fullMessage += `║ ${line}\n`;
+            fullMessage += `╚══════════════════╝\n\n`;
+        } else if (styleId === 4) {
+            fullMessage += `╭──〔 *${section.title}* 〕─┈𓊉꧂\n║     ╭──────────────┈❀\n`;
+            for (const line of safeLines) fullMessage += `║☠║ ${line}\n`;
+            fullMessage += `║     ╰──────────────┈❀\n╰───────────────────┈𓊉꧂\n\n`;
+        } else if (styleId === 5) {
+            fullMessage += `  🌀◈── *${section.title}* ──◈❃🌸❃\n\n╭──────────●●➤\n`;
+            for (const line of safeLines) fullMessage += `┊ ${line}\n`;
+            fullMessage += `╰──────·••─────•────●○\n\n`;
+        } else if (styleId === 6) {
+            fullMessage += `╭──〈 *${section.title}* 〉──💕⃝🕊️\n`;
+            for (const line of safeLines) fullMessage += `⚚  ${line}\n`;
+            fullMessage += `╰────────────────✌︎㋡\n\n`;
+        } else if (styleId === 7) {
+            fullMessage += `╔══════════════════❥❥❥\n✧  *${section.title}*\n╚══════════════════❥❥❥\n`;
+            for (const line of safeLines) fullMessage += `✧  ${line}\n`;
+            fullMessage += `\n`;
+        } else {
+            fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
+            for (const line of safeLines) fullMessage += `▤ ${line}\n`;
+            fullMessage += `◈──────────────────────◈\n\n`;
+        }
+    }
+
+    if (styleId === 1) fullMessage += `╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
+    else if (styleId === 2 || !styleId) fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+    else if (styleId === 3) fullMessage += `╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
+    else if (styleId === 4) fullMessage += `╭─〔 *WALLYJAYTECH-MD* 〕──┈𓊉꧂\n╰─────────────────┈𓊉꧂`;
+    else if (styleId === 5) fullMessage += `╭──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╰──────·••─────•────●○`;
+    else if (styleId === 6) fullMessage += `╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n╰──────────────✌︎㋡`;
+    else if (styleId === 7) fullMessage += `╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`;
+    else fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+
+    try {
+        const fontId = Number(fontOverride || getCurrentFont() || 1);
+        fullMessage = fullMessage
+            .split(/(https?:\/\/\S+)/g)
+            .map((part, i) => (i % 2 === 1 ? part : applyFont(part, fontId)))
+            .join('');
+    } catch (e) {}
+
+    return applyRtlDirection(fullMessage, rtl);
+}
+
+function formatAlreadyCard(title, statusLine, tipLine, langCode = 'en') {
+    return buildStyledMessage([{ title: `⚠️ ${title}`, lines: [statusLine, '', `💡 ${tipLine}`] }], null, null, langCode);
+}
+
+function formatUsageCard(title, detailLine, syntaxLine, langCode = 'en') {
+    return buildStyledMessage([{ title: `✕ ${title}`, lines: [detailLine, `• ${syntaxLine}`] }], null, null, langCode);
+}
+
+function formatBoolWithSign(isOn, langCode = 'en') {
+    const sign = isOn ? getAutorecordtypeText(langCode, 'onSign') : getAutorecordtypeText(langCode, 'offSign');
+    const word = isOn ? getAutorecordtypeText(langCode, 'on') : getAutorecordtypeText(langCode, 'off');
+    return `${sign} ${word}`;
+}
+
+function getCommandListSection(langCode = 'en') {
+    const cmd = getAutorecordtypeText(langCode, 'cmdName');
+    const onCmd = getAutorecordtypeText(langCode, 'cmdOn');
+    const offCmd = getAutorecordtypeText(langCode, 'cmdOff');
+    const durCmd = getAutorecordtypeText(langCode, 'cmdDuration');
+    const infCmd = getAutorecordtypeText(langCode, 'cmdInfinite');
+    const allCmd = getAutorecordtypeText(langCode, 'cmdAll');
+    const groupsCmd = getAutorecordtypeText(langCode, 'cmdGroups');
+    const dmsCmd = getAutorecordtypeText(langCode, 'cmdDms');
+    const incCmd = getAutorecordtypeText(langCode, 'cmdInc');
+    const excCmd = getAutorecordtypeText(langCode, 'cmdExc');
+    const addCmd = getAutorecordtypeText(langCode, 'cmdAdd');
+    const removeCmd = getAutorecordtypeText(langCode, 'cmdRemove');
+    const clearCmd = getAutorecordtypeText(langCode, 'cmdClear');
+    const listCmd = getAutorecordtypeText(langCode, 'cmdList');
+    const statusCmd = getAutorecordtypeText(langCode, 'cmdStatus');
+    const numsHint = getAutorecordtypeText(langCode, 'numsHint');
+    const numHint = getAutorecordtypeText(langCode, 'numHint');
+
+    return {
+        title: getAutorecordtypeText(langCode, 'cmdsTitle'),
+        lines: [
+            `• .${cmd} ${onCmd}`,
+            `• .${cmd} ${offCmd}`,
+            `• .${cmd} ${durCmd} 5`,
+            `• .${cmd} ${durCmd} 10`,
+            `• .${cmd} ${durCmd} 20`,
+            `• .${cmd} ${durCmd} 30`,
+            `• .${cmd} ${durCmd} ${infCmd}`,
+            `• .${cmd} ${allCmd}`,
+            `• .${cmd} ${groupsCmd}`,
+            `• .${cmd} ${dmsCmd}`,
+            `• .${cmd} +${incCmd} ${numsHint}`,
+            `• .${cmd} -${excCmd} ${numsHint}`,
+            `• .${cmd} +${addCmd} ${numHint}`,
+            `• .${cmd} -${removeCmd} ${numHint}`,
+            `• .${cmd} ${clearCmd}`,
+            `• .${cmd} ${listCmd} ${incCmd}`,
+            `• .${cmd} ${listCmd} ${excCmd}`,
+            `• .${cmd} ${statusCmd}`,
+        ],
+    };
+}
+
+function formatCompactNums(nums, langCode = 'en') {
+    if (!Array.isArray(nums) || nums.length === 0) return getAutorecordtypeText(langCode, 'none');
+    return nums.map((n) => `+${n}`).join(', ');
+}
+
+function formatStatusCard(config, includeCommands = false, langCode = 'en', clearedTarget = null) {
+    const cfg = normalizeAutorecordtypeConfig(config);
+    const durLabel = cfg.infinite ? getAutorecordtypeText(langCode, 'infinite') : `${cfg.duration}s`;
+    const filterLabel = cfg.filterType === 'exclude' ? getAutorecordtypeText(langCode, 'exclude') : getAutorecordtypeText(langCode, 'include');
+    const clearedLabel = clearedTarget === 'exclude' ? getAutorecordtypeText(langCode, 'exclude') : clearedTarget === 'include' ? getAutorecordtypeText(langCode, 'include') : null;
+
+    const lines = [
+        `⚡ ${getAutorecordtypeText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
+        `⏱️ ${getAutorecordtypeText(langCode, 'duration')}: ${durLabel}`,
+        `🌐 ${getAutorecordtypeText(langCode, 'allChats')}: ${formatBoolWithSign(cfg.allChats, langCode)}`,
+        `👥 ${getAutorecordtypeText(langCode, 'groups')}: ${formatBoolWithSign(cfg.groups, langCode)}`,
+        `💬 ${getAutorecordtypeText(langCode, 'dms')}: ${formatBoolWithSign(cfg.dms, langCode)}`,
+        `📋 ${getAutorecordtypeText(langCode, 'filter')}: ${filterLabel}`,
+        `🔄 ${getAutorecordtypeText(langCode, 'sessions')}: ${activeAlternatingSessions.size}`,
+    ];
+    if (clearedLabel) lines.push(`🗑️ Cleared: ${clearedLabel} (0)`);
+    lines.push(
+        `➕ ${getAutorecordtypeText(langCode, 'inc')}: ${formatCompactNums(cfg.includeNumbers, langCode)}`,
+        `➖ ${getAutorecordtypeText(langCode, 'exc')}: ${formatCompactNums(cfg.excludeNumbers, langCode)}`
+    );
+
+    const sections = [{ title: getAutorecordtypeText(langCode, 'settingsTitle'), lines }];
+    if (includeCommands) sections.push(getCommandListSection(langCode));
+    return buildStyledMessage(sections, null, null, langCode);
+}
+
+function formatNumberListCard(config, target = 'both', langCode = 'en') {
+    const cfg = normalizeAutorecordtypeConfig(config);
+    const sections = [];
+    const incTag = getAutorecordtypeText(langCode, 'inc');
+    const excTag = getAutorecordtypeText(langCode, 'exc');
+    const noneWord = getAutorecordtypeText(langCode, 'none');
+
+    if (target === 'include' || target === 'both') {
+        const incLines = cfg.includeNumbers.length ? cfg.includeNumbers.map((n, idx) => `+ ${incTag} ${idx + 1}: +${n}`) : [`+ ${incTag}: ${noneWord}`];
+        sections.push({ title: `+ ${incTag.toUpperCase()} (${cfg.includeNumbers.length})`, lines: incLines });
+    }
+    if (target === 'exclude' || target === 'both') {
+        const excLines = cfg.excludeNumbers.length ? cfg.excludeNumbers.map((n, idx) => `- ${excTag} ${idx + 1}: +${n}`) : [`- ${excTag}: ${noneWord}`];
+        sections.push({ title: `- ${excTag.toUpperCase()} (${cfg.excludeNumbers.length})`, lines: excLines });
+    }
+    return buildStyledMessage(sections, null, null, langCode);
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 async function resolveTargetChatJid(sock, chatId, message) {
     const target = String(chatId || '').trim();
     if (!target || target.endsWith('@g.us')) return target;
-    if (message?.key?.remoteJidAlt && String(message.key.remoteJidAlt).endsWith('@s.whatsapp.net')) {
-        return String(message.key.remoteJidAlt).trim();
-    }
+    if (message?.key?.remoteJidAlt && String(message.key.remoteJidAlt).endsWith('@s.whatsapp.net')) return String(message.key.remoteJidAlt).trim();
     if (target.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
         try {
             const pn = await sock.signalRepository.lidMapping.getPNForLID(target);
@@ -344,9 +532,7 @@ function getPresenceTargets(targetChatId, message) {
     const set = new Set();
     if (targetChatId) set.add(String(targetChatId).trim());
     const rawRemote = message?.key?.remoteJid;
-    if (rawRemote && rawRemote !== 'status@broadcast' && !String(rawRemote).endsWith('@g.us')) {
-        set.add(String(rawRemote).trim());
-    }
+    if (rawRemote && rawRemote !== 'status@broadcast' && !String(rawRemote).endsWith('@g.us')) set.add(String(rawRemote).trim());
     return Array.from(set);
 }
 
@@ -354,29 +540,27 @@ async function sendPresenceToTargets(sock, jids, state) {
     const activeSock = sock || activeSockRef;
     if (!activeSock || typeof activeSock.sendPresenceUpdate !== 'function') return;
     for (const jid of jids) {
-        try { await activeSock.presenceSubscribe?.(jid); } catch (e) {}
-        try { await activeSock.sendPresenceUpdate('available', jid); } catch (e) {}
         try { await activeSock.sendPresenceUpdate(state, jid); } catch (e) {}
     }
 }
 
 function stopAlternatingSession(chatId, force = false, sock = null) {
     if (!force) return false;
-    const session = activeRecordTypeSessions.get(chatId);
+    const session = activeAlternatingSessions.get(chatId);
     if (session?.timerId) clearTimeout(session.timerId);
-    activeRecordTypeSessions.delete(chatId);
+    activeAlternatingSessions.delete(chatId);
     infinitePresence.stopMode(chatId, 'recording', sock || activeSockRef);
     infinitePresence.stopMode(chatId, 'composing', sock || activeSockRef);
-    syncSessionCountToSupabase().catch(() => {});
+    if (session) syncSessionCountToSupabase().catch(() => {});
     return Boolean(session);
 }
 
 function stopAllAlternatingSessions(force = false, sock = null) {
     if (!force) return 0;
     let count = 0;
-    for (const [chatId, session] of Array.from(activeRecordTypeSessions.entries())) {
+    for (const [chatId, session] of Array.from(activeAlternatingSessions.entries())) {
         if (session?.timerId) clearTimeout(session.timerId);
-        activeRecordTypeSessions.delete(chatId);
+        activeAlternatingSessions.delete(chatId);
         count++;
     }
     infinitePresence.stopAllForMode('recording', sock || activeSockRef);
@@ -385,7 +569,7 @@ function stopAllAlternatingSessions(force = false, sock = null) {
     return count;
 }
 
-async function startAlternatingSession(sock, chatId, duration, infinite, message = null) {
+async function startAlternatingSession(sock, chatId, message = null) {
     if (sock) activeSockRef = sock;
     const cfg = readAutorecordtypeConfig();
     if (!cfg.enabled) {
@@ -397,36 +581,32 @@ async function startAlternatingSession(sock, chatId, duration, infinite, message
     const targets = getPresenceTargets(chatId, message);
     if (!targets.length) return false;
 
-    const isInfinite = Boolean(infinite);
-    if (isInfinite) {
-        const checkActive = () => {
+    if (cfg.infinite) {
+        const isStillActive = () => {
             const live = readAutorecordtypeConfig();
             return Boolean(live.enabled && live.infinite);
         };
-        activeRecordTypeSessions.set(chatId, { chatId, targets, startTime: Date.now(), infinite: true });
-        await infinitePresence.startMode(sock || activeSockRef, chatId, targets, 'recording', checkActive);
-        await infinitePresence.startMode(sock || activeSockRef, chatId, targets, 'composing', checkActive);
+        activeAlternatingSessions.set(chatId, { chatId, targets, startTime: Date.now(), infinite: true });
+        await infinitePresence.startMode(sock || activeSockRef, chatId, targets, 'recording', isStillActive);
+        await infinitePresence.startMode(sock || activeSockRef, chatId, targets, 'composing', isStillActive);
         await syncSessionCountToSupabase(sock?.slotMeta?.userId || null).catch(() => {});
         return true;
     }
 
-    // Timed mode: start with RECORDING first, alternate every 5 seconds for full duration
-    const durSec = VALID_DURATIONS.includes(Number(duration)) ? Number(duration) : DEFAULT_DURATION;
+    const durSec = VALID_DURATIONS.includes(cfg.duration) ? cfg.duration : DEFAULT_DURATION;
     const maxSwitches = Math.max(1, Math.floor((durSec * 1000) / SWITCH_INTERVAL_MS));
     let switchesDone = 0;
     let isRecording = true;
 
-    const session = {
-        chatId,
-        targets,
-        startTime: Date.now(),
-        infinite: false,
-        timerId: null,
-    };
-    activeRecordTypeSessions.set(chatId, session);
+    const session = { chatId, targets, startTime: Date.now(), infinite: false, timerId: null };
+    activeAlternatingSessions.set(chatId, session);
     await syncSessionCountToSupabase(sock?.slotMeta?.userId || null).catch(() => {});
 
-    await sendPresenceToTargets(sock || activeSockRef, targets, 'recording');
+    for (const jid of targets) { try { await (sock || activeSockRef)?.presenceSubscribe?.(jid); } catch (e) {} }
+    await delay(200);
+    await sendPresenceToTargets(sock, targets, 'available');
+    await delay(200);
+    await sendPresenceToTargets(sock, targets, 'recording');
 
     const scheduleNext = () => {
         session.timerId = setTimeout(async () => {
@@ -439,13 +619,11 @@ async function startAlternatingSession(sock, chatId, duration, infinite, message
                 switchesDone++;
                 if (switchesDone >= maxSwitches) {
                     stopAlternatingSession(chatId, true, sock);
-                    for (const jid of targets) {
-                        try { await (sock || activeSockRef)?.sendPresenceUpdate?.('paused', jid); } catch (e) {}
-                    }
+                    await sendPresenceToTargets(sock, targets, 'paused');
                     return;
                 }
                 isRecording = !isRecording;
-                await sendPresenceToTargets(sock || activeSockRef, targets, isRecording ? 'recording' : 'composing');
+                await sendPresenceToTargets(sock, targets, isRecording ? 'recording' : 'composing');
                 scheduleNext();
             } catch (e) {
                 stopAlternatingSession(chatId, true, sock);
@@ -457,11 +635,32 @@ async function startAlternatingSession(sock, chatId, duration, infinite, message
     return true;
 }
 
+async function extractSenderNumber(sock, msg, remoteJid) {
+    const candidates = [msg?.key?.participantAlt, msg?.key?.remoteJidAlt, msg?.key?.participant, remoteJid].filter(Boolean);
+    for (const jid of candidates) {
+        const str = String(jid);
+        if (str.endsWith('@s.whatsapp.net')) {
+            const digits = normalizeDigits(str.split('@')[0].split(':')[0]);
+            if (digits.length >= 7) return digits;
+        }
+    }
+    for (const jid of candidates) {
+        const str = String(jid);
+        if (str.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
+            try {
+                const pn = await sock.signalRepository.lidMapping.getPNForLID(str);
+                const digits = normalizeDigits(String(pn || '').split('@')[0].split(':')[0]);
+                if (digits.length >= 7) return digits;
+            } catch (e) {}
+        }
+    }
+    return normalizeDigits(String(candidates[0] || '').split('@')[0].split(':')[0]);
+}
+
 function matchesChatTarget(remoteJid, cfg) {
-    const mode = cfg.mode || 'all';
-    if (mode === 'all') return true;
+    if (cfg.allChats || (cfg.groups && cfg.dms)) return true;
     const isGroup = String(remoteJid || '').endsWith('@g.us');
-    return mode === 'groups' ? isGroup : !isGroup;
+    return isGroup ? Boolean(cfg.groups) : Boolean(cfg.dms);
 }
 
 function numberMatchesList(senderNumber, list) {
@@ -470,354 +669,333 @@ function numberMatchesList(senderNumber, list) {
 }
 
 function matchesFilter(senderNumber, cfg) {
-    const nums = cleanNumberArray(cfg.numberList);
-    if (!nums.length) return true;
-    const matched = numberMatchesList(senderNumber, nums);
-    return cfg.includeMode ? matched : !matched;
+    if (cfg.filterType === 'include') return !cfg.includeNumbers.length || numberMatchesList(senderNumber, cfg.includeNumbers);
+    return !cfg.excludeNumbers.length || !numberMatchesList(senderNumber, cfg.excludeNumbers);
 }
 
-function isAutorecordtypeEnabled() {
+function shouldShowAutorecordtype(chatId, message) {
     try {
-        return Boolean(readAutorecordtypeConfig().enabled);
-    } catch (e) {
-        return false;
-    }
+        const cfg = readAutorecordtypeConfig();
+        if (!cfg.enabled || !matchesChatTarget(chatId, cfg)) return false;
+        if (message) {
+            const raw = message?.key?.participantAlt || message?.key?.remoteJidAlt || message?.key?.participant || chatId;
+            const phone = normalizeDigits(String(raw || '').split('@')[0].split(':')[0]);
+            if (phone.length >= 7 && !matchesFilter(phone, cfg)) return false;
+        }
+        return true;
+    } catch (e) { return false; }
 }
 
 async function handleAutorecordtypeForMessage(sock, chatId, userMessage, message) {
     try {
         if (sock) activeSockRef = sock;
         const cfg = await syncAutorecordtypeFromSupabaseIfAvailable(sock, true);
-        if (!cfg.enabled) {
-            stopAllAlternatingSessions(true, sock);
-            return false;
-        }
+        if (!cfg.enabled) { stopAllAlternatingSessions(true, sock); return false; }
 
         const targetChatId = await resolveTargetChatJid(sock, chatId, message);
-        if (!targetChatId || targetChatId === 'status@broadcast' || !matchesChatTarget(targetChatId, cfg)) {
-            return false;
-        }
+        if (!targetChatId || targetChatId === 'status@broadcast' || !matchesChatTarget(targetChatId, cfg)) return false;
 
         if (message) {
-            const raw = message?.key?.participantAlt || message?.key?.remoteJidAlt || message?.key?.participant || targetChatId;
-            const phone = normalizeDigits(String(raw || '').split('@')[0].split(':')[0]);
-            if (phone.length >= 7 && !matchesFilter(phone, cfg)) return false;
+            const senderNumber = await extractSenderNumber(sock, message, targetChatId);
+            if (senderNumber.length >= 7 && !matchesFilter(senderNumber, cfg)) return false;
         }
 
-        return await startAlternatingSession(sock, targetChatId, cfg.duration, cfg.infinite, message);
-    } catch (e) {
-        return false;
-    }
+        return await startAlternatingSession(sock, targetChatId, message);
+    } catch (e) { return false; }
 }
 
 const handleAutorecordtypeForCommand = (sock, chatId, message) => handleAutorecordtypeForMessage(sock, chatId, '', message);
 const showAutorecordtypeAfterCommand = (sock, chatId, message) => handleAutorecordtypeForMessage(sock, chatId, '', message);
+const parseNumberTokens = (rawArgs) => cleanNumberArray(rawArgs.join(',').split(','));
+const formatNumListInline = (nums) => nums.map((n) => `+${n}`).join(', ');
 
-function getModeText(mode) {
-    switch (mode) {
-        case 'all': return '🌍 All Chats';
-        case 'dms': return '💬 DMs Only';
-        case 'groups': return '👥 Groups Only';
-        default: return '🌍 All Chats';
-    }
+function resolveListTarget(token, langCode = 'en') {
+    const resolved = resolveAutorecordtypeSubcommand(token, langCode);
+    if (['+inc', 'inc', 'include', 'in', 'addinc', 'incadd'].includes(resolved)) return 'include';
+    if (['+exc', 'exc', 'exclude', 'ex', 'addexc', 'excadd'].includes(resolved)) return 'exclude';
+    return null;
 }
 
-function getModeDescription(mode) {
-    switch (mode) {
-        case 'all': return 'both DMs and groups.';
-        case 'dms': return 'private direct messages only.';
-        case 'groups': return 'group chats only.';
-        default: return 'both DMs and groups.';
+async function autorecordtypeCommand(sock, chatId, message, args = [], userArgs = []) {
+    if (sock) activeSockRef = sock;
+    if (sock?.slotMeta?.userId) activeUserId = sock.slotMeta.userId;
+    const uid = await resolveTargetUserId(sock?.slotMeta?.userId || null);
+    if (langManager && typeof langManager.syncFromSupabase === 'function') await langManager.syncFromSupabase(uid).catch(() => {});
+    const langCode = resolveActiveLang(sock, message);
+    if (!isCommandAllowedForLang(message, langCode)) return;
+
+    const targetChatId = await resolveTargetChatJid(sock, chatId, message);
+    const current = await syncAutorecordtypeFromSupabaseIfAvailable(sock, true);
+    const effectiveArgs = Array.isArray(userArgs) && userArgs.length ? userArgs : args;
+    const first = resolveAutorecordtypeSubcommand(effectiveArgs[0], langCode);
+    const second = resolveAutorecordtypeSubcommand(effectiveArgs[1], langCode);
+    const restArgs = effectiveArgs.slice(1);
+
+    const cmd = getAutorecordtypeText(langCode, 'cmdName');
+    const onCmd = getAutorecordtypeText(langCode, 'cmdOn');
+    const offCmd = getAutorecordtypeText(langCode, 'cmdOff');
+    const dmsCmd = getAutorecordtypeText(langCode, 'cmdDms');
+    const allCmd = getAutorecordtypeText(langCode, 'cmdAll');
+    const incCmd = getAutorecordtypeText(langCode, 'cmdInc');
+    const excCmd = getAutorecordtypeText(langCode, 'cmdExc');
+    const addCmd = getAutorecordtypeText(langCode, 'cmdAdd');
+    const removeCmd = getAutorecordtypeText(langCode, 'cmdRemove');
+    const numsHint = getAutorecordtypeText(langCode, 'numsHint');
+    const numHint = getAutorecordtypeText(langCode, 'numHint');
+
+    if (!first) {
+        await sock.sendMessage(chatId, { text: formatStatusCard(current, true, langCode) }, { quoted: message });
+        return;
     }
-}
-
-async function autorecordtypeCommand(sock, chatId, message) {
-    try {
-        if (sock) activeSockRef = sock;
-        if (sock?.slotMeta?.userId) activeUserId = sock.slotMeta.userId;
-        const uid = await resolveTargetUserId(sock?.slotMeta?.userId || null);
-
-        const senderId = message.key.participant || message.key.remoteJid;
-        const isOwner = await isOwnerOrSudo(senderId, sock, chatId);
-        if (!message.key.fromMe && !isOwner) {
-            await sock.sendMessage(chatId, { text: '❌ This command is only available for the owner!', ...channelInfo });
+    if (first === 'status') {
+        await sock.sendMessage(chatId, { text: formatStatusCard(current, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (first === 'on' || first === 'enable') {
+        if (current.enabled) {
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadyEnabledTitle'), getAutorecordtypeText(langCode, 'alreadyEnabledLine'), `.${cmd} ${offCmd}`, langCode) }, { quoted: message });
             return;
         }
-
-        const userMessage = message.message?.conversation || message.message?.extendedTextMessage?.text || '';
-        let cp = userMessage.trim();
-        if (cp.startsWith('.')) cp = cp.substring(1);
-        const parts = cp.split(/\s+/);
-        const args = parts.slice(1);
-        const config = await syncAutorecordtypeFromSupabaseIfAvailable(sock, true);
-        const targetChatId = await resolveTargetChatJid(sock, chatId, message);
-
-        if (args.length === 0) {
-            const status = config.enabled ? '✅ ENABLED' : '❌ DISABLED';
-            const statusIcon = config.enabled ? '🟢' : '🔴';
-            const filterMode = config.numberList.length > 0 ? (config.includeMode ? '✅ Include Only' : '🚫 Exclude') : '🌍 All Numbers';
-            const activeCount = activeRecordTypeSessions.size;
-
-            await sock.sendMessage(chatId, {
-                text: `🎙️⌨️ *AUTO-RECORD-TYPE SETTINGS*\n\n` +
-                      `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `${statusIcon} *Status:* ${status}\n` +
-                      `🎯 *Mode:* ${getModeText(config.mode)}\n` +
-                      `⏱️ *Duration:* ${config.infinite ? '♾️ Infinite' : config.duration + 's'}\n` +
-                      `♾️ *Infinite:* ${config.infinite ? 'ON' : 'OFF'}\n` +
-                      `🔢 *Filter:* ${filterMode} (${config.numberList.length} numbers)\n` +
-                      `🔄 *Active Sessions:* ${activeCount}\n\n` +
-                      `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `📖 *Commands:*\n` +
-                      `└ .autorecordtype on - Enable both\n` +
-                      `└ .autorecordtype off - Disable both\n` +
-                      `└ .autorecordtype mode all/dms/groups\n` +
-                      `└ .autorecordtype duration 5|10|20|30|infinite\n` +
-                      `└ .autorecordtype status - Show settings\n` +
-                      `└ .autorecordtype include add <numbers>\n` +
-                      `└ .autorecordtype include remove <numbers>\n` +
-                      `└ .autorecordtype exclude add <numbers>\n` +
-                      `└ .autorecordtype exclude remove <numbers>\n` +
-                      `└ .autorecordtype includelist / excludelist\n` +
-                      `└ .autorecordtype includeclear / excludeclear\n\n` +
-                      `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `🔄 *Alternates recording/typing every 5 seconds*\n` +
-                      `🎙️ *Starts with RECORDING first*\n` +
-                      `🔒 *Auto-disarms if autotyping or autorecord is changed separately*`,
-                ...channelInfo
-            });
+        const updated = saveAutorecordtypeConfig({ ...current, enabled: true }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        if (shouldShowAutorecordtype(targetChatId, null)) await startAlternatingSession(sock, targetChatId, message);
+        return;
+    }
+    if (first === 'off' || first === 'disable') {
+        stopAllAlternatingSessions(true, sock);
+        if (!current.enabled) {
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadyDisabledTitle'), getAutorecordtypeText(langCode, 'alreadyDisabledLine'), `.${cmd} ${onCmd}`, langCode) }, { quoted: message });
             return;
         }
-
-        const action = args[0].toLowerCase();
-
-        if (action === 'on' || action === 'enable') {
-            if (config.enabled) {
-                await sock.sendMessage(chatId, {
-                    text: `⚠️ *ALREADY ENABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n🎙️⌨️ Auto-Record-Type is already *ON*.\n🎯 Mode: ${getModeText(config.mode)}\n⏱️ Duration: ${config.infinite ? '♾️ Infinite' : config.duration + 's'}\n\n💡 Use .autorecordtype off to disable.`,
-                    ...channelInfo
-                });
-                return;
-            }
-
-            const updated = saveAutorecordtypeConfig({ ...config, enabled: true }, uid);
-            await sock.sendMessage(chatId, {
-                text: `✅ *AUTO-RECORD-TYPE ENABLED*\n\n` +
-                      `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `🎯 Mode: ${getModeText(updated.mode)}\n` +
-                      `⏱️ Duration: ${updated.infinite ? '♾️ Infinite' : updated.duration + 's'}\n\n` +
-                      `✅ Auto-typing: ENABLED & SYNCED\n` +
-                      `✅ Auto-record: ENABLED & SYNCED\n` +
-                      `🔄 Alternating every 5 seconds\n` +
-                      `🎙️ Starting with RECORDING\n\n` +
-                      `📌 Active in ${getModeDescription(updated.mode)}`,
-                ...channelInfo
-            });
-
-            await startAlternatingSession(sock, targetChatId, updated.duration, updated.infinite, message);
-        }
-        else if (action === 'off' || action === 'disable') {
-            const stopped = stopAllAlternatingSessions(true, sock);
-            if (!config.enabled && stopped === 0) {
-                await sock.sendMessage(chatId, {
-                    text: `⚠️ *ALREADY DISABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n🎙️⌨️ Auto-Record-Type is already *OFF*.\n\n💡 Use .autorecordtype on to enable.`,
-                    ...channelInfo
-                });
-                return;
-            }
-
-            const updated = saveAutorecordtypeConfig(
-                { ...config, enabled: false, infinite: false, duration: DEFAULT_DURATION },
-                uid
-            );
-            await sock.sendMessage(chatId, {
-                text: `❌ *AUTO-RECORD-TYPE DISABLED*\n\n` +
-                      `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `🛑 Both typing & recording stopped.\n` +
-                      `🔄 Stopped ${stopped} active session(s).\n` +
-                      `⏱️ Duration reset to ${updated.duration}s.\n\n` +
-                      `💡 Use .autorecordtype on to enable.`,
-                ...channelInfo
-            });
-        }
-        else if (action === 'mode') {
-            if (args.length < 2) {
-                await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype mode <all/dms/groups>`, ...channelInfo });
-                return;
-            }
-            const mode = args[1].toLowerCase();
-            if (!VALID_MODES.includes(mode)) {
-                await sock.sendMessage(chatId, { text: `⚠️ *INVALID MODE*\n\n📖 Available: all, dms, groups`, ...channelInfo });
-                return;
-            }
-            if (config.mode === mode) {
-                await sock.sendMessage(chatId, { text: `⚠️ *ALREADY SET*\n\n🎯 Mode is already *${getModeText(mode)}*.`, ...channelInfo });
-                return;
-            }
-            const updated = saveAutorecordtypeConfig({ ...config, mode }, uid);
-            await sock.sendMessage(chatId, {
-                text: `🎯 *MODE UPDATED*\n\n━━━━━━━━━━━━━━━━━━━━\n└ New mode: ${getModeText(updated.mode)}\n\n📌 Active in ${getModeDescription(updated.mode)}`,
-                ...channelInfo
-            });
-        }
-        else if (action === 'duration') {
-            if (args.length < 2) {
-                await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype duration <5|10|20|30|infinite>`, ...channelInfo });
-                return;
-            }
-            if (args[1].toLowerCase() === 'infinite') {
-                if (config.infinite) {
-                    await sock.sendMessage(chatId, { text: `⚠️ *ALREADY INFINITE*`, ...channelInfo });
-                    return;
-                }
-                const updated = saveAutorecordtypeConfig({ ...config, infinite: true }, uid);
-                await sock.sendMessage(chatId, {
-                    text: `♾️ *INFINITE MODE ENABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n📌 Both typing & recording will alternate every 5 seconds indefinitely.\n🎙️ Starting with RECORDING`,
-                    ...channelInfo
-                });
-                if (updated.enabled) {
-                    await startAlternatingSession(sock, targetChatId, updated.duration, true, message);
-                }
-                return;
-            }
-            const d = parseInt(args[1], 10);
-            if (!VALID_DURATIONS.includes(d)) {
-                await sock.sendMessage(chatId, { text: `⚠️ *INVALID DURATION*\n\n📌 Choose 5, 10, 20, 30, or 'infinite'.`, ...channelInfo });
-                return;
-            }
-            if (config.duration === d && !config.infinite) {
-                await sock.sendMessage(chatId, { text: `⚠️ *ALREADY SET*\n\n⏱️ Duration is already *${d}s*.`, ...channelInfo });
-                return;
-            }
-            stopAllAlternatingSessions(true, sock);
-            const updated = saveAutorecordtypeConfig({ ...config, duration: d, infinite: false }, uid);
-            await sock.sendMessage(chatId, {
-                text: `⏱️ *DURATION UPDATED*\n\n━━━━━━━━━━━━━━━━━━━━\n└ Both typing & recording: ${updated.duration} seconds\n└ Infinite mode: OFF`,
-                ...channelInfo
-            });
-            if (updated.enabled) {
-                await startAlternatingSession(sock, targetChatId, updated.duration, false, message);
-            }
-        }
-        else if (action === 'include') {
-            const sub = args[1]?.toLowerCase();
-            if (sub === 'add') {
-                const numbers = cleanNumberArray(args.slice(2).join(' ').split(/[, ]+/));
-                if (numbers.length === 0) {
-                    await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype include add 2347012345678`, ...channelInfo });
-                    return;
-                }
-                const merged = Array.from(new Set([...config.numberList, ...numbers]));
-                const updated = saveAutorecordtypeConfig({ ...config, includeMode: true, numberList: merged }, uid);
-                await sock.sendMessage(chatId, { text: `✅ *INCLUDE ADDED*\n\n📌 Mode: Include Only\n🔢 Total numbers: ${updated.numberList.length}`, ...channelInfo });
-            }
-            else if (sub === 'remove') {
-                const numbers = cleanNumberArray(args.slice(2).join(' ').split(/[, ]+/));
-                if (numbers.length === 0) {
-                    await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype include remove <numbers>`, ...channelInfo });
-                    return;
-                }
-                const remSet = new Set(numbers);
-                const nextList = config.numberList.filter((n) => !remSet.has(n));
-                const updated = saveAutorecordtypeConfig({ ...config, includeMode: true, numberList: nextList }, uid);
-                await sock.sendMessage(chatId, { text: `✅ *INCLUDE REMOVED*\n\n📌 Total numbers: ${updated.numberList.length}`, ...channelInfo });
-            }
-            else {
-                await sock.sendMessage(chatId, { text: `📋 *INCLUDE MODE*\n\n🔢 Numbers: ${config.numberList.length}`, ...channelInfo });
-            }
-        }
-        else if (action === 'exclude') {
-            const sub = args[1]?.toLowerCase();
-            if (sub === 'add') {
-                const numbers = cleanNumberArray(args.slice(2).join(' ').split(/[, ]+/));
-                if (numbers.length === 0) {
-                    await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype exclude add 2347012345678`, ...channelInfo });
-                    return;
-                }
-                const merged = Array.from(new Set([...config.numberList, ...numbers]));
-                const updated = saveAutorecordtypeConfig({ ...config, includeMode: false, numberList: merged }, uid);
-                await sock.sendMessage(chatId, { text: `✅ *EXCLUDE ADDED*\n\n📌 Mode: Exclude\n🔢 Total numbers: ${updated.numberList.length}`, ...channelInfo });
-            }
-            else if (sub === 'remove') {
-                const numbers = cleanNumberArray(args.slice(2).join(' ').split(/[, ]+/));
-                if (numbers.length === 0) {
-                    await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype exclude remove <numbers>`, ...channelInfo });
-                    return;
-                }
-                const remSet = new Set(numbers);
-                const nextList = config.numberList.filter((n) => !remSet.has(n));
-                const updated = saveAutorecordtypeConfig({ ...config, includeMode: false, numberList: nextList }, uid);
-                await sock.sendMessage(chatId, { text: `✅ *EXCLUDE REMOVED*\n\n📌 Total numbers: ${updated.numberList.length}`, ...channelInfo });
-            }
-            else {
-                await sock.sendMessage(chatId, { text: `📋 *EXCLUDE MODE*\n\n🔢 Numbers: ${config.numberList.length}`, ...channelInfo });
-            }
-        }
-        else if (action === 'includelist') {
-            const nums = config.numberList;
-            await sock.sendMessage(chatId, {
-                text: `📋 *INCLUDE LIST*\n\n🔢 Mode: Include Only\n📊 Total: ${nums.length}\n\n${nums.length ? nums.map((n, i) => `${i + 1}. +${n}`).join('\n') : 'None'}`,
-                ...channelInfo
-            });
-        }
-        else if (action === 'excludelist') {
-            const nums = config.numberList;
-            await sock.sendMessage(chatId, {
-                text: `📋 *EXCLUDE LIST*\n\n🔢 Mode: Exclude\n📊 Total: ${nums.length}\n\n${nums.length ? nums.map((n, i) => `${i + 1}. +${n}`).join('\n') : 'None'}`,
-                ...channelInfo
-            });
-        }
-        else if (action === 'includeclear') {
-            if (config.numberList.length === 0) {
-                await sock.sendMessage(chatId, { text: `⚠️ *ALREADY EMPTY*`, ...channelInfo });
-                return;
-            }
-            saveAutorecordtypeConfig({ ...config, numberList: [] }, uid);
-            await sock.sendMessage(chatId, { text: `✅ *INCLUDE LIST CLEARED*`, ...channelInfo });
-        }
-        else if (action === 'excludeclear') {
-            if (config.numberList.length === 0) {
-                await sock.sendMessage(chatId, { text: `⚠️ *ALREADY EMPTY*`, ...channelInfo });
-                return;
-            }
-            saveAutorecordtypeConfig({ ...config, numberList: [] }, uid);
-            await sock.sendMessage(chatId, { text: `✅ *EXCLUDE LIST CLEARED*`, ...channelInfo });
-        }
-        else if (action === 'status') {
-            const filterMode = config.numberList.length > 0 ? (config.includeMode ? '✅ Include Only' : '🚫 Exclude') : '🌍 All Numbers';
-            const activeCount = activeRecordTypeSessions.size;
-            await sock.sendMessage(chatId, {
-                text: `🎙️⌨️ *AUTO-RECORD-TYPE STATUS*\n\n` +
-                      `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `${config.enabled ? '🟢 ENABLED' : '🔴 DISABLED'}\n` +
-                      `🎯 Mode: ${getModeText(config.mode)}\n` +
-                      `⏱️ Duration: ${config.infinite ? '♾️ Infinite' : config.duration + 's'}\n` +
-                      `♾️ Infinite: ${config.infinite ? 'ON' : 'OFF'}\n` +
-                      `🔢 Filter: ${filterMode} (${config.numberList.length})\n` +
-                      `🔄 Sessions: ${activeCount}`,
-                ...channelInfo
-            });
-        }
-        else {
-            await sock.sendMessage(chatId, { text: `⚠️ *INVALID COMMAND*\n\n📖 Use .autorecordtype to see all options.`, ...channelInfo });
-        }
-    } catch (error) {
-        console.error('❌ Error:', error);
+        const updated = saveAutorecordtypeConfig({ ...current, enabled: false, infinite: false }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
     }
+    if (first === 'mode') {
+        if (!['all', 'groups', 'dms'].includes(second)) {
+            await sock.sendMessage(chatId, { text: formatUsageCard('INVALID MODE', 'Choose all, groups, or dms', `.${cmd} mode all|groups|dms`, langCode) }, { quoted: message });
+            return;
+        }
+        const flags = second === 'groups' ? { allChats: false, groups: true, dms: false, mode: 'groups' } : second === 'dms' ? { allChats: false, groups: false, dms: true, mode: 'dms' } : { allChats: true, groups: true, dms: true, mode: 'all' };
+        const updated = saveAutorecordtypeConfig({ ...current, ...flags }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (first === 'all') {
+        if (current.allChats && current.groups && current.dms) {
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadySetTitle'), '*All Chats*', `.${cmd} ${dmsCmd}`, langCode) }, { quoted: message });
+            return;
+        }
+        const updated = saveAutorecordtypeConfig({ ...current, allChats: true, groups: true, dms: true, mode: 'all' }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (first === 'groups') {
+        if (!current.allChats && current.groups && !current.dms) {
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadySetTitle'), '*Groups*', `.${cmd} ${allCmd}`, langCode) }, { quoted: message });
+            return;
+        }
+        const updated = saveAutorecordtypeConfig({ ...current, allChats: false, groups: true, dms: false, mode: 'groups' }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (first === 'dms') {
+        if (!current.allChats && !current.groups && current.dms) {
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadySetTitle'), '*DMs*', `.${cmd} ${allCmd}`, langCode) }, { quoted: message });
+            return;
+        }
+        const updated = saveAutorecordtypeConfig({ ...current, allChats: false, groups: false, dms: true, mode: 'dms' }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (first === 'duration') {
+        if (second === 'infinite') {
+            if (current.infinite) {
+                await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadySetTitle'), getAutorecordtypeText(langCode, 'infinite'), `.${cmd} duration 5|10|20|30`, langCode) }, { quoted: message });
+                return;
+            }
+            const updated = saveAutorecordtypeConfig({ ...current, infinite: true }, uid);
+            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+            if (updated.enabled && shouldShowAutorecordtype(targetChatId, null)) await startAlternatingSession(sock, targetChatId, message);
+            return;
+        }
+        const dur = parseInt(second, 10);
+        if (!VALID_DURATIONS.includes(dur)) {
+            await sock.sendMessage(chatId, { text: formatUsageCard('INVALID DURATION', 'Use 5, 10, 20, 30, or infinite', `.${cmd} duration 5|10|20|30`, langCode) }, { quoted: message });
+            return;
+        }
+        stopAllAlternatingSessions(true, sock);
+        if (current.duration === dur && !current.infinite) {
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadySetTitle'), `${dur}s`, `.${cmd} status`, langCode) }, { quoted: message });
+            return;
+        }
+        const updated = saveAutorecordtypeConfig({ ...current, duration: dur, infinite: false }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        if (updated.enabled && shouldShowAutorecordtype(targetChatId, null)) await startAlternatingSession(sock, targetChatId, message);
+        return;
+    }
+    if (['list', 'numbers', 'nums', 'show'].includes(first)) {
+        await sock.sendMessage(chatId, { text: formatNumberListCard(current, resolveListTarget(second, langCode) || 'both', langCode) }, { quoted: message });
+        return;
+    }
+    if (['inc', 'exc'].includes(first) && ['list', 'numbers', 'nums', 'show'].includes(second)) {
+        await sock.sendMessage(chatId, { text: formatNumberListCard(current, first === 'inc' ? 'include' : 'exclude', langCode) }, { quoted: message });
+        return;
+    }
+    if (['+inc', 'addinc', 'incadd'].includes(first)) {
+        const nums = parseNumberTokens(restArgs);
+        if (!nums.length) {
+            await sock.sendMessage(chatId, { text: formatUsageCard(getAutorecordtypeText(langCode, 'missingNumTitle'), getAutorecordtypeText(langCode, 'missingNumLine'), `.${cmd} +${incCmd} ${numsHint}`, langCode) }, { quoted: message });
+            return;
+        }
+        const existingSet = new Set(current.includeNumbers || []);
+        const newNums = nums.filter((n) => !existingSet.has(n));
+        const alreadyNums = nums.filter((n) => existingSet.has(n));
+        if (!newNums.length) {
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadyAddedTitle'), `+ ${formatNumListInline(alreadyNums)}`, getAutorecordtypeText(langCode, 'alreadyInListTip'), langCode) }, { quoted: message });
+            return;
+        }
+        const updated = saveAutorecordtypeConfig({ ...current, includeNumbers: [...(current.includeNumbers || []), ...newNums] }, uid);
+        const suffix = alreadyNums.length ? `\n${formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadyAddedTitle'), `+ ${formatNumListInline(alreadyNums)}`, getAutorecordtypeText(langCode, 'alreadyInListTip'), langCode)}` : '';
+        await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, 'include', langCode)}${suffix}` }, { quoted: message });
+        return;
+    }
+    if (['+exc', 'addexc', 'excadd'].includes(first)) {
+        const nums = parseNumberTokens(restArgs);
+        if (!nums.length) {
+            await sock.sendMessage(chatId, { text: formatUsageCard(getAutorecordtypeText(langCode, 'missingNumTitle'), getAutorecordtypeText(langCode, 'missingNumLine'), `.${cmd} -${excCmd} ${numsHint}`, langCode) }, { quoted: message });
+            return;
+        }
+        const existingSet = new Set(current.excludeNumbers || []);
+        const newNums = nums.filter((n) => !existingSet.has(n));
+        const alreadyNums = nums.filter((n) => existingSet.has(n));
+        if (!newNums.length) {
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadyAddedTitle'), `- ${formatNumListInline(alreadyNums)}`, getAutorecordtypeText(langCode, 'alreadyInListTip'), langCode) }, { quoted: message });
+            return;
+        }
+        const updated = saveAutorecordtypeConfig({ ...current, excludeNumbers: [...(current.excludeNumbers || []), ...newNums] }, uid);
+        const suffix = alreadyNums.length ? `\n${formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadyAddedTitle'), `- ${formatNumListInline(alreadyNums)}`, getAutorecordtypeText(langCode, 'alreadyInListTip'), langCode)}` : '';
+        await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, 'exclude', langCode)}${suffix}` }, { quoted: message });
+        return;
+    }
+    if (first === 'include' || first === 'exclude') {
+        const listKey = first === 'include' ? 'includeNumbers' : 'excludeNumbers';
+        const label = first === 'include' ? getAutorecordtypeText(langCode, 'include') : getAutorecordtypeText(langCode, 'exclude');
+        if (second === 'add') {
+            const nums = parseNumberTokens(effectiveArgs.slice(2));
+            if (!nums.length) {
+                await sock.sendMessage(chatId, { text: formatUsageCard(getAutorecordtypeText(langCode, 'missingNumTitle'), getAutorecordtypeText(langCode, 'missingNumLine'), `.${cmd} +${addCmd} ${numHint}`, langCode) }, { quoted: message });
+                return;
+            }
+            const existingSet = new Set(current[listKey] || []);
+            const newNums = nums.filter((n) => !existingSet.has(n));
+            const updated = saveAutorecordtypeConfig({ ...current, filterType: first, includeMode: first === 'include', [listKey]: [...(current[listKey] || []), ...newNums] }, uid);
+            await sock.sendMessage(chatId, { text: formatNumberListCard(updated, first, langCode) }, { quoted: message });
+            return;
+        }
+        if (['remove', 'del', 'delete'].includes(second)) {
+            const nums = parseNumberTokens(effectiveArgs.slice(2));
+            if (!nums.length) {
+                await sock.sendMessage(chatId, { text: formatUsageCard(getAutorecordtypeText(langCode, 'missingNumTitle'), getAutorecordtypeText(langCode, 'missingNumLine'), `.${cmd} -${removeCmd} ${numHint}`, langCode) }, { quoted: message });
+                return;
+            }
+            const rem = new Set(nums);
+            const updated = saveAutorecordtypeConfig({ ...current, filterType: first, includeMode: first === 'include', [listKey]: (current[listKey] || []).filter((n) => !rem.has(n)) }, uid);
+            await sock.sendMessage(chatId, { text: formatNumberListCard(updated, first, langCode) }, { quoted: message });
+            return;
+        }
+        const nums = parseNumberTokens(restArgs);
+        if (!nums.length) {
+            if (current.filterType === first) {
+                await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadySetTitle'), `*${label}*`, `.${cmd} +${addCmd} ${numHint}`, langCode) }, { quoted: message });
+                return;
+            }
+            const updated = saveAutorecordtypeConfig({ ...current, filterType: first, includeMode: first === 'include' }, uid);
+            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+            return;
+        }
+        const existingSet = new Set(current[listKey] || []);
+        const newNums = nums.filter((n) => !existingSet.has(n));
+        const updated = saveAutorecordtypeConfig({ ...current, filterType: first, includeMode: first === 'include', [listKey]: [...(current[listKey] || []), ...newNums] }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (first === 'add') {
+        const explicitTarget = resolveListTarget(second, langCode);
+        const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
+        const nums = parseNumberTokens(explicitTarget ? effectiveArgs.slice(2) : restArgs);
+        if (!nums.length) {
+            await sock.sendMessage(chatId, { text: formatUsageCard(getAutorecordtypeText(langCode, 'missingNumTitle'), getAutorecordtypeText(langCode, 'missingNumLine'), `.${cmd} +${addCmd} [${incCmd}|${excCmd}] ${numsHint}`, langCode) }, { quoted: message });
+            return;
+        }
+        const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const existingSet = new Set(current[listKey] || []);
+        const newNums = nums.filter((n) => !existingSet.has(n));
+        const alreadyNums = nums.filter((n) => existingSet.has(n));
+        if (!newNums.length) {
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadyAddedTitle'), `+ ${formatNumListInline(alreadyNums)}`, getAutorecordtypeText(langCode, 'alreadyInListTip'), langCode) }, { quoted: message });
+            return;
+        }
+        const updated = saveAutorecordtypeConfig({ ...current, [listKey]: [...(current[listKey] || []), ...newNums] }, uid);
+        const suffix = alreadyNums.length ? `\n${formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadyAddedTitle'), `+ ${formatNumListInline(alreadyNums)}`, getAutorecordtypeText(langCode, 'alreadyInListTip'), langCode)}` : '';
+        await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, target, langCode)}${suffix}` }, { quoted: message });
+        return;
+    }
+    if (['remove', 'del', 'delete'].includes(first)) {
+        const explicitTarget = resolveListTarget(second, langCode);
+        const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
+        const nums = parseNumberTokens(explicitTarget ? effectiveArgs.slice(2) : restArgs);
+        if (!nums.length) {
+            await sock.sendMessage(chatId, { text: formatUsageCard(getAutorecordtypeText(langCode, 'missingNumTitle'), getAutorecordtypeText(langCode, 'missingNumLine'), `.${cmd} -${removeCmd} [${incCmd}|${excCmd}] ${numHint}`, langCode) }, { quoted: message });
+            return;
+        }
+        const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const currentArr = current[listKey] || [];
+        const existingSet = new Set(currentArr);
+        const foundNums = nums.filter((n) => existingSet.has(n));
+        const missingNums = nums.filter((n) => !existingSet.has(n));
+        if (!foundNums.length) {
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordtypeText(langCode, 'nothingToRemoveTip'), langCode) }, { quoted: message });
+            return;
+        }
+        const removeSet = new Set(foundNums);
+        const updated = saveAutorecordtypeConfig({ ...current, [listKey]: currentArr.filter((n) => !removeSet.has(n)) }, uid);
+        const suffix = missingNums.length ? `\n${formatAlreadyCard(getAutorecordtypeText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordtypeText(langCode, 'nothingToRemoveTip'), langCode)}` : '';
+        await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, target, langCode)}${suffix}` }, { quoted: message });
+        return;
+    }
+    if (first === 'clear') {
+        const explicitTarget = resolveListTarget(second, langCode);
+        const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
+        const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        if (!(current[listKey] || []).length) {
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'alreadyEmptyTitle'), getAutorecordtypeText(langCode, 'listEmptyTip'), `.${cmd} +${addCmd} ${numHint}`, langCode) }, { quoted: message });
+            return;
+        }
+        const updated = saveAutorecordtypeConfig({ ...current, [listKey]: [] }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode, target) }, { quoted: message });
+        return;
+    }
+
+    await sock.sendMessage(chatId, { text: buildStyledMessage([getCommandListSection(langCode)], null, null, langCode) }, { quoted: message });
 }
 
 module.exports = {
     DEFAULT_CONFIG,
-    normalizeConfig,
+    normalizeAutorecordtypeConfig,
     readAutorecordtypeConfig,
+    isAutorecordtypeEnabled,
     saveAutorecordtypeConfig,
     syncAutorecordtypeFromSupabaseIfAvailable,
-    autorecordtypeCommand,
-    isAutorecordtypeEnabled,
+    buildStyledMessage,
+    formatStatusCard,
+    formatNumberListCard,
+    shouldShowAutorecordtype,
     handleAutorecordtypeForMessage,
     handleAutorecordtypeForCommand,
     showAutorecordtypeAfterCommand,
     stopAlternatingSession,
     stopAllAlternatingSessions,
     startAlternatingSession,
+    autorecordtypeCommand,
 };
