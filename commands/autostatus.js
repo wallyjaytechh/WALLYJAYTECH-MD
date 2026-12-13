@@ -492,31 +492,23 @@ function formatNumberListCard(config, target = 'both', langCode = 'en') {
     return buildStyledMessage(sections, null, null, langCode);
 }
 
-async function extractStatusSenderNumber(sock, msg) {
-    const candidates = [
-        msg?.key?.participantAlt,
-        msg?.key?.remoteJidAlt,
-        msg?.key?.participant,
-    ].filter(Boolean);
+function getBotJid(sock) {
+    const rawId = sock?.user?.id || '';
+    const digits = normalizeDigits(rawId.split('@')[0].split(':')[0]);
+    return digits ? `${digits}@s.whatsapp.net` : null;
+}
 
-    for (const jid of candidates) {
-        const str = String(jid);
-        if (str.endsWith('@s.whatsapp.net')) {
-            const digits = normalizeDigits(str.split('@')[0].split(':')[0]);
-            if (digits.length >= 7) return digits;
-        }
+async function resolveJidDigits(sock, jid) {
+    if (!jid) return '';
+    const str = String(jid);
+    if (str.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
+        try {
+            const pn = await sock.signalRepository.lidMapping.getPNForLID(str);
+            const pnDigits = normalizeDigits(String(pn || '').split('@')[0].split(':')[0]);
+            if (pnDigits.length >= 7) return pnDigits;
+        } catch (e) {}
     }
-    for (const jid of candidates) {
-        const str = String(jid);
-        if (str.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
-            try {
-                const pn = await sock.signalRepository.lidMapping.getPNForLID(str);
-                const digits = normalizeDigits(String(pn || '').split('@')[0].split(':')[0]);
-                if (digits.length >= 7) return digits;
-            } catch (e) {}
-        }
-    }
-    return normalizeDigits(String(candidates[0] || '').split('@')[0].split(':')[0]);
+    return normalizeDigits(str.split('@')[0].split(':')[0]);
 }
 
 function numberMatchesList(senderNumber, list) {
@@ -535,15 +527,24 @@ async function shouldViewStatus(sock, message, cfg) {
     try {
         if (!cfg.enabled) return false;
         if (!message?.key || message.key.remoteJid !== 'status@broadcast') return false;
+        if (message.message?.protocolMessage || message.message?.reactionMessage) return false;
 
-        const botNumber = sock?.user?.id ? normalizeDigits(sock.user.id.split('@')[0].split(':')[0]) : null;
-        const senderNumber = await extractStatusSenderNumber(sock, message);
+        const botDigits = normalizeDigits((sock?.user?.id || '').split('@')[0].split(':')[0]);
+        const botLidDigits = normalizeDigits((sock?.user?.lid || '').split('@')[0].split(':')[0]);
+        const rawParticipant = message.key.participant || message.participant || '';
+        const participantDigits = await resolveJidDigits(sock, rawParticipant);
+        const rawParticipantDigits = normalizeDigits(rawParticipant.split('@')[0].split(':')[0]);
+
         const isSelf =
             message.key.fromMe === true ||
-            (Boolean(botNumber) && Boolean(senderNumber) && senderNumber === botNumber);
+            (Boolean(botDigits) &&
+                (participantDigits === botDigits || rawParticipantDigits === botDigits)) ||
+            (Boolean(botLidDigits) && rawParticipantDigits === botLidDigits);
 
         if (isSelf && !cfg.selfOn) return false;
-        if (!isSelf && senderNumber.length >= 7 && !matchesStatusFilter(senderNumber, cfg)) return false;
+        if (!isSelf && participantDigits.length >= 7 && !matchesStatusFilter(participantDigits, cfg)) {
+            return false;
+        }
 
         return true;
     } catch (e) {
@@ -551,14 +552,18 @@ async function shouldViewStatus(sock, message, cfg) {
     }
 }
 
-async function likeStatus(sock, msgKey, cfg) {
+async function likeStatus(sock, msg, cfg) {
     try {
         if (!cfg.enabled || !cfg.likeOn) return;
-        const participant = msgKey.participant || msgKey.remoteJid;
-        if (!participant) return;
+        const msgKey = msg?.key;
+        if (!msgKey?.id) return;
 
+        const myJid = getBotJid(sock);
+        if (!myJid) return;
+
+        const participant = msgKey.participant || msg?.participant || myJid;
         const reactionEmoji = sanitizeEmoji(cfg.emoji);
-        const myJid = sock.user.id.split(':')[0] + '@s.whatsapp.net';
+        const jidList = Array.from(new Set([participant, myJid].filter(Boolean)));
 
         await sock.relayMessage(
             'status@broadcast',
@@ -575,7 +580,7 @@ async function likeStatus(sock, msgKey, cfg) {
             },
             {
                 messageId: msgKey.id,
-                statusJidList: [participant, myJid],
+                statusJidList: jidList,
             }
         );
     } catch (error) {
@@ -583,23 +588,27 @@ async function likeStatus(sock, msgKey, cfg) {
     }
 }
 
-async function handleStatusUpdate(sock, status) {
+async function processSingleStatusMessage(sock, msg, cfg) {
+    if (!(await shouldViewStatus(sock, msg, cfg))) return;
+
+    const myJid = getBotJid(sock);
+    const participant = msg.key.participant || msg.participant || myJid;
+    const readKey = {
+        ...msg.key,
+        remoteJid: 'status@broadcast',
+        ...(participant ? { participant } : {}),
+    };
+
     try {
-        if (sock) activeSockRef = sock;
-        if (!status?.messages || status.messages.length === 0) return;
+        await sock.readMessages([readKey]);
 
-        const msg = status.messages[0];
-        const cfg = await syncAutostatusFromSupabaseIfAvailable(sock, true);
-        if (!(await shouldViewStatus(sock, msg, cfg))) return;
-
-        try {
-            await sock.readMessages([msg.key]);
+        if (myJid && participant) {
             try {
                 await sock.sendReceipt({
                     key: {
                         remoteJid: 'status@broadcast',
                         id: msg.key.id,
-                        participant: msg.key.participant,
+                        participant,
                     },
                     receipt: {
                         userJid: sock.user.id,
@@ -607,17 +616,39 @@ async function handleStatusUpdate(sock, status) {
                     },
                 });
             } catch (receiptErr) {}
+        }
 
+        if (cfg.likeOn) {
+            await likeStatus(sock, { ...msg, key: readKey }, cfg);
+        }
+    } catch (err) {
+        if (err.message?.includes('rate-overlimit')) {
+            await new Promise((r) => setTimeout(r, 2000));
+            await sock.readMessages([readKey]);
             if (cfg.likeOn) {
-                await likeStatus(sock, msg.key, cfg);
+                await likeStatus(sock, { ...msg, key: readKey }, cfg);
             }
-        } catch (err) {
-            if (err.message?.includes('rate-overlimit')) {
-                await new Promise((r) => setTimeout(r, 2000));
-                await sock.readMessages([msg.key]);
-            } else {
-                console.error('❌ View error:', err.message);
-            }
+        } else {
+            console.error('❌ View error:', err.message);
+        }
+    }
+}
+
+async function handleStatusUpdate(sock, status) {
+    try {
+        if (sock) activeSockRef = sock;
+        const list = Array.isArray(status?.messages)
+            ? status.messages
+            : status?.key?.remoteJid === 'status@broadcast'
+              ? [status]
+              : [];
+        if (!list.length) return;
+
+        const cfg = await syncAutostatusFromSupabaseIfAvailable(sock, true);
+        if (!cfg.enabled) return;
+
+        for (const msg of list) {
+            await processSingleStatusMessage(sock, msg, cfg);
         }
     } catch (e) {
         console.error('❌ Status error:', e.message);
@@ -627,35 +658,13 @@ async function handleStatusUpdate(sock, status) {
 async function handleBulkStatusUpdate(sock, statusMessages) {
     try {
         if (sock) activeSockRef = sock;
+        if (!Array.isArray(statusMessages) || !statusMessages.length) return;
+
         const cfg = await syncAutostatusFromSupabaseIfAvailable(sock, true);
         if (!cfg.enabled) return;
 
         for (const msg of statusMessages) {
-            if (!(await shouldViewStatus(sock, msg, cfg))) continue;
-            try {
-                await sock.readMessages([msg.key]);
-                try {
-                    await sock.sendReceipt({
-                        key: {
-                            remoteJid: 'status@broadcast',
-                            id: msg.key.id,
-                            participant: msg.key.participant,
-                        },
-                        receipt: {
-                            userJid: sock.user.id,
-                            readTimestamp: Date.now(),
-                        },
-                    });
-                } catch (e) {}
-
-                if (cfg.likeOn) {
-                    await likeStatus(sock, msg.key, cfg);
-                }
-            } catch (err) {
-                if (err.message?.includes('rate-overlimit')) {
-                    await new Promise((r) => setTimeout(r, 2000));
-                }
-            }
+            await processSingleStatusMessage(sock, msg, cfg);
         }
     } catch (e) {
         console.error('❌ Bulk status error:', e.message);
