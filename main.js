@@ -50,6 +50,7 @@ const tryReq = (m) => { try { return require(m); } catch { return null; } };
 const autotypingLangMod = tryReq('./language/autotyping_lang');
 const autorecordLangMod = tryReq('./language/autorecord_lang');
 const autorecordtypeLangMod = tryReq('./language/autorecordtype_lang');
+const autostatusLangMod = tryReq('./language/autostatus_lang');
 
 const normTok = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
@@ -78,13 +79,15 @@ function isLangScopedCmd(rawFirstToken, senderId, baseName, langMod) {
     const exp =
         langMod?.getAutotypingText?.(lang, 'cmdName') ||
         langMod?.getAutorecordText?.(lang, 'cmdName') ||
-        langMod?.getAutorecordtypeText?.(lang, 'cmdName');
+        langMod?.getAutorecordtypeText?.(lang, 'cmdName') ||
+        langMod?.getAutostatusText?.(lang, 'cmdName');
     return Boolean(exp && normTok(exp) === n) || (n === baseName && (lang === 'en' || lang === 'pcm'));
 }
 
 const isAutotypingCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'autotyping', autotypingLangMod);
 const isAutorecordCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'autorecord', autorecordLangMod);
 const isAutorecordtypeCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'autorecordtype', autorecordtypeLangMod);
+const isAutostatusCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'autostatus', autostatusLangMod);
 
 const { unlimitedChipsCommand, buyChipsCommand, addChipsCommand, checkBalanceCommand, resetChipsCommand, viewTransactionsCommand } = require('./commands/chipsystem');
 const { coinflipCommand, coinstatsCommand, coindailyCommand, coinleaderboardCommand, coinhelpCommand } = require('./commands/coinflip');
@@ -227,6 +230,7 @@ const commandAliases = {
     autotyping: ['autotyping', 'rubutawa', 'kíkọ̀', 'ideihea', 'frappeauto', 'autotippen', 'كتابة_تلقائية', '自动输入', 'ऑटोटाइपिंग', 'autoescritura', 'digitacaoauto', 'автопечать', 'آٹو_ٹائپنگ', 'অটোটাইপিং', 'digitazioneauto', 'mengetikotomatis', '自動入力', 'kuandikaotomatiki', 'otoyazma', '자동입력', 'tựđộnggõ', 'தானியங்கிதட்டச்சு'],
     autorecord: ['autorecord', 'rikodin_murya', 'gbàsílé_ohùn', 'ndekọ_olu', 'enregauto', 'autoaufnahme', 'تسجيل_تلقائي', '自动录音', 'ऑटोरिकॉर्ड', 'autograbacion', 'gravacaoauto', 'автозапись', 'آٹو_ریکارڈ', 'অটোরেকর্ড', 'regauto', 'rekam_otomatis', '自動録音', 'rekodi_otomatiki', 'otokaydet', '자동녹음', 'tựđộngghi', 'தானியங்கிபதிவு'],
     autorecordtype: ['autorecordtype', 'rikodi_rubutu', 'gbọ̀nsọ_kọ̀ọ̀rọ̀', 'ndekọ_ideihea', 'enregfrappeauto', 'autoaufnahmetippen', 'تسجيل_كتابة_تلقائي', '自动录音输入', 'ऑटोरिकॉर्डटाइप', 'autograbarescribir', 'autogravardigitar', 'автозаписьпечать', 'آٹو_ریکارڈ_ٹائپنگ', 'অটোরেকর্ডটাইপ', 'autoregistradigita', 'rekamketikotomatis', '自動録音入力', 'rekodiandikaoto', 'otokayityazma', '자동녹음입력', 'tựđộngghiâmõ', 'தானியங்கிபதிவுதட்டச்சு'],
+    autostatus: ['autostatus', 'matakin_kai', 'ìṣàfihàn', 'ọ̀kwa_ọnọdụ', 'statutauto', 'حالة_تلقائية', '自动状态', 'ऑटोस्टेटस', 'estadoauto', 'statusauto', 'автостатус', 'آٹو_اسٹیٹس', 'অটোস্ট্যাটাস', 'statoauto', 'statusotomatis', '自動ステータス', 'haliotomatiki', 'otodurum', '자동상태', 'tựđộngtin', 'தானியங்கிநிலை'],
 };
 
 function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
@@ -246,6 +250,10 @@ function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
     if (canonicalCommand === 'autorecordtype') {
         const exp = normTok(autorecordtypeLangMod?.getAutorecordtypeText?.(lang, 'cmdName'));
         return Boolean(exp && n === exp) || (n === 'autorecordtype' && (lang === 'en' || lang === 'pcm'));
+    }
+    if (canonicalCommand === 'autostatus') {
+        const exp = normTok(autostatusLangMod?.getAutostatusText?.(lang, 'cmdName'));
+        return Boolean(exp && n === exp) || (n === 'autostatus' && (lang === 'en' || lang === 'pcm'));
     }
     return true;
 }
@@ -386,14 +394,16 @@ async function handleMessages(sock, messageUpdate, printLog) {
         const isAutotypingAlias = isAutotypingCommandForActiveLang(rawFirstToken, senderId);
         const isAutorecordAlias = isAutorecordCommandForActiveLang(rawFirstToken, senderId);
         const isAutorecordtypeAlias = isAutorecordtypeCommandForActiveLang(rawFirstToken, senderId);
+        const isAutostatusAlias = isAutostatusCommandForActiveLang(rawFirstToken, senderId);
 
         const isForeignLocalizedAlias =
             !isAutoreadAlias &&
             !isAutotypingAlias &&
             !isAutorecordAlias &&
             !isAutorecordtypeAlias &&
+            !isAutostatusAlias &&
             Object.entries(commandAliases).some(([canonical, aliases]) =>
-                ['autoread', 'autotyping', 'autorecord', 'autorecordtype'].includes(canonical) &&
+                ['autoread', 'autotyping', 'autorecord', 'autorecordtype', 'autostatus'].includes(canonical) &&
                 aliases.some((a) => normTok(a) === rawFirstToken)
             );
         if (isForeignLocalizedAlias) return;
@@ -406,7 +416,9 @@ async function handleMessages(sock, messageUpdate, printLog) {
                     ? 'autorecord'
                     : isAutorecordtypeAlias
                         ? 'autorecordtype'
-                        : resolveCommand(rawFirstToken, senderId);
+                        : isAutostatusAlias
+                            ? 'autostatus'
+                            : resolveCommand(rawFirstToken, senderId);
         const args = rawText.replace(/^[^\s]*\s?/, '');
         const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
 
@@ -702,6 +714,11 @@ async function handleMessages(sock, messageUpdate, printLog) {
             case ['.tg', '.stickertelegram', '.tgsticker', '.telesticker'].some((p) => userMessage.startsWith(p)): await stickerTelegramCommand(sock, chatId, message); break;
             case userMessage === '.vv': await viewOnceCommand(sock, chatId, message); break;
             case userMessage === '.clearsession' || userMessage === '.clearsesi': await clearSessionCommand(sock, chatId, message); break;
+            case isAutostatusAlias: {
+                const split = rawText.replace(/^[^\s]+\s*/i, '').trim().split(/\s+/).filter(Boolean);
+                await autoStatusCommand(sock, chatId, message, split);
+                commandExecuted = true; break;
+            }
             case userMessage.startsWith('.autostatus'): await autoStatusCommand(sock, chatId, message, userMessage.split(' ').slice(1)); break;
             case userMessage.startsWith('.simp'): await simpCommand(sock, chatId, message); break;
             case ['metallic', 'ice', 'snow', 'impressive', 'matrix', 'light', 'neon', 'devil', 'purple', 'thunder', 'leaves', '1917', 'arena', 'hacker', 'sand', 'blackpink', 'glitch', 'fire'].some((t) => userMessage.startsWith('.' + t)):
