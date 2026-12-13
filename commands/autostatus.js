@@ -552,86 +552,48 @@ async function shouldViewStatus(sock, message, cfg) {
     }
 }
 
+async function getPosterJid(sock, key) {
+    const raw = key.participant || '';
+    const alt = key.participantAlt || key.remoteJidAlt || '';
+    let pn = [alt, raw].find((j) => String(j).endsWith('@s.whatsapp.net'));
+    if (!pn && raw.endsWith('@lid')) {
+        try { pn = await sock.signalRepository?.lidMapping?.getPNForLID(raw); } catch (e) {}
+    }
+    if (!pn) return raw;
+    return `${String(pn).split('@')[0].split(':')[0]}@s.whatsapp.net`;
+}
+
 async function likeStatus(sock, msg, cfg) {
+    const key = msg?.key;
+    const myJid = getBotJid(sock);
+    if (!cfg.enabled || !cfg.likeOn || !myJid) return;
+    if (!key?.id || !key.participant || key.fromMe) return;
     try {
-        if (!cfg.enabled || !cfg.likeOn) return;
-        const msgKey = msg?.key;
-        if (!msgKey?.id) return;
-
-        const myJid = getBotJid(sock);
-        if (!myJid) return;
-
-        const participant = msgKey.participant || msg?.participant || myJid;
-        const reactionEmoji = sanitizeEmoji(cfg.emoji);
-        const jidList = Array.from(new Set([participant, myJid].filter(Boolean)));
-
-        await sock.relayMessage(
+        const posterJid = await getPosterJid(sock, key);
+        await sock.sendMessage(
             'status@broadcast',
-            {
-                reactionMessage: {
-                    key: {
-                        remoteJid: 'status@broadcast',
-                        id: msgKey.id,
-                        participant,
-                        fromMe: false,
-                    },
-                    text: reactionEmoji,
-                },
-            },
-            {
-                messageId: msgKey.id,
-                statusJidList: jidList,
-            }
+            { react: { text: sanitizeEmoji(cfg.emoji), key } },
+            { statusJidList: [posterJid, myJid] }
         );
-    } catch (error) {
-        console.error('❌ Like error:', error.message);
+        console.log('✅ Like sent to', posterJid);
+    } catch (e) {
+        console.error('❌ Like error:', e.message);
     }
 }
 
 async function processSingleStatusMessage(sock, msg, cfg) {
-    if (!(await shouldViewStatus(sock, msg, cfg))) return;
+    const allowed = await shouldViewStatus(sock, msg, cfg);
+    console.log('📥 Status:', msg?.key, 'allowed:', allowed, 'likeOn:', cfg.likeOn);
+    if (!allowed) return;
 
-    const myJid = getBotJid(sock);
-    const participant = msg.key.participant || msg.participant || myJid;
-    const readKey = {
-        ...msg.key,
-        remoteJid: 'status@broadcast',
-        ...(participant ? { participant } : {}),
-    };
-
+    const key = { ...msg.key, participant: msg.key.participant || msg.participant };
     try {
-        await sock.readMessages([readKey]);
-
-        if (myJid && participant) {
-            try {
-                await sock.sendReceipt({
-                    key: {
-                        remoteJid: 'status@broadcast',
-                        id: msg.key.id,
-                        participant,
-                    },
-                    receipt: {
-                        userJid: sock.user.id,
-                        readTimestamp: Date.now(),
-                    },
-                });
-            } catch (receiptErr) {}
-        }
-
-        if (cfg.likeOn) {
-            await likeStatus(sock, { ...msg, key: readKey }, cfg);
-        }
-    } catch (err) {
-        if (err.message?.includes('rate-overlimit')) {
-            await new Promise((r) => setTimeout(r, 2000));
-            await sock.readMessages([readKey]);
-            if (cfg.likeOn) {
-                await likeStatus(sock, { ...msg, key: readKey }, cfg);
-            }
-        } else {
-            console.error('❌ View error:', err.message);
-        }
+        await sock.readMessages([key]);
+    } catch (e) {
+        console.error('❌ View error:', e.message);
     }
+    await new Promise((r) => setTimeout(r, 1500));
+    await likeStatus(sock, { ...msg, key }, cfg);
 }
 
 async function handleStatusUpdate(sock, status) {
