@@ -39,7 +39,6 @@ try {
 } catch (e) {}
 
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autoread.json');
-const MAX_CARD_LINE_LEN = 34;
 const RLM = '\u200F';
 
 function normalizeToken(val) {
@@ -411,13 +410,6 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null, force = false) {
     return localCfg;
 }
 
-function fitSingleLine(text, maxLen = MAX_CARD_LINE_LEN) {
-    const str = String(text || '').trim();
-    if (str.length <= maxLen) return str;
-    if (maxLen <= 1) return str.slice(0, maxLen);
-    return `${str.slice(0, maxLen - 1).trimEnd()}…`;
-}
-
 function applyRtlDirection(text, rtl = false) {
     if (!rtl || !text) return text;
     return String(text)
@@ -432,7 +424,7 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
     let fullMessage = '';
 
     for (const section of sections) {
-        const safeLines = (section.lines || []).map((line) => fitSingleLine(line));
+        const safeLines = (section.lines || []).map((line) => String(line || '').trim());
         if (styleId === 1) {
             fullMessage += `╭──◆「 *${section.title}* 」◆\n├\n`;
             for (const line of safeLines) fullMessage += `├◇ ${line}\n`;
@@ -535,6 +527,9 @@ function getCommandListSection(langCode = 'en') {
     const offCmd = getAutoreadText(langCode, 'cmdOff');
     const blueCmd = getAutoreadText(langCode, 'cmdBluetick');
     const viewedCmd = getAutoreadText(langCode, 'cmdViewed');
+    const voiceCmd = getAutoreadText(langCode, 'cmdVoicenote');
+    const playedCmd = getAutoreadText(langCode, 'cmdPlayed');
+    const unplayedCmd = getAutoreadText(langCode, 'cmdUnplayed');
     const allCmd = getAutoreadText(langCode, 'cmdAll');
     const groupsCmd = getAutoreadText(langCode, 'cmdGroups');
     const dmsCmd = getAutoreadText(langCode, 'cmdDms');
@@ -551,9 +546,12 @@ function getCommandListSection(langCode = 'en') {
     return {
         title: getAutoreadText(langCode, 'cmdsTitle'),
         lines: [
-            `• .${cmd} ${onCmd} / ${offCmd}`,
-            `• .${cmd} ${blueCmd} / ${viewedCmd}`,
-            `• .${cmd} voicenote played|unplayed`,
+            `• .${cmd} ${onCmd}`,
+            `• .${cmd} ${offCmd}`,
+            `• .${cmd} ${blueCmd}`,
+            `• .${cmd} ${viewedCmd}`,
+            `• .${cmd} ${voiceCmd} ${playedCmd}`,
+            `• .${cmd} ${voiceCmd} ${unplayedCmd}`,
             `• .${cmd} ${allCmd}`,
             `• .${cmd} ${groupsCmd}`,
             `• .${cmd} ${dmsCmd}`,
@@ -562,7 +560,8 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} +${addCmd} ${numHint}`,
             `• .${cmd} -${removeCmd} ${numHint}`,
             `• .${cmd} ${clearCmd}`,
-            `• .${cmd} ${listCmd} [${incCmd}|${excCmd}]`,
+            `• .${cmd} ${listCmd} ${incCmd}`,
+            `• .${cmd} ${listCmd} ${excCmd}`,
             `• .${cmd} ${statusCmd}`,
         ],
     };
@@ -579,8 +578,11 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
         cfg.style === 'blue_tick_only'
             ? getAutoreadText(langCode, 'blueTick')
             : getAutoreadText(langCode, 'viewed');
+    const voiceNoteHeading = getAutoreadText(langCode, 'voiceNoteLabel');
     const voiceNoteLabel =
-        cfg.voiceNoteReadType === 'unplayed' ? 'Not Played' : 'Played';
+        cfg.voiceNoteReadType === 'unplayed'
+            ? getAutoreadText(langCode, 'unplayed')
+            : getAutoreadText(langCode, 'played');
     const filterLabel =
         cfg.filterType === 'exclude'
             ? getAutoreadText(langCode, 'exclude')
@@ -596,7 +598,7 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
     const lines = [
         `⚡ ${getAutoreadText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
         `👁️ ${getAutoreadText(langCode, 'style')}: ${styleLabel}`,
-        `🎙️ Voice Note: ${voiceNoteLabel}`,
+        `🎙️ ${voiceNoteHeading}: ${voiceNoteLabel}`,
         `🌐 ${getAutoreadText(langCode, 'allChats')}: ${formatBoolWithSign(cfg.allChats, langCode)}`,
         `👥 ${getAutoreadText(langCode, 'groups')}: ${formatBoolWithSign(cfg.groups, langCode)}`,
         `💬 ${getAutoreadText(langCode, 'dms')}: ${formatBoolWithSign(cfg.dms, langCode)}`,
@@ -1000,19 +1002,18 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     }
 
     if (first === 'voicenote' || first === 'ptt' || first === 'audio') {
-        const nextType =
-            ['unplayed', 'notplayed', 'not_played', 'off', 'false', 'unread'].includes(
-                normalizeToken(second)
-            )
-                ? 'unplayed'
-                : 'played';
+        const nextType = second === 'unplayed' ? 'unplayed' : 'played';
+        const displayValue =
+            nextType === 'unplayed'
+                ? getAutoreadText(langCode, 'unplayed')
+                : getAutoreadText(langCode, 'played');
         if (current.voiceNoteReadType === nextType) {
             await sock.sendMessage(
                 chatId,
                 {
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadySetTitle'),
-                        `*${nextType === 'unplayed' ? 'Not Played' : 'Played'}*`,
+                        `*${displayValue}*`,
                         `.${cmd} ${statusCmd}`,
                         langCode
                     ),
