@@ -595,10 +595,9 @@ async function startAlternatingSession(sock, chatId, message = null) {
     }
 
     const durSec = VALID_DURATIONS.includes(cfg.duration) ? cfg.duration : DEFAULT_DURATION;
-    const isShortFiveSec = durSec === 5;
-    const stepMs = isShortFiveSec ? SHORT_FIVE_STEP_MS : SWITCH_INTERVAL_MS;
-    const maxSwitches = isShortFiveSec ? 1 : Math.max(1, Math.floor((durSec * 1000) / SWITCH_INTERVAL_MS));
-    let switchesDone = 0;
+    const stepMs = durSec === 5 ? SHORT_FIVE_STEP_MS : SWITCH_INTERVAL_MS;
+    const totalMs = durSec * 1000;
+    const endAt = Date.now() + totalMs;
     let isRecording = true;
 
     const session = { chatId, targets, startTime: Date.now(), infinite: false, timerId: null };
@@ -611,7 +610,18 @@ async function startAlternatingSession(sock, chatId, message = null) {
     await delay(200);
     await sendPresenceToTargets(sock, targets, 'recording');
 
+    const finishSession = async () => {
+        stopAlternatingSession(chatId, true, sock);
+        await sendPresenceToTargets(sock, targets, 'paused');
+    };
+
     const scheduleNext = () => {
+        const remainingMs = endAt - Date.now();
+        if (remainingMs <= 0) {
+            finishSession().catch(() => {});
+            return;
+        }
+        const waitMs = Math.min(stepMs, remainingMs);
         session.timerId = setTimeout(async () => {
             try {
                 const live = readAutorecordtypeConfig();
@@ -619,26 +629,21 @@ async function startAlternatingSession(sock, chatId, message = null) {
                     stopAlternatingSession(chatId, true, sock);
                     return;
                 }
-                switchesDone++;
-                if (switchesDone > maxSwitches) {
-                    stopAlternatingSession(chatId, true, sock);
-                    await sendPresenceToTargets(sock, targets, 'paused');
+                if (Date.now() >= endAt) {
+                    await finishSession();
                     return;
                 }
                 isRecording = !isRecording;
                 await sendPresenceToTargets(sock, targets, isRecording ? 'recording' : 'composing');
-                if (switchesDone === maxSwitches) {
-                    session.timerId = setTimeout(async () => {
-                        stopAlternatingSession(chatId, true, sock);
-                        await sendPresenceToTargets(sock, targets, 'paused');
-                    }, stepMs);
+                if (endAt - Date.now() <= 0) {
+                    await finishSession();
                     return;
                 }
                 scheduleNext();
             } catch (e) {
                 stopAlternatingSession(chatId, true, sock);
             }
-        }, stepMs);
+        }, waitMs);
     };
 
     scheduleNext();
