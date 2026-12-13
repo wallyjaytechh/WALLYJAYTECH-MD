@@ -25,6 +25,7 @@ let botSettings = {};
 try { botSettings = require('../settings'); } catch (e) {}
 
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autotyping.json');
+const AUTORECORDTYPE_CONFIG_PATH = path.join(__dirname, '..', 'data', 'autorecordtype.json');
 const VALID_DURATIONS = [5, 10, 20, 30];
 const DEFAULT_DURATION = 5;
 const RLM = '\u200F';
@@ -47,6 +48,20 @@ const DEFAULT_CONFIG = {
     includeNumbers: [],
     excludeNumbers: [],
 };
+
+function disarmAutorecordtypeDisk() {
+    try {
+        if (fs.existsSync(AUTORECORDTYPE_CONFIG_PATH)) {
+            const currentArt = JSON.parse(fs.readFileSync(AUTORECORDTYPE_CONFIG_PATH, 'utf8'));
+            if (currentArt && currentArt.enabled) {
+                fs.writeFileSync(
+                    AUTORECORDTYPE_CONFIG_PATH,
+                    JSON.stringify({ ...currentArt, enabled: false }, null, 2)
+                );
+            }
+        }
+    } catch (e) {}
+}
 
 function normalizeToken(val) {
     return String(val || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
@@ -165,7 +180,7 @@ async function resolveTargetUserId(userIdOverride = null) {
     return null;
 }
 
-async function pushAutotypingToSupabase(normalized, userIdOverride = null) {
+async function pushAutotypingToSupabase(normalized, userIdOverride = null, disarmMaster = false) {
     const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
     const userId = await resolveTargetUserId(userIdOverride);
     if (!supabaseUrl || !supabaseKey || !userId) return;
@@ -179,6 +194,15 @@ async function pushAutotypingToSupabase(normalized, userIdOverride = null) {
         const count = activeInfiniteTypingSessions.size;
         const nextControls = {
             ...existingControls,
+            ...(disarmMaster
+                ? {
+                      autorecordtype: false,
+                      autorecordtypeConfig: {
+                          ...(existingControls.autorecordtypeConfig || {}),
+                          enabled: false,
+                      },
+                  }
+                : {}),
             autotyping: normalized.enabled, autotypingMode: normalized.mode, autotypingDuration: normalized.duration,
             autotypingInfinite: normalized.infinite, autotypingIncludeMode: normalized.includeMode,
             autotypingNumberList: normalized.numberList, autotypingActiveSessions: count,
@@ -193,7 +217,7 @@ async function pushAutotypingToSupabase(normalized, userIdOverride = null) {
 }
 
 async function syncSessionCountToSupabase(userIdOverride = null) {
-    await pushAutotypingToSupabase(readAutotypingConfig(), userIdOverride);
+    await pushAutotypingToSupabase(readAutotypingConfig(), userIdOverride, false);
 }
 
 function writeConfigDiskOnly(normalized) {
@@ -207,8 +231,9 @@ function writeConfigDiskOnly(normalized) {
 function saveAutotypingConfig(nextConfig, userIdOverride = null) {
     const normalized = normalizeAutotypingConfig(nextConfig);
     writeConfigDiskOnly(normalized);
+    disarmAutorecordtypeDisk();
     if (!normalized.enabled || !normalized.infinite) stopAllInfiniteTyping(true, activeSockRef);
-    pushAutotypingToSupabase(normalized, userIdOverride).catch(() => {});
+    pushAutotypingToSupabase(normalized, userIdOverride, true).catch(() => {});
     return normalized;
 }
 
@@ -849,7 +874,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
         }
         const removeSet = new Set(foundNums);
         const updated = saveAutotypingConfig({ ...current, [listKey]: currentArr.filter((n) => !removeSet.has(n)) }, uid);
-        const suffix = missingNums.length ? `\n${formatAlreadyCard(getAutotypingText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutotypingText(langCode, 'nothingToRemoveTip'), langCode)}` : '';
+        const suffix = missingNums.length ? `\n${formatAlreadyCard(getAutotypingText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordText(langCode, 'nothingToRemoveTip'), langCode)}` : '';
         await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, target, langCode)}${suffix}` }, { quoted: message });
         return;
     }
