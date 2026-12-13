@@ -1,56 +1,23 @@
-//════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════//
-//                                                                                                                                                                                        //
-//                                                             𝐖𝐀𝐋𝐋𝐘𝐉𝐀𝐘𝐓𝐄𝐂𝐇-𝐌𝐃 𝐁𝐎𝐓                                                                                                     //
-//                                                                                                                                                                                        //
-//                                                                  𝐕 : 1.0.0                                                                                                             //
-//                                                                                                                                                                                        //
-//                                                                                                                                                                                        //
-//                ██╗    ██╗ █████╗ ██╗     ██╗  ██╗   ██╗   ██╗ █████╗ ██╗   ██╗████████╗███████╗ ██████╗██╗  ██╗      ███╗   ███╗██████╗                                 //
-//                ██║    ██║██╔══██╗██║     ██║  ╚██╗ ██╔╝   ██║██╔══██╗╚██╗ ██╔╝╚══██╔══╝██╔════╝██╔════╝██║  ██║      ████╗ ████║██╔══██╗                              //
-//                ██║ █╗ ██║███████║██║     ██║   ╚████╔╝    ██║███████║ ╚████╔╝    ██║   █████╗  ██║     ███████║█████╗██╔████╔██║██║  ██║                               //
-//                ██║███╗██║██╔══██║██║     ██║    ╚██╔╝██   ██║██╔══██║  ╚██╔╝     ██║   ██╔══╝  ██║     ██╔══██║╚════╝██║╚██╔╝██║██║  ██║                               //
-//                ╚███╔███╔╝██║  ██║███████╗███████╗██║ ╚█████╔╝██║  ██║   ██║      ██║   ███████╗╚██████╗██║  ██║      ██║ ╚═╝ ██║██████╔╝                              //
-//                 ╚══╝╚══╝ ╚═╝  ╚═╝╚══════╝╚══════╝╚═╝  ╚════╝ ╚═╝  ╚═╝   ╚═╝      ╚═╝   ╚══════╝ ╚═════╝╚═╝  ╚═╝      ╚═╝     ╚═╝╚═════╝                                 //
-//                                                                                                                                                                                        //
-//                                                                 𝐂𝐎𝐏𝐘𝐑𝐈𝐆𝐇𝐓 2025                                                                                                        //
-//                                                                                                                                                                                        //
-//                                                                                                                                                                                        //
-//════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════//
-//* 
-//  * project_name : WALLYJAYTECH-MD
-//  * author : wallyjaytech
-//  * youtube : https://www.youtube.com/wallyjaytechy
-//  * description : WALLYJAYTECH-MD ,A Multi-Device whatsapp user bot.
-//*
-//*
-//re-upload? recode? copy code? give credit to wallyjaytech 2025:)
-//Instagram: wallyjaytech
-//Telegram: t.me/wallyjaytech
-//GitHub: wallyjaytechh
-//WhatsApp: +2348144317152
-//want more free bot scripts? subscribe to my youtube channel: https://youtube.com/@wallyjaytechy
-//   * Created By Github: wallyjaytechh.
-//   * Credit To ally jay tech
-//   * © 2025 WALLYJAYTECH-MD.
-// ⛥┌┤
-// */
-/**
- * WALLYJAYTECH-MD - A WhatsApp Bot
- * Autorecordtype Command - Turn on both autotyping AND autorecord with one command
- * Alternates every 5 seconds for BOTH infinite and timed modes
- * Professional Version with Include/Exclude system
- * FINAL FIX: 
- * - Recording shows first, then typing alternates
- * - Continuous alternating for full duration
- * - All changes sync to autotyping and autorecord
- */
-
 const fs = require('fs');
 const path = require('path');
 const isOwnerOrSudo = require('../lib/isOwner');
+const infinitePresence = require('../lib/infinitePresence');
 
-const configPath = path.join(__dirname, '..', 'data', 'autorecordtype.json');
-const activeSessions = new Map();
+let langManager = null;
+try { langManager = require('../language/manager'); } catch (e) {}
+
+const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autorecordtype.json');
+const TYPING_PATH = path.join(__dirname, '..', 'data', 'autotyping.json');
+const RECORD_PATH = path.join(__dirname, '..', 'data', 'autorecord.json');
+
+const VALID_MODES = ['all', 'dms', 'groups'];
+const VALID_DURATIONS = [5, 10, 20, 30];
+const DEFAULT_DURATION = 5;
+const SWITCH_INTERVAL_MS = 5000;
+
+const activeRecordTypeSessions = new Map();
+let activeSockRef = null;
+let activeUserId = process.env.USER_ID || null;
 
 const channelInfo = {
     contextInfo: {
@@ -64,9 +31,7 @@ const channelInfo = {
     }
 };
 
-const DEFAULT_DURATION = 60;
-
-const defaultConfig = {
+const DEFAULT_CONFIG = {
     enabled: false,
     mode: 'all',
     duration: DEFAULT_DURATION,
@@ -75,302 +40,481 @@ const defaultConfig = {
     numberList: []
 };
 
-// Auto-create data files
-const dataDir = path.join(__dirname, '..', 'data');
-if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-const defaultConfigs = {
-    'autorecordtype.json': {
-        enabled: false,
-        mode: 'all',
-        duration: DEFAULT_DURATION,
-        infinite: false,
-        includeMode: false,
-        numberList: []
-    },
-    'autotyping.json': {
-        enabled: false,
-        mode: 'all',
-        duration: DEFAULT_DURATION,
-        infinite: false,
-        includeMode: false,
-        numberList: []
-    },
-    'autorecord.json': {
-        enabled: false,
-        mode: 'all',
-        duration: DEFAULT_DURATION,
-        infinite: false,
-        includeMode: false,
-        numberList: []
-    }
-};
-
-for (const [file, content] of Object.entries(defaultConfigs)) {
-    const filePath = path.join(dataDir, file);
-    if (!fs.existsSync(filePath)) {
-        fs.writeFileSync(filePath, JSON.stringify(content, null, 2));
-        console.log(`📁 Created: ${file}`);
-    }
+function normalizeDigits(val) {
+    return String(val || '').replace(/\D/g, '');
 }
 
-// ═══════════════════════════════════════
-// CONFIGURATION
-// ═══════════════════════════════════════
+function cleanNumberArray(arr) {
+    if (!Array.isArray(arr)) return [];
+    return Array.from(new Set(arr.map((n) => normalizeDigits(n)).filter((n) => n.length >= 7)));
+}
 
-function initConfig() {
+function normalizeConfig(raw = {}, fallbackEnabled = false) {
+    const mode = VALID_MODES.includes(raw.mode) ? raw.mode : 'all';
+    const parsedDur = parseInt(raw.duration, 10);
+    const duration = VALID_DURATIONS.includes(parsedDur) ? parsedDur : DEFAULT_DURATION;
+    const infinite = Boolean(raw.infinite);
+    const includeMode = Boolean(raw.includeMode);
+    const numberList = cleanNumberArray(raw.numberList);
+    const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : Boolean(fallbackEnabled);
+
+    return {
+        enabled,
+        mode,
+        duration,
+        infinite,
+        includeMode,
+        numberList,
+    };
+}
+
+function areConfigsEqual(a, b) {
+    if (!a || !b) return false;
+    if (Boolean(a.enabled) !== Boolean(b.enabled)) return false;
+    if ((a.mode || 'all') !== (b.mode || 'all')) return false;
+    if ((Number(a.duration) || DEFAULT_DURATION) !== (Number(b.duration) || DEFAULT_DURATION)) return false;
+    if (Boolean(a.infinite) !== Boolean(b.infinite)) return false;
+    if (Boolean(a.includeMode) !== Boolean(b.includeMode)) return false;
+    const listA = cleanNumberArray(a.numberList);
+    const listB = cleanNumberArray(b.numberList);
+    if (listA.length !== listB.length) return false;
+    for (let i = 0; i < listA.length; i++) {
+        if (listA[i] !== listB[i]) return false;
+    }
+    return true;
+}
+
+function readJsonConfig(filePath, fallbackEnabled = false) {
     try {
-        const configHash = JSON.stringify(defaultConfig);
-        if (!fs.existsSync(configPath)) {
-            fs.writeFileSync(configPath, JSON.stringify({ ...defaultConfig, _hash: configHash }, null, 2));
+        if (fs.existsSync(filePath)) {
+            const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+            return normalizeConfig(parsed, fallbackEnabled);
         }
-        const config = JSON.parse(fs.readFileSync(configPath));
-        let needsUpdate = false;
-        for (const [key, value] of Object.entries(defaultConfig)) {
-            if (config[key] === undefined) { config[key] = value; needsUpdate = true; }
-        }
-        if (config._hash !== configHash) needsUpdate = true;
-        if (needsUpdate) {
-            config._hash = configHash;
-            fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-            console.log('📝 Autorecordtype config migrated');
-        }
-        return config;
-    } catch (error) { 
-        console.error('❌ Error reading config:', error);
-        return { ...defaultConfig }; 
-    }
+    } catch (e) {}
+    return normalizeConfig(DEFAULT_CONFIG, fallbackEnabled);
 }
 
-// ═══════════════════════════════════════
-// UTILITY FUNCTIONS
-// ═══════════════════════════════════════
-
-function extractPhoneNumber(jid) {
-    if (!jid) return null;
-    if (jid.endsWith('@lid')) return null;
-    let phone = jid.split('@')[0];
-    if (phone.includes(':')) phone = phone.split(':')[0];
-    phone = phone.replace(/[^0-9]/g, '');
-    return phone.length > 0 ? phone : null;
-}
-
-function isNumberInList(message) {
-    const config = initConfig();
-    if (!config.numberList || config.numberList.length === 0) return null;
-
-    const chatId = message.key.remoteJid;
-    const isGroup = chatId.endsWith('@g.us');
-    let senderJid = isGroup ? (message.key.participant || message.participant) : chatId;
-    if (!senderJid) return null;
-    
-    let phone = null;
-    if (senderJid.endsWith('@lid')) {
-        const remoteJidAlt = message.key.remoteJidAlt;
-        const participantAlt = message.key.participantAlt;
-        if (remoteJidAlt?.includes('@s.whatsapp.net')) {
-            phone = extractPhoneNumber(remoteJidAlt);
-        } else if (participantAlt?.includes('@s.whatsapp.net')) {
-            phone = extractPhoneNumber(participantAlt);
-        }
-    } else {
-        phone = extractPhoneNumber(senderJid);
-    }
-    
-    if (!phone || phone.length < 7) return null;
-    const found = config.numberList.some(num => {
-        const normalizedNum = num.replace(/[^0-9]/g, '');
-        return phone === normalizedNum || phone.endsWith(normalizedNum) || normalizedNum.endsWith(phone);
-    });
-    return config.includeMode ? found : !found;
-}
-
-function stopAlternatingSession(chatId) {
-    const s = activeSessions.get(chatId);
-    if (s?.intervalId) { clearInterval(s.intervalId); activeSessions.delete(chatId); return true; }
-    return false;
-}
-
-function stopAllAlternatingSessions() {
-    let c = 0;
-    for (const [id, s] of activeSessions.entries()) { clearInterval(s.intervalId); activeSessions.delete(id); c++; }
-    return c;
-}
-
-// ✅ Professional: Recording first, continuous alternating for full duration
-async function startAlternatingSession(sock, chatId, duration, infinite) {
-    stopAlternatingSession(chatId);
+function writeJsonConfig(filePath, normalized) {
     try {
-        await sock.presenceSubscribe(chatId);
-        await delay(200);
-        await sock.sendPresenceUpdate('available', chatId);
-        await delay(300);
-        
-        // Start with RECORDING first
-        let isRecording = true;
-        let loopsDone = 0;
-        const switchMs = 5000; // 5 seconds between switches
-        const maxLoops = infinite ? Infinity : Math.floor((duration * 1000) / switchMs);
-        
-        await sock.sendPresenceUpdate('recording', chatId);
-        console.log(`🎙️ Autorecordtype started: RECORDING in ${chatId} (0/${maxLoops === Infinity ? '∞' : maxLoops})`);
-        
-        const session = { 
-            chatId, 
-            startTime: Date.now(), 
-            refreshCount: 0, 
-            isRecording: true,
-            isRunning: true,
-            loopsDone: 0,
-            maxLoops: maxLoops
+        const dir = path.dirname(filePath);
+        if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(filePath, JSON.stringify(normalized, null, 2));
+    } catch (e) {}
+}
+
+function readAutorecordtypeConfig() {
+    const artCfg = readJsonConfig(CONFIG_PATH, false);
+    const typingCfg = readJsonConfig(TYPING_PATH, false);
+    const recordCfg = readJsonConfig(RECORD_PATH, false);
+
+    // Auto-disarm if autorecordtype is ON but autotyping or autorecord diverged
+    if (
+        artCfg.enabled &&
+        (!typingCfg.enabled ||
+            !recordCfg.enabled ||
+            !areConfigsEqual(artCfg, typingCfg) ||
+            !areConfigsEqual(artCfg, recordCfg))
+    ) {
+        const disarmed = { ...artCfg, enabled: false };
+        writeJsonConfig(CONFIG_PATH, disarmed);
+        return disarmed;
+    }
+
+    return artCfg;
+}
+
+function getSupabaseCredentials() {
+    const url = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
+    const key = (
+        process.env.SUPABASE_SERVICE_KEY ||
+        process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.SUPABASE_ANON_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+        ''
+    ).trim();
+    return { url, key };
+}
+
+async function resolveTargetUserId(userIdOverride = null) {
+    if (userIdOverride) { activeUserId = userIdOverride; return userIdOverride; }
+    if (activeSockRef?.slotMeta?.userId) { activeUserId = activeSockRef.slotMeta.userId; return activeSockRef.slotMeta.userId; }
+    if (process.env.USER_ID) { activeUserId = process.env.USER_ID; return process.env.USER_ID; }
+    if (activeUserId) return activeUserId;
+    if (langManager && typeof langManager.resolveTargetUserId === 'function') {
+        const found = await langManager.resolveTargetUserId().catch(() => null);
+        if (found) { activeUserId = found; return found; }
+    }
+    return null;
+}
+
+async function pushMasterConfigToSupabase(normalized, userIdOverride = null) {
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
+    const userId = await resolveTargetUserId(userIdOverride);
+    if (!supabaseUrl || !supabaseKey || !userId) return;
+    try {
+        const getRes = await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+            { headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` } }
+        );
+        if (!getRes.ok) return;
+        const rows = await getRes.json();
+        const existingControls =
+            rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
+                ? rows[0].bot_controls
+                : {};
+
+        const count = activeRecordTypeSessions.size;
+        const subEnabled = Boolean(normalized.enabled);
+        const subPayload = {
+            ...normalized,
+            enabled: subEnabled,
+            activeSessions: subEnabled ? count : 0,
         };
-        
-        session.intervalId = setInterval(async () => {
+
+        const nextControls = {
+            ...existingControls,
+            autorecordtype: normalized.enabled,
+            autorecordtypeMode: normalized.mode,
+            autorecordtypeDuration: normalized.duration,
+            autorecordtypeInfinite: normalized.infinite,
+            autorecordtypeIncludeMode: normalized.includeMode,
+            autorecordtypeNumberList: normalized.numberList,
+            autorecordtypeActiveSessions: count,
+            autorecordtypeConfig: { ...normalized, activeSessions: count },
+
+            autotyping: subEnabled,
+            autotypingMode: normalized.mode,
+            autotypingDuration: normalized.duration,
+            autotypingInfinite: normalized.infinite,
+            autotypingIncludeMode: normalized.includeMode,
+            autotypingNumberList: normalized.numberList,
+            autotypingActiveSessions: subEnabled ? count : 0,
+            autotypingConfig: subPayload,
+
+            autorecord: subEnabled,
+            autorecordMode: normalized.mode,
+            autorecordDuration: normalized.duration,
+            autorecordInfinite: normalized.infinite,
+            autorecordIncludeMode: normalized.includeMode,
+            autorecordNumberList: normalized.numberList,
+            autorecordActiveSessions: subEnabled ? count : 0,
+            autorecordConfig: subPayload,
+        };
+
+        await fetch(`${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`, {
+            method: 'PATCH',
+            headers: {
+                'Content-Type': 'application/json',
+                apikey: supabaseKey,
+                Authorization: `Bearer ${supabaseKey}`,
+            },
+            body: JSON.stringify({ bot_controls: nextControls }),
+        });
+    } catch (e) {
+        console.error('autorecordtype push error:', e.message);
+    }
+}
+
+async function syncSessionCountToSupabase(userIdOverride = null) {
+    await pushMasterConfigToSupabase(readAutorecordtypeConfig(), userIdOverride);
+}
+
+function saveAutorecordtypeConfig(nextConfig, userIdOverride = null) {
+    const normalized = normalizeConfig(nextConfig, false);
+    const subCfg = {
+        ...normalized,
+        enabled: Boolean(normalized.enabled),
+    };
+
+    writeJsonConfig(CONFIG_PATH, normalized);
+    writeJsonConfig(TYPING_PATH, subCfg);
+    writeJsonConfig(RECORD_PATH, subCfg);
+
+    if (!normalized.enabled) {
+        stopAllAlternatingSessions(true, activeSockRef);
+    }
+
+    pushMasterConfigToSupabase(normalized, userIdOverride).catch(() => {});
+    return normalized;
+}
+
+let lastRemoteSyncAt = 0;
+const REMOTE_SYNC_INTERVAL_MS = 3000;
+
+function extractRemoteSubConfig(controls = {}, prefix) {
+    const cfgObj = controls[`${prefix}Config`] || {};
+    return normalizeConfig(
+        {
+            ...DEFAULT_CONFIG,
+            ...cfgObj,
+            ...(controls[`${prefix}Mode`] ? { mode: controls[`${prefix}Mode`] } : {}),
+            ...(controls[`${prefix}Duration`] !== undefined ? { duration: controls[`${prefix}Duration`] } : {}),
+            ...(controls[`${prefix}Infinite`] !== undefined ? { infinite: controls[`${prefix}Infinite`] } : {}),
+            ...(controls[`${prefix}IncludeMode`] !== undefined ? { includeMode: controls[`${prefix}IncludeMode`] } : {}),
+            ...(Array.isArray(controls[`${prefix}NumberList`]) ? { numberList: controls[`${prefix}NumberList`] } : {}),
+        },
+        controls[prefix]
+    );
+}
+
+async function syncAutorecordtypeFromSupabaseIfAvailable(sock = null, force = false) {
+    if (sock) activeSockRef = sock;
+    if (sock?.slotMeta?.userId) activeUserId = sock.slotMeta.userId;
+
+    const localCfg = readAutorecordtypeConfig();
+    const now = Date.now();
+    if (!force && now - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) {
+        if (!localCfg.enabled) stopAllAlternatingSessions(true, sock || activeSockRef);
+        return localCfg;
+    }
+    lastRemoteSyncAt = now;
+
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
+    const userId = await resolveTargetUserId(sock?.slotMeta?.userId || null);
+    if (!supabaseUrl || !supabaseKey || !userId) {
+        if (!localCfg.enabled) stopAllAlternatingSessions(true, sock || activeSockRef);
+        return localCfg;
+    }
+
+    try {
+        const res = await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+            { headers: { apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` } }
+        );
+        if (!res.ok) return localCfg;
+        const rows = await res.json();
+        const remoteControls = rows?.[0]?.bot_controls;
+        if (!remoteControls || typeof remoteControls !== 'object') return localCfg;
+
+        const remoteArt = extractRemoteSubConfig(remoteControls, 'autorecordtype');
+        const remoteTyping = extractRemoteSubConfig(remoteControls, 'autotyping');
+        const remoteRecord = extractRemoteSubConfig(remoteControls, 'autorecord');
+
+        const stillSynced =
+            remoteArt.enabled &&
+            remoteTyping.enabled &&
+            remoteRecord.enabled &&
+            areConfigsEqual(remoteArt, remoteTyping) &&
+            areConfigsEqual(remoteArt, remoteRecord);
+
+        const resolvedRemote = {
+            ...remoteArt,
+            enabled: stillSynced,
+        };
+
+        writeJsonConfig(CONFIG_PATH, resolvedRemote);
+        if (stillSynced) {
+            writeJsonConfig(TYPING_PATH, resolvedRemote);
+            writeJsonConfig(RECORD_PATH, resolvedRemote);
+        } else if (Boolean(remoteControls.autorecordtype)) {
+            await pushMasterConfigToSupabase(resolvedRemote, userId).catch(() => {});
+        }
+
+        if (!resolvedRemote.enabled) {
+            stopAllAlternatingSessions(true, sock || activeSockRef);
+        }
+        return resolvedRemote;
+    } catch (e) {
+        console.error('autorecordtype sync error:', e.message);
+    }
+
+    if (!localCfg.enabled) stopAllAlternatingSessions(true, sock || activeSockRef);
+    return localCfg;
+}
+
+async function resolveTargetChatJid(sock, chatId, message) {
+    const target = String(chatId || '').trim();
+    if (!target || target.endsWith('@g.us')) return target;
+    if (message?.key?.remoteJidAlt && String(message.key.remoteJidAlt).endsWith('@s.whatsapp.net')) {
+        return String(message.key.remoteJidAlt).trim();
+    }
+    if (target.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
+        try {
+            const pn = await sock.signalRepository.lidMapping.getPNForLID(target);
+            const digits = normalizeDigits(String(pn || '').split('@')[0].split(':')[0]);
+            if (digits.length >= 7) return `${digits}@s.whatsapp.net`;
+        } catch (e) {}
+    }
+    return target;
+}
+
+function getPresenceTargets(targetChatId, message) {
+    const set = new Set();
+    if (targetChatId) set.add(String(targetChatId).trim());
+    const rawRemote = message?.key?.remoteJid;
+    if (rawRemote && rawRemote !== 'status@broadcast' && !String(rawRemote).endsWith('@g.us')) {
+        set.add(String(rawRemote).trim());
+    }
+    return Array.from(set);
+}
+
+async function sendPresenceToTargets(sock, jids, state) {
+    const activeSock = sock || activeSockRef;
+    if (!activeSock || typeof activeSock.sendPresenceUpdate !== 'function') return;
+    for (const jid of jids) {
+        try { await activeSock.presenceSubscribe?.(jid); } catch (e) {}
+        try { await activeSock.sendPresenceUpdate('available', jid); } catch (e) {}
+        try { await activeSock.sendPresenceUpdate(state, jid); } catch (e) {}
+    }
+}
+
+function stopAlternatingSession(chatId, force = false, sock = null) {
+    if (!force) return false;
+    const session = activeRecordTypeSessions.get(chatId);
+    if (session?.timerId) clearTimeout(session.timerId);
+    activeRecordTypeSessions.delete(chatId);
+    infinitePresence.stopMode(chatId, 'recording', sock || activeSockRef);
+    infinitePresence.stopMode(chatId, 'composing', sock || activeSockRef);
+    syncSessionCountToSupabase().catch(() => {});
+    return Boolean(session);
+}
+
+function stopAllAlternatingSessions(force = false, sock = null) {
+    if (!force) return 0;
+    let count = 0;
+    for (const [chatId, session] of Array.from(activeRecordTypeSessions.entries())) {
+        if (session?.timerId) clearTimeout(session.timerId);
+        activeRecordTypeSessions.delete(chatId);
+        count++;
+    }
+    infinitePresence.stopAllForMode('recording', sock || activeSockRef);
+    infinitePresence.stopAllForMode('composing', sock || activeSockRef);
+    if (count > 0) syncSessionCountToSupabase().catch(() => {});
+    return count;
+}
+
+async function startAlternatingSession(sock, chatId, duration, infinite, message = null) {
+    if (sock) activeSockRef = sock;
+    const cfg = readAutorecordtypeConfig();
+    if (!cfg.enabled) {
+        stopAllAlternatingSessions(true, sock);
+        return false;
+    }
+
+    stopAlternatingSession(chatId, true, sock);
+    const targets = getPresenceTargets(chatId, message);
+    if (!targets.length) return false;
+
+    const isInfinite = Boolean(infinite);
+    if (isInfinite) {
+        const checkActive = () => {
+            const live = readAutorecordtypeConfig();
+            return Boolean(live.enabled && live.infinite);
+        };
+        activeRecordTypeSessions.set(chatId, { chatId, targets, startTime: Date.now(), infinite: true });
+        await infinitePresence.startMode(sock || activeSockRef, chatId, targets, 'recording', checkActive);
+        await infinitePresence.startMode(sock || activeSockRef, chatId, targets, 'composing', checkActive);
+        await syncSessionCountToSupabase(sock?.slotMeta?.userId || null).catch(() => {});
+        return true;
+    }
+
+    // Timed mode: start with RECORDING first, alternate every 5 seconds for full duration
+    const durSec = VALID_DURATIONS.includes(Number(duration)) ? Number(duration) : DEFAULT_DURATION;
+    const maxSwitches = Math.max(1, Math.floor((durSec * 1000) / SWITCH_INTERVAL_MS));
+    let switchesDone = 0;
+    let isRecording = true;
+
+    const session = {
+        chatId,
+        targets,
+        startTime: Date.now(),
+        infinite: false,
+        timerId: null,
+    };
+    activeRecordTypeSessions.set(chatId, session);
+    await syncSessionCountToSupabase(sock?.slotMeta?.userId || null).catch(() => {});
+
+    await sendPresenceToTargets(sock || activeSockRef, targets, 'recording');
+
+    const scheduleNext = () => {
+        session.timerId = setTimeout(async () => {
             try {
-                loopsDone++;
-                if (!infinite && loopsDone >= maxLoops) {
-                    await sock.sendPresenceUpdate('paused', chatId);
-                    console.log(`⏹️ Autorecordtype finished in ${chatId} after ${loopsDone} loops`);
-                    session.isRunning = false;
-                    stopAlternatingSession(chatId);
+                const live = readAutorecordtypeConfig();
+                if (!live.enabled || live.infinite) {
+                    stopAlternatingSession(chatId, true, sock);
                     return;
                 }
-                
-                // Alternate between recording and typing
-                isRecording = !isRecording;
-                if (isRecording) {
-                    await sock.sendPresenceUpdate('recording', chatId);
-                    console.log(`🎙️ Autorecordtype: RECORDING in ${chatId} (${loopsDone}/${maxLoops === Infinity ? '∞' : maxLoops})`);
-                } else {
-                    await sock.sendPresenceUpdate('composing', chatId);
-                    console.log(`⌨️ Autorecordtype: TYPING in ${chatId} (${loopsDone}/${maxLoops === Infinity ? '∞' : maxLoops})`);
+                switchesDone++;
+                if (switchesDone >= maxSwitches) {
+                    stopAlternatingSession(chatId, true, sock);
+                    for (const jid of targets) {
+                        try { await (sock || activeSockRef)?.sendPresenceUpdate?.('paused', jid); } catch (e) {}
+                    }
+                    return;
                 }
-                session.refreshCount++;
-                session.loopsDone = loopsDone;
+                isRecording = !isRecording;
+                await sendPresenceToTargets(sock || activeSockRef, targets, isRecording ? 'recording' : 'composing');
+                scheduleNext();
             } catch (e) {
-                console.error(`❌ Autorecordtype error in ${chatId}:`, e.message);
-                session.isRunning = false;
-                stopAlternatingSession(chatId);
+                stopAlternatingSession(chatId, true, sock);
             }
-        }, switchMs);
-        
-        activeSessions.set(chatId, session);
-        return true;
-    } catch (e) { 
-        console.error(`❌ Failed to start alternating session in ${chatId}:`, e.message);
-        return false; 
+        }, SWITCH_INTERVAL_MS);
+    };
+
+    scheduleNext();
+    return true;
+}
+
+function matchesChatTarget(remoteJid, cfg) {
+    const mode = cfg.mode || 'all';
+    if (mode === 'all') return true;
+    const isGroup = String(remoteJid || '').endsWith('@g.us');
+    return mode === 'groups' ? isGroup : !isGroup;
+}
+
+function numberMatchesList(senderNumber, list) {
+    if (!senderNumber || !Array.isArray(list) || list.length === 0) return false;
+    return list.some((entry) => entry === senderNumber || senderNumber.endsWith(entry) || entry.endsWith(senderNumber));
+}
+
+function matchesFilter(senderNumber, cfg) {
+    const nums = cleanNumberArray(cfg.numberList);
+    if (!nums.length) return true;
+    const matched = numberMatchesList(senderNumber, nums);
+    return cfg.includeMode ? matched : !matched;
+}
+
+function isAutorecordtypeEnabled() {
+    try {
+        return Boolean(readAutorecordtypeConfig().enabled);
+    } catch (e) {
+        return false;
     }
 }
 
-// ✅ Enable BOTH autotyping and autorecord with full config sync
-async function enableIndividualHandlers() {
-    console.log(`🔍 DEBUG: Enabling individual handlers...`);
-    
-    const config = initConfig();
-    
-    const typingPath = path.join(__dirname, '..', 'data', 'autotyping.json');
-    if (fs.existsSync(typingPath)) {
-        let c = JSON.parse(fs.readFileSync(typingPath));
-        c.enabled = true;
-        c.mode = config.mode;
-        c.duration = config.duration;
-        c.infinite = config.infinite;
-        c.includeMode = config.includeMode;
-        c.numberList = config.numberList;
-        fs.writeFileSync(typingPath, JSON.stringify(c, null, 2));
-        console.log(`✅ Enabled & Synced: autotyping.json`);
-    } else {
-        const defaultTyping = { 
-            enabled: true, 
-            mode: config.mode, 
-            duration: config.duration, 
-            infinite: config.infinite, 
-            includeMode: config.includeMode, 
-            numberList: config.numberList 
-        };
-        fs.writeFileSync(typingPath, JSON.stringify(defaultTyping, null, 2));
-        console.log(`✅ Created, enabled & synced: autotyping.json`);
-    }
-
-    const recordPath = path.join(__dirname, '..', 'data', 'autorecord.json');
-    if (fs.existsSync(recordPath)) {
-        let c = JSON.parse(fs.readFileSync(recordPath));
-        c.enabled = true;
-        c.mode = config.mode;
-        c.duration = config.duration;
-        c.infinite = config.infinite;
-        c.includeMode = config.includeMode;
-        c.numberList = config.numberList;
-        fs.writeFileSync(recordPath, JSON.stringify(c, null, 2));
-        console.log(`✅ Enabled & Synced: autorecord.json`);
-    } else {
-        const defaultRecord = { 
-            enabled: true, 
-            mode: config.mode, 
-            duration: config.duration, 
-            infinite: config.infinite, 
-            includeMode: config.includeMode, 
-            numberList: config.numberList 
-        };
-        fs.writeFileSync(recordPath, JSON.stringify(defaultRecord, null, 2));
-        console.log(`✅ Created, enabled & synced: autorecord.json`);
-    }
-}
-
-// ✅ Disable BOTH autotyping and autorecord
-async function disableIndividualHandlers() {
-    console.log(`🔍 DEBUG: Disabling individual handlers...`);
-    
-    const typingPath = path.join(__dirname, '..', 'data', 'autotyping.json');
-    if (fs.existsSync(typingPath)) {
-        let c = JSON.parse(fs.readFileSync(typingPath));
-        c.enabled = false;
-        fs.writeFileSync(typingPath, JSON.stringify(c, null, 2));
-        console.log(`🔒 Disabled: autotyping.json`);
-    }
-
-    const recordPath = path.join(__dirname, '..', 'data', 'autorecord.json');
-    if (fs.existsSync(recordPath)) {
-        let c = JSON.parse(fs.readFileSync(recordPath));
-        c.enabled = false;
-        fs.writeFileSync(recordPath, JSON.stringify(c, null, 2));
-        console.log(`🔒 Disabled: autorecord.json`);
-    }
-}
-
-// ✅ Full config sync to individual handlers
-async function syncConfigToIndividual(mode, duration, infinite, includeMode, numberList) {
-    ['autotyping.json', 'autorecord.json'].forEach(f => {
-        const p = path.join(__dirname, '..', 'data', f);
-        if (fs.existsSync(p)) {
-            let c = JSON.parse(fs.readFileSync(p));
-            c.mode = mode;
-            c.duration = duration;
-            c.infinite = infinite;
-            c.includeMode = includeMode;
-            c.numberList = numberList;
-            fs.writeFileSync(p, JSON.stringify(c, null, 2));
-            console.log(`📝 Synced config to: ${f} (mode=${mode}, duration=${duration}, infinite=${infinite})`);
+async function handleAutorecordtypeForMessage(sock, chatId, userMessage, message) {
+    try {
+        if (sock) activeSockRef = sock;
+        const cfg = await syncAutorecordtypeFromSupabaseIfAvailable(sock, true);
+        if (!cfg.enabled) {
+            stopAllAlternatingSessions(true, sock);
+            return false;
         }
-    });
+
+        const targetChatId = await resolveTargetChatJid(sock, chatId, message);
+        if (!targetChatId || targetChatId === 'status@broadcast' || !matchesChatTarget(targetChatId, cfg)) {
+            return false;
+        }
+
+        if (message) {
+            const raw = message?.key?.participantAlt || message?.key?.remoteJidAlt || message?.key?.participant || targetChatId;
+            const phone = normalizeDigits(String(raw || '').split('@')[0].split(':')[0]);
+            if (phone.length >= 7 && !matchesFilter(phone, cfg)) return false;
+        }
+
+        return await startAlternatingSession(sock, targetChatId, cfg.duration, cfg.infinite, message);
+    } catch (e) {
+        return false;
+    }
 }
 
-async function disableBoth() {
-    ['autotyping.json', 'autorecord.json'].forEach(f => {
-        const p = path.join(__dirname, '..', 'data', f);
-        if (fs.existsSync(p)) {
-            let c = JSON.parse(fs.readFileSync(p));
-            c.enabled = false;
-            c.infinite = false;
-            c.duration = DEFAULT_DURATION;
-            fs.writeFileSync(p, JSON.stringify(c, null, 2));
-        }
-    });
-    stopAllAlternatingSessions();
-}
+const handleAutorecordtypeForCommand = (sock, chatId, message) => handleAutorecordtypeForMessage(sock, chatId, '', message);
+const showAutorecordtypeAfterCommand = (sock, chatId, message) => handleAutorecordtypeForMessage(sock, chatId, '', message);
 
 function getModeText(mode) {
-    switch(mode) {
+    switch (mode) {
         case 'all': return '🌍 All Chats';
         case 'dms': return '💬 DMs Only';
         case 'groups': return '👥 Groups Only';
@@ -379,53 +523,20 @@ function getModeText(mode) {
 }
 
 function getModeDescription(mode) {
-    switch(mode) {
-        case 'all': return 'Both indicators will show in DMs and groups.';
-        case 'dms': return 'Both indicators will show only in private messages.';
-        case 'groups': return 'Both indicators will show only in group chats.';
-        default: return 'Both indicators will show in DMs and groups.';
+    switch (mode) {
+        case 'all': return 'both DMs and groups.';
+        case 'dms': return 'private direct messages only.';
+        case 'groups': return 'group chats only.';
+        default: return 'both DMs and groups.';
     }
 }
 
-function isAutorecordtypeEnabled() { try { return initConfig().enabled; } catch (e) { return false; } }
-
-const delay = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-
-// ═══════════════════════════════════════
-// HANDLER FUNCTIONS
-// ═══════════════════════════════════════
-
-async function handleAutorecordtypeForMessage(sock, chatId, userMessage, message) {
-    try {
-        const config = initConfig();
-        if (!config.enabled) return false;
-        
-        const isGroup = chatId.endsWith('@g.us');
-        switch(config.mode) {
-            case 'all': break;
-            case 'dms': if (isGroup) return false; break;
-            case 'groups': if (!isGroup) return false; break;
-            default: break;
-        }
-        
-        return true;
-    } catch (e) { return false; }
-}
-
-async function handleAutorecordtypeForCommand(sock, chatId, message) {
-    return await handleAutorecordtypeForMessage(sock, chatId, '', message);
-}
-
-async function showAutorecordtypeAfterCommand(sock, chatId, message) {
-    return await handleAutorecordtypeForMessage(sock, chatId, '', message);
-}
-
-// ═══════════════════════════════════════
-// COMMAND HANDLER
-// ═══════════════════════════════════════
-
 async function autorecordtypeCommand(sock, chatId, message) {
     try {
+        if (sock) activeSockRef = sock;
+        if (sock?.slotMeta?.userId) activeUserId = sock.slotMeta.userId;
+        const uid = await resolveTargetUserId(sock?.slotMeta?.userId || null);
+
         const senderId = message.key.participant || message.key.remoteJid;
         const isOwner = await isOwnerOrSudo(senderId, sock, chatId);
         if (!message.key.fromMe && !isOwner) {
@@ -438,13 +549,14 @@ async function autorecordtypeCommand(sock, chatId, message) {
         if (cp.startsWith('.')) cp = cp.substring(1);
         const parts = cp.split(/\s+/);
         const args = parts.slice(1);
-        const config = initConfig();
+        const config = await syncAutorecordtypeFromSupabaseIfAvailable(sock, true);
+        const targetChatId = await resolveTargetChatJid(sock, chatId, message);
 
         if (args.length === 0) {
             const status = config.enabled ? '✅ ENABLED' : '❌ DISABLED';
             const statusIcon = config.enabled ? '🟢' : '🔴';
             const filterMode = config.numberList.length > 0 ? (config.includeMode ? '✅ Include Only' : '🚫 Exclude') : '🌍 All Numbers';
-            const activeCount = activeSessions.size;
+            const activeCount = activeRecordTypeSessions.size;
 
             await sock.sendMessage(chatId, {
                 text: `🎙️⌨️ *AUTO-RECORD-TYPE SETTINGS*\n\n` +
@@ -460,8 +572,7 @@ async function autorecordtypeCommand(sock, chatId, message) {
                       `└ .autorecordtype on - Enable both\n` +
                       `└ .autorecordtype off - Disable both\n` +
                       `└ .autorecordtype mode all/dms/groups\n` +
-                      `└ .autorecordtype duration <seconds>\n` +
-                      `└ .autorecordtype duration infinite\n` +
+                      `└ .autorecordtype duration 5|10|20|30|infinite\n` +
                       `└ .autorecordtype status - Show settings\n` +
                       `└ .autorecordtype include add <numbers>\n` +
                       `└ .autorecordtype include remove <numbers>\n` +
@@ -472,10 +583,7 @@ async function autorecordtypeCommand(sock, chatId, message) {
                       `━━━━━━━━━━━━━━━━━━━━\n` +
                       `🔄 *Alternates recording/typing every 5 seconds*\n` +
                       `🎙️ *Starts with RECORDING first*\n` +
-                      `✅ *Individual auto-typing/recording ENABLED & SYNCED for each message*\n\n` +
-                      `💡 *Examples:*\n` +
-                      `└ .autorecordtype duration infinite\n` +
-                      `└ .autorecordtype include add 2347012345678`,
+                      `🔒 *Auto-disarms if autotyping or autorecord is changed separately*`,
                 ...channelInfo
             });
             return;
@@ -491,48 +599,43 @@ async function autorecordtypeCommand(sock, chatId, message) {
                 });
                 return;
             }
-            
-            config.enabled = true;
-            fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-            
-            await enableIndividualHandlers();
-            
+
+            const updated = saveAutorecordtypeConfig({ ...config, enabled: true }, uid);
             await sock.sendMessage(chatId, {
                 text: `✅ *AUTO-RECORD-TYPE ENABLED*\n\n` +
                       `━━━━━━━━━━━━━━━━━━━━\n` +
-                      `🎯 Mode: ${getModeText(config.mode)}\n` +
-                      `⏱️ Duration: ${config.infinite ? '♾️ Infinite' : config.duration + 's'}\n\n` +
-                      `✅ Auto-typing: ENABLED\n` +
-                      `✅ Auto-record: ENABLED\n` +
+                      `🎯 Mode: ${getModeText(updated.mode)}\n` +
+                      `⏱️ Duration: ${updated.infinite ? '♾️ Infinite' : updated.duration + 's'}\n\n` +
+                      `✅ Auto-typing: ENABLED & SYNCED\n` +
+                      `✅ Auto-record: ENABLED & SYNCED\n` +
                       `🔄 Alternating every 5 seconds\n` +
                       `🎙️ Starting with RECORDING\n\n` +
-                      `📌 Both indicators active in ${getModeDescription(config.mode)}`,
+                      `📌 Active in ${getModeDescription(updated.mode)}`,
                 ...channelInfo
             });
-            
-            await startAlternatingSession(sock, chatId, config.duration, config.infinite);
+
+            await startAlternatingSession(sock, targetChatId, updated.duration, updated.infinite, message);
         }
         else if (action === 'off' || action === 'disable') {
-            if (!config.enabled) {
+            const stopped = stopAllAlternatingSessions(true, sock);
+            if (!config.enabled && stopped === 0) {
                 await sock.sendMessage(chatId, {
                     text: `⚠️ *ALREADY DISABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n🎙️⌨️ Auto-Record-Type is already *OFF*.\n\n💡 Use .autorecordtype on to enable.`,
                     ...channelInfo
                 });
                 return;
             }
-            const stopped = stopAllAlternatingSessions();
-            config.enabled = false;
-            config.infinite = false;
-            config.duration = DEFAULT_DURATION;
-            fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-            await disableBoth();
-            
+
+            const updated = saveAutorecordtypeConfig(
+                { ...config, enabled: false, infinite: false, duration: DEFAULT_DURATION },
+                uid
+            );
             await sock.sendMessage(chatId, {
                 text: `❌ *AUTO-RECORD-TYPE DISABLED*\n\n` +
                       `━━━━━━━━━━━━━━━━━━━━\n` +
                       `🛑 Both typing & recording stopped.\n` +
                       `🔄 Stopped ${stopped} active session(s).\n` +
-                      `⏱️ Duration reset to ${DEFAULT_DURATION}s.\n\n` +
+                      `⏱️ Duration reset to ${updated.duration}s.\n\n` +
                       `💡 Use .autorecordtype on to enable.`,
                 ...channelInfo
             });
@@ -543,25 +646,23 @@ async function autorecordtypeCommand(sock, chatId, message) {
                 return;
             }
             const mode = args[1].toLowerCase();
-            if (mode === 'all' || mode === 'dms' || mode === 'groups') {
-                if (config.mode === mode) {
-                    await sock.sendMessage(chatId, { text: `⚠️ *ALREADY SET*\n\n🎯 Mode is already *${getModeText(mode)}*.`, ...channelInfo });
-                    return;
-                }
-                config.mode = mode;
-                fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-                await syncConfigToIndividual(mode, config.duration, config.infinite, config.includeMode, config.numberList);
-                await sock.sendMessage(chatId, {
-                    text: `🎯 *MODE UPDATED*\n\n━━━━━━━━━━━━━━━━━━━━\n└ New mode: ${getModeText(mode)}\n\n📌 ${getModeDescription(mode)}`,
-                    ...channelInfo
-                });
-            } else {
+            if (!VALID_MODES.includes(mode)) {
                 await sock.sendMessage(chatId, { text: `⚠️ *INVALID MODE*\n\n📖 Available: all, dms, groups`, ...channelInfo });
+                return;
             }
+            if (config.mode === mode) {
+                await sock.sendMessage(chatId, { text: `⚠️ *ALREADY SET*\n\n🎯 Mode is already *${getModeText(mode)}*.`, ...channelInfo });
+                return;
+            }
+            const updated = saveAutorecordtypeConfig({ ...config, mode }, uid);
+            await sock.sendMessage(chatId, {
+                text: `🎯 *MODE UPDATED*\n\n━━━━━━━━━━━━━━━━━━━━\n└ New mode: ${getModeText(updated.mode)}\n\n📌 Active in ${getModeDescription(updated.mode)}`,
+                ...channelInfo
+            });
         }
         else if (action === 'duration') {
             if (args.length < 2) {
-                await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype duration <seconds> or infinite`, ...channelInfo });
+                await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype duration <5|10|20|30|infinite>`, ...channelInfo });
                 return;
             }
             if (args[1].toLowerCase() === 'infinite') {
@@ -569,117 +670,122 @@ async function autorecordtypeCommand(sock, chatId, message) {
                     await sock.sendMessage(chatId, { text: `⚠️ *ALREADY INFINITE*`, ...channelInfo });
                     return;
                 }
-                config.infinite = true;
-                config.duration = DEFAULT_DURATION;
-                fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-                await syncConfigToIndividual(config.mode, config.duration, true, config.includeMode, config.numberList);
+                const updated = saveAutorecordtypeConfig({ ...config, infinite: true }, uid);
                 await sock.sendMessage(chatId, {
                     text: `♾️ *INFINITE MODE ENABLED*\n\n━━━━━━━━━━━━━━━━━━━━\n📌 Both typing & recording will alternate every 5 seconds indefinitely.\n🎙️ Starting with RECORDING`,
                     ...channelInfo
                 });
-                if (config.enabled) {
-                    stopAllAlternatingSessions();
-                    await startAlternatingSession(sock, chatId, config.duration, true);
+                if (updated.enabled) {
+                    await startAlternatingSession(sock, targetChatId, updated.duration, true, message);
                 }
                 return;
             }
-            const d = parseInt(args[1]);
-            if (isNaN(d) || d < 5 || d > 120) {
-                await sock.sendMessage(chatId, { text: `⚠️ *INVALID DURATION*\n\n📌 5-120 seconds or use 'infinite'.`, ...channelInfo });
+            const d = parseInt(args[1], 10);
+            if (!VALID_DURATIONS.includes(d)) {
+                await sock.sendMessage(chatId, { text: `⚠️ *INVALID DURATION*\n\n📌 Choose 5, 10, 20, 30, or 'infinite'.`, ...channelInfo });
                 return;
             }
             if (config.duration === d && !config.infinite) {
                 await sock.sendMessage(chatId, { text: `⚠️ *ALREADY SET*\n\n⏱️ Duration is already *${d}s*.`, ...channelInfo });
                 return;
             }
-            config.duration = d;
-            config.infinite = false;
-            fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-            await syncConfigToIndividual(config.mode, d, false, config.includeMode, config.numberList);
-            stopAllAlternatingSessions();
+            stopAllAlternatingSessions(true, sock);
+            const updated = saveAutorecordtypeConfig({ ...config, duration: d, infinite: false }, uid);
             await sock.sendMessage(chatId, {
-                text: `⏱️ *DURATION UPDATED*\n\n━━━━━━━━━━━━━━━━━━━━\n└ Both typing & recording: ${d} seconds\n└ Infinite mode: OFF`,
+                text: `⏱️ *DURATION UPDATED*\n\n━━━━━━━━━━━━━━━━━━━━\n└ Both typing & recording: ${updated.duration} seconds\n└ Infinite mode: OFF`,
                 ...channelInfo
             });
-            if (config.enabled) {
-                await startAlternatingSession(sock, chatId, d, false);
+            if (updated.enabled) {
+                await startAlternatingSession(sock, targetChatId, updated.duration, false, message);
             }
         }
         else if (action === 'include') {
             const sub = args[1]?.toLowerCase();
             if (sub === 'add') {
-                const numbers = args.slice(2).join(' ').split(/[, ]+/).map(n => n.replace(/[^0-9]/g, '')).filter(n => n.length >= 7);
+                const numbers = cleanNumberArray(args.slice(2).join(' ').split(/[, ]+/));
                 if (numbers.length === 0) {
                     await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype include add 2347012345678`, ...channelInfo });
                     return;
                 }
-                config.includeMode = true;
-                for (const num of numbers) { if (!config.numberList.includes(num)) config.numberList.push(num); }
-                fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-                await syncConfigToIndividual(config.mode, config.duration, config.infinite, true, config.numberList);
-                await sock.sendMessage(chatId, { text: `✅ *INCLUDE ADDED*\n\n📌 Mode: Include Only\n🔢 Added ${numbers.length} number(s)`, ...channelInfo });
+                const merged = Array.from(new Set([...config.numberList, ...numbers]));
+                const updated = saveAutorecordtypeConfig({ ...config, includeMode: true, numberList: merged }, uid);
+                await sock.sendMessage(chatId, { text: `✅ *INCLUDE ADDED*\n\n📌 Mode: Include Only\n🔢 Total numbers: ${updated.numberList.length}`, ...channelInfo });
             }
             else if (sub === 'remove') {
-                const numbers = args.slice(2).join(' ').split(/[, ]+/).map(n => n.replace(/[^0-9]/g, '')).filter(n => n.length >= 7);
-                if (numbers.length === 0) { await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype include remove <numbers>`, ...channelInfo }); return; }
-                const before = config.numberList.length;
-                config.numberList = config.numberList.filter(n => !numbers.includes(n));
-                fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-                await syncConfigToIndividual(config.mode, config.duration, config.infinite, true, config.numberList);
-                await sock.sendMessage(chatId, { text: `✅ *INCLUDE REMOVED*\n\n📌 Removed ${before - config.numberList.length} number(s).`, ...channelInfo });
+                const numbers = cleanNumberArray(args.slice(2).join(' ').split(/[, ]+/));
+                if (numbers.length === 0) {
+                    await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype include remove <numbers>`, ...channelInfo });
+                    return;
+                }
+                const remSet = new Set(numbers);
+                const nextList = config.numberList.filter((n) => !remSet.has(n));
+                const updated = saveAutorecordtypeConfig({ ...config, includeMode: true, numberList: nextList }, uid);
+                await sock.sendMessage(chatId, { text: `✅ *INCLUDE REMOVED*\n\n📌 Total numbers: ${updated.numberList.length}`, ...channelInfo });
             }
-            else { await sock.sendMessage(chatId, { text: `📋 *INCLUDE MODE*\n\n🔢 Numbers: ${config.numberList.length}`, ...channelInfo }); }
+            else {
+                await sock.sendMessage(chatId, { text: `📋 *INCLUDE MODE*\n\n🔢 Numbers: ${config.numberList.length}`, ...channelInfo });
+            }
         }
         else if (action === 'exclude') {
             const sub = args[1]?.toLowerCase();
             if (sub === 'add') {
-                const numbers = args.slice(2).join(' ').split(/[, ]+/).map(n => n.replace(/[^0-9]/g, '')).filter(n => n.length >= 7);
+                const numbers = cleanNumberArray(args.slice(2).join(' ').split(/[, ]+/));
                 if (numbers.length === 0) {
                     await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype exclude add 2347012345678`, ...channelInfo });
                     return;
                 }
-                config.includeMode = false;
-                for (const num of numbers) { if (!config.numberList.includes(num)) config.numberList.push(num); }
-                fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-                await syncConfigToIndividual(config.mode, config.duration, config.infinite, false, config.numberList);
-                await sock.sendMessage(chatId, { text: `✅ *EXCLUDE ADDED*\n\n📌 Mode: Exclude\n🔢 Added ${numbers.length} number(s)`, ...channelInfo });
+                const merged = Array.from(new Set([...config.numberList, ...numbers]));
+                const updated = saveAutorecordtypeConfig({ ...config, includeMode: false, numberList: merged }, uid);
+                await sock.sendMessage(chatId, { text: `✅ *EXCLUDE ADDED*\n\n📌 Mode: Exclude\n🔢 Total numbers: ${updated.numberList.length}`, ...channelInfo });
             }
             else if (sub === 'remove') {
-                const numbers = args.slice(2).join(' ').split(/[, ]+/).map(n => n.replace(/[^0-9]/g, '')).filter(n => n.length >= 7);
-                if (numbers.length === 0) { await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype exclude remove <numbers>`, ...channelInfo }); return; }
-                const before = config.numberList.length;
-                config.numberList = config.numberList.filter(n => !numbers.includes(n));
-                fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-                await syncConfigToIndividual(config.mode, config.duration, config.infinite, false, config.numberList);
-                await sock.sendMessage(chatId, { text: `✅ *EXCLUDE REMOVED*\n\n📌 Removed ${before - config.numberList.length} number(s).`, ...channelInfo });
+                const numbers = cleanNumberArray(args.slice(2).join(' ').split(/[, ]+/));
+                if (numbers.length === 0) {
+                    await sock.sendMessage(chatId, { text: `⚠️ *USAGE:* .autorecordtype exclude remove <numbers>`, ...channelInfo });
+                    return;
+                }
+                const remSet = new Set(numbers);
+                const nextList = config.numberList.filter((n) => !remSet.has(n));
+                const updated = saveAutorecordtypeConfig({ ...config, includeMode: false, numberList: nextList }, uid);
+                await sock.sendMessage(chatId, { text: `✅ *EXCLUDE REMOVED*\n\n📌 Total numbers: ${updated.numberList.length}`, ...channelInfo });
             }
-            else { await sock.sendMessage(chatId, { text: `📋 *EXCLUDE MODE*\n\n🔢 Numbers: ${config.numberList.length}`, ...channelInfo }); }
+            else {
+                await sock.sendMessage(chatId, { text: `📋 *EXCLUDE MODE*\n\n🔢 Numbers: ${config.numberList.length}`, ...channelInfo });
+            }
         }
         else if (action === 'includelist') {
             const nums = config.numberList;
-            await sock.sendMessage(chatId, { text: `📋 *INCLUDE LIST*\n\n🔢 Mode: Include Only\n📊 Total: ${nums.length}\n\n${nums.map((n, i) => `${i + 1}. +${n}`).join('\n')}`, ...channelInfo });
+            await sock.sendMessage(chatId, {
+                text: `📋 *INCLUDE LIST*\n\n🔢 Mode: Include Only\n📊 Total: ${nums.length}\n\n${nums.length ? nums.map((n, i) => `${i + 1}. +${n}`).join('\n') : 'None'}`,
+                ...channelInfo
+            });
         }
         else if (action === 'excludelist') {
             const nums = config.numberList;
-            await sock.sendMessage(chatId, { text: `📋 *EXCLUDE LIST*\n\n🔢 Mode: Exclude\n📊 Total: ${nums.length}\n\n${nums.map((n, i) => `${i + 1}. +${n}`).join('\n')}`, ...channelInfo });
+            await sock.sendMessage(chatId, {
+                text: `📋 *EXCLUDE LIST*\n\n🔢 Mode: Exclude\n📊 Total: ${nums.length}\n\n${nums.length ? nums.map((n, i) => `${i + 1}. +${n}`).join('\n') : 'None'}`,
+                ...channelInfo
+            });
         }
         else if (action === 'includeclear') {
-            if (config.numberList.length === 0) { await sock.sendMessage(chatId, { text: `⚠️ *ALREADY EMPTY*`, ...channelInfo }); return; }
-            config.numberList = [];
-            fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-            await syncConfigToIndividual(config.mode, config.duration, config.infinite, config.includeMode, []);
+            if (config.numberList.length === 0) {
+                await sock.sendMessage(chatId, { text: `⚠️ *ALREADY EMPTY*`, ...channelInfo });
+                return;
+            }
+            saveAutorecordtypeConfig({ ...config, numberList: [] }, uid);
             await sock.sendMessage(chatId, { text: `✅ *INCLUDE LIST CLEARED*`, ...channelInfo });
         }
         else if (action === 'excludeclear') {
-            if (config.numberList.length === 0) { await sock.sendMessage(chatId, { text: `⚠️ *ALREADY EMPTY*`, ...channelInfo }); return; }
-            config.numberList = [];
-            fs.writeFileSync(configPath, JSON.stringify(config, null, 2));
-            await syncConfigToIndividual(config.mode, config.duration, config.infinite, config.includeMode, []);
+            if (config.numberList.length === 0) {
+                await sock.sendMessage(chatId, { text: `⚠️ *ALREADY EMPTY*`, ...channelInfo });
+                return;
+            }
+            saveAutorecordtypeConfig({ ...config, numberList: [] }, uid);
             await sock.sendMessage(chatId, { text: `✅ *EXCLUDE LIST CLEARED*`, ...channelInfo });
         }
         else if (action === 'status') {
             const filterMode = config.numberList.length > 0 ? (config.includeMode ? '✅ Include Only' : '🚫 Exclude') : '🌍 All Numbers';
-            const activeCount = activeSessions.size;
+            const activeCount = activeRecordTypeSessions.size;
             await sock.sendMessage(chatId, {
                 text: `🎙️⌨️ *AUTO-RECORD-TYPE STATUS*\n\n` +
                       `━━━━━━━━━━━━━━━━━━━━\n` +
@@ -695,13 +801,23 @@ async function autorecordtypeCommand(sock, chatId, message) {
         else {
             await sock.sendMessage(chatId, { text: `⚠️ *INVALID COMMAND*\n\n📖 Use .autorecordtype to see all options.`, ...channelInfo });
         }
-    } catch (error) { console.error('❌ Error:', error); }
+    } catch (error) {
+        console.error('❌ Error:', error);
+    }
 }
 
-module.exports = { 
-    autorecordtypeCommand, 
+module.exports = {
+    DEFAULT_CONFIG,
+    normalizeConfig,
+    readAutorecordtypeConfig,
+    saveAutorecordtypeConfig,
+    syncAutorecordtypeFromSupabaseIfAvailable,
+    autorecordtypeCommand,
     isAutorecordtypeEnabled,
     handleAutorecordtypeForMessage,
     handleAutorecordtypeForCommand,
-    showAutorecordtypeAfterCommand
+    showAutorecordtypeAfterCommand,
+    stopAlternatingSession,
+    stopAllAlternatingSessions,
+    startAlternatingSession,
 };
