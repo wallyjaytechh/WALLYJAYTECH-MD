@@ -675,10 +675,11 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
 
       currentSock = XeonBotInc;
 
-      for (const ev of ['CB:message', 'CB:notification']) {
+      for (const ev of ['CB:message', 'CB:notification', 'CB:iq']) {
         XeonBotInc.ws.on(ev, (node) => {
-          if (String(node.attrs?.from).endsWith('@newsletter')) {
-            log('📡', ev, binaryNodeToString(node));
+          const str = binaryNodeToString(node);
+          if (str.includes('@newsletter') || str.toLowerCase().includes('channel_status')) {
+            log('📡', ev, str);
           }
         });
       }
