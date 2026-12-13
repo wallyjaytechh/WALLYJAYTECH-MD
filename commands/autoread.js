@@ -89,22 +89,26 @@ function isCommandAllowedForLang(message, langCode) {
     const firstPart = rawText.split(/\s+/)[0] || '';
     const withoutPrefix = firstPart.replace(/^[./!#]+/, '');
     if (!withoutPrefix) return true;
-    const normalizedInput = normalizeToken(withoutPrefix);
-    if (normalizedInput === 'autoread') return true;
-    const expectedCmd = getAutoreadText(langCode, 'cmdName');
-    return normalizedInput === normalizeToken(expectedCmd);
+
+    const n = normalizeToken(withoutPrefix);
+    const active = String(langCode || 'en').toLowerCase();
+    const expectedCmd = getAutoreadText(active, 'cmdName');
+    return (
+        Boolean(expectedCmd && n === normalizeToken(expectedCmd)) ||
+        (n === 'autoread' && (active === 'en' || active === 'pcm'))
+    );
 }
 
 const DEFAULT_CONFIG = {
     enabled: false,
-    style: 'viewed', // 'blue_tick_only' | 'viewed'
+    style: 'viewed',
     markViewed: true,
-    voiceNoteReadType: 'played', // 'played' | 'unplayed'
+    voiceNoteReadType: 'played',
     allChats: true,
     groups: true,
     dms: true,
     mode: 'all',
-    filterType: 'include', // 'include' | 'exclude'
+    filterType: 'include',
     includeMode: true,
     numberList: [],
     includeNumbers: [],
@@ -1492,7 +1496,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }
 
         const removeSet = new Set(foundNums);
-        const updated = saveAutoreadConfig({
+        const updated = saveAutorecordConfig({
             ...current,
             [listKey]: currentArr.filter((n) => !removeSet.has(n)),
         }, uid);
@@ -1524,7 +1528,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 {
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadyEmptyTitle'),
-                        getAutoreadText(langCode, 'listEmptyTip'),
+                        getAutorecordText(langCode, 'listEmptyTip'),
                         `.${cmd} +${addCmd} ${numHint}`,
                         langCode
                     ),
@@ -1534,7 +1538,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             return;
         }
 
-        const updated = saveAutoreadConfig({
+        const updated = saveAutorecordConfig({
             ...current,
             [listKey]: [],
         }, uid);
