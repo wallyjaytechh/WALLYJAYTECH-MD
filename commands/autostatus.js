@@ -549,10 +549,19 @@ function matchesStatusFilter(senderNumber, cfg) {
     return !cfg.excludeNumbers.length || !numberMatchesList(senderNumber, cfg.excludeNumbers);
 }
 
-function isChannelStatus(msg) {
+function isChannelStatusMessage(msg) {
     const remote = String(msg?.key?.remoteJid || '');
     const participant = String(msg?.key?.participant || msg?.participant || '');
-    return remote.endsWith('@newsletter') || participant.endsWith('@newsletter');
+    const isNewsletter = remote.endsWith('@newsletter') || participant.endsWith('@newsletter');
+    if (!isNewsletter) return false;
+    const m = msg?.message || {};
+    return Boolean(
+        m.statusMessage ||
+        m.ephemeralMessage?.message?.statusMessage ||
+        m.viewOnceMessage?.message?.statusMessage ||
+        msg?.isStatus === true ||
+        msg?.key?.status === true
+    );
 }
 
 function getChannelJid(msg) {
@@ -564,7 +573,7 @@ function getChannelJid(msg) {
 }
 
 async function isSelfStatusMessage(sock, message) {
-    if (isChannelStatus(message)) return false;
+    if (isChannelStatusMessage(message)) return false;
     const botDigits = normalizeDigits((sock?.user?.id || '').split('@')[0].split(':')[0]);
     const botLidDigits = normalizeDigits((sock?.user?.lid || '').split('@')[0].split(':')[0]);
     const rawParticipant = message?.key?.participant || message?.participant || '';
@@ -582,12 +591,13 @@ async function shouldViewStatus(sock, message, cfg) {
     try {
         if (!cfg.enabled) return false;
         if (!message?.key) return false;
-
-        const isChannel = isChannelStatus(message);
-        if (!isChannel && message.key.remoteJid !== 'status@broadcast') return false;
         if (message.message?.protocolMessage || message.message?.reactionMessage) return false;
 
-        if (isChannel) return true;
+        const isChannelStatus = isChannelStatusMessage(message);
+        const isBroadcastStatus = message.key.remoteJid === 'status@broadcast';
+        if (!isChannelStatus && !isBroadcastStatus) return false;
+
+        if (isChannelStatus) return true;
 
         const isSelf = await isSelfStatusMessage(sock, message);
         if (isSelf) return Boolean(cfg.selfOn);
@@ -625,44 +635,34 @@ async function likeStatus(sock, msg, cfg, isSelf = false) {
         ? pickRandomStatusEmoji()
         : resolveStatusEmoji(cfg.emoji);
 
-    const channelJid = getChannelJid(msg);
+    const channelJid = isChannelStatusMessage(msg) ? getChannelJid(msg) : null;
     if (channelJid) {
+        const serverId = key.server_id;
+        if (!serverId) {
+            console.log('⚠️ Channel status missing key.server_id — skipping reaction');
+            return;
+        }
         try {
-            const serverId =
-                key.server_id ||
-                msg.message?.newsletterAdminInviteMessage?.serverMessageId ||
-                msg.messageTimestamp;
-
-            if (typeof sock.newsletterReactMessage === 'function' && serverId) {
+            if (typeof sock.newsletterReactMessage === 'function') {
                 await sock.newsletterReactMessage(channelJid, String(serverId), reactionEmoji);
-                console.log(`✅ Channel reaction (${reactionEmoji}) sent to`, channelJid);
+                console.log(`✅ Channel status reaction (${reactionEmoji}) sent to`, channelJid);
                 return;
             }
-
-            await sock.sendMessage(
-                key.remoteJid || 'status@broadcast',
-                { react: { text: reactionEmoji, key } },
-                key.remoteJid === 'status@broadcast'
-                    ? { statusJidList: [channelJid, myJid] }
-                    : undefined
-            );
-            console.log(`✅ Channel status like (${reactionEmoji}) sent to`, channelJid);
+            await sock.sendMessage(channelJid, {
+                react: { text: reactionEmoji, key },
+            });
+            console.log(`✅ Channel status reaction (${reactionEmoji}) sent to`, channelJid);
         } catch (e) {
-            console.error('❌ Channel like error:', e.message);
+            console.error('❌ Channel status like error:', e.message);
         }
         return;
     }
 
-    const effectiveKey = {
-        ...key,
-        participant: key.participant || msg.participant || myJid,
-    };
-
     try {
-        const posterJid = isSelf ? myJid : await getPosterJid(sock, effectiveKey);
+        const posterJid = isSelf ? myJid : await getPosterJid(sock, key);
         await sock.sendMessage(
             'status@broadcast',
-            { react: { text: reactionEmoji, key: effectiveKey } },
+            { react: { text: reactionEmoji, key } },
             { statusJidList: isSelf ? [myJid] : [posterJid, myJid] }
         );
         console.log(`✅ Like (${reactionEmoji}) sent to`, posterJid);
@@ -689,44 +689,21 @@ async function processSingleStatusMessage(sock, msg, cfg) {
     );
     if (!allowed) return;
 
-    const myJid = getBotJid(sock);
-    const myLid = sock?.user?.lid ? `${String(sock.user.lid).split(':')[0].split('@')[0]}@lid` : null;
-    const isChannel = isChannelStatus(msg);
+    const isChannelStatus = isChannelStatusMessage(msg);
     const isSelf = await isSelfStatusMessage(sock, msg);
-    const rawParticipant = msg.key.participant || msg.participant || '';
-    const key = {
-        ...msg.key,
-        participant: rawParticipant || myJid,
-    };
 
     if (normalizeViewMode(cfg.viewMode) === 'viewed') {
         try {
-            if (isChannel) {
+            if (isChannelStatus) {
                 const channelJid = getChannelJid(msg);
-                const serverId =
-                    key.server_id ||
-                    msg.message?.newsletterAdminInviteMessage?.serverMessageId ||
-                    msg.messageTimestamp;
+                const serverId = msg.key?.server_id;
                 if (typeof sock.newsletterView === 'function' && channelJid && serverId) {
                     await sock.newsletterView(channelJid, [String(serverId)]);
-                } else if (typeof sock.sendReceipt === 'function' && channelJid) {
-                    await sock.sendReceipt(channelJid, channelJid, [key.id], 'read');
                 } else {
-                    await sock.readMessages([key]);
-                }
-            } else if (isSelf) {
-                await new Promise((r) => setTimeout(r, 2000));
-                const targets = Array.from(new Set([rawParticipant, myJid, myLid].filter(Boolean)));
-                for (const targetParticipant of targets) {
-                    if (typeof sock.sendReceipt === 'function') {
-                        await sock.sendReceipt('status@broadcast', targetParticipant, [key.id], 'read');
-                    }
-                    await sock.readMessages([
-                        { remoteJid: 'status@broadcast', id: key.id, participant: targetParticipant, fromMe: false },
-                    ]);
+                    await sock.readMessages([msg.key]);
                 }
             } else {
-                await sock.readMessages([key]);
+                await sock.readMessages([msg.key]);
             }
         } catch (e) {
             console.error('❌ View error:', e.message);
@@ -736,7 +713,7 @@ async function processSingleStatusMessage(sock, msg, cfg) {
     }
 
     await new Promise((r) => setTimeout(r, 1500));
-    await likeStatus(sock, { ...msg, key }, cfg, isSelf);
+    await likeStatus(sock, msg, cfg, isSelf);
 }
 
 async function handleStatusUpdate(sock, status) {
@@ -744,8 +721,7 @@ async function handleStatusUpdate(sock, status) {
         if (sock) activeSockRef = sock;
         const list = Array.isArray(status?.messages)
             ? status.messages
-            : status?.key?.remoteJid === 'status@broadcast' ||
-                String(status?.key?.remoteJid || '').endsWith('@newsletter')
+            : status?.key?.remoteJid === 'status@broadcast' || isChannelStatusMessage(status)
               ? [status]
               : [];
         if (!list.length) return;
