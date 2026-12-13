@@ -558,7 +558,7 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} ${dmsCmd}`,
             `• .${cmd} +${incCmd} ${numsHint}`,
             `• .${cmd} -${excCmd} ${numsHint}`,
-            `• .${cmd} +${addCmd} / -${removeCmd} / ${clearCmd} ${numHint}`,
+            `• .${cmd} +${addCmd}/-${removeCmd} ${numHint} | ${clearCmd}`,
             `• .${cmd} ${listCmd} [${incCmd}|${excCmd}]`,
             `• .${cmd} ${statusCmd}`,
         ],
@@ -570,7 +570,7 @@ function formatCompactNums(nums, langCode = 'en') {
     return nums.map((n) => `+${n}`).join(', ');
 }
 
-function formatStatusCard(config, includeCommands = false, langCode = 'en') {
+function formatStatusCard(config, includeCommands = false, langCode = 'en', clearedTarget = null) {
     const cfg = normalizeAutoreadConfig(config);
     const styleLabel =
         cfg.style === 'blue_tick_only'
@@ -583,20 +583,36 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
             ? getAutoreadText(langCode, 'exclude')
             : getAutoreadText(langCode, 'include');
 
+    const clearedLabel =
+        clearedTarget === 'exclude'
+            ? getAutoreadText(langCode, 'exclude')
+            : clearedTarget === 'include'
+                ? getAutoreadText(langCode, 'include')
+                : null;
+
+    const lines = [
+        `⚡ ${getAutoreadText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
+        `👁️ ${getAutoreadText(langCode, 'style')}: ${styleLabel}`,
+        `🎙️ Voice Note: ${voiceNoteLabel}`,
+        `🌐 ${getAutoreadText(langCode, 'allChats')}: ${formatBoolWithSign(cfg.allChats, langCode)}`,
+        `👥 ${getAutoreadText(langCode, 'groups')}: ${formatBoolWithSign(cfg.groups, langCode)}`,
+        `💬 ${getAutoreadText(langCode, 'dms')}: ${formatBoolWithSign(cfg.dms, langCode)}`,
+        `📋 ${getAutoreadText(langCode, 'filter')}: ${filterLabel}`,
+    ];
+
+    if (clearedLabel) {
+        lines.push(`🗑️ Cleared: ${clearedLabel} (0)`);
+    }
+
+    lines.push(
+        `➕ ${getAutoreadText(langCode, 'inc')}: ${formatCompactNums(cfg.includeNumbers, langCode)}`,
+        `➖ ${getAutoreadText(langCode, 'exc')}: ${formatCompactNums(cfg.excludeNumbers, langCode)}`
+    );
+
     const sections = [
         {
             title: getAutoreadText(langCode, 'settingsTitle'),
-            lines: [
-                `⚡ ${getAutoreadText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
-                `👁️ ${getAutoreadText(langCode, 'style')}: ${styleLabel}`,
-                `🎙️ Voice Note: ${voiceNoteLabel}`,
-                `🌐 ${getAutoreadText(langCode, 'allChats')}: ${formatBoolWithSign(cfg.allChats, langCode)}`,
-                `👥 ${getAutoreadText(langCode, 'groups')}: ${formatBoolWithSign(cfg.groups, langCode)}`,
-                `💬 ${getAutoreadText(langCode, 'dms')}: ${formatBoolWithSign(cfg.dms, langCode)}`,
-                `📋 ${getAutoreadText(langCode, 'filter')}: ${filterLabel}`,
-                `➕ ${getAutoreadText(langCode, 'inc')}: ${formatCompactNums(cfg.includeNumbers, langCode)}`,
-                `➖ ${getAutoreadText(langCode, 'exc')}: ${formatCompactNums(cfg.excludeNumbers, langCode)}`,
-            ],
+            lines,
         },
     ];
 
@@ -1518,7 +1534,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }, uid);
         await sock.sendMessage(
             chatId,
-            { text: formatNumberListCard(updated, target, langCode) },
+            { text: formatStatusCard(updated, false, langCode, target) },
             { quoted: message }
         );
         return;
