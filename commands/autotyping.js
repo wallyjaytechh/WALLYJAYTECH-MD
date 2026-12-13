@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const { SUPPORTED_LANGUAGES, isRtlLang, getAutotypingText, resolveAutotypingSubcommand } = require('../language/autotyping_lang');
+const infinitePresence = require('../lib/infinitePresence');
 
 let getCurrentStyle = () => 2;
 let getCurrentFont = () => 1;
@@ -26,7 +27,6 @@ try { botSettings = require('../settings'); } catch (e) {}
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autotyping.json');
 const VALID_DURATIONS = [5, 10, 20, 30];
 const DEFAULT_DURATION = 5;
-const INFINITE_REFRESH_MS = 6000;
 const RLM = '\u200F';
 
 const activeInfiniteTypingSessions = new Map();
@@ -466,73 +466,36 @@ async function sendPresenceToTargets(sock, jids, state) {
 
 function stopInfiniteTyping(chatId, force = false, sock = null) {
     if (!force) return false;
-    const session = activeInfiniteTypingSessions.get(chatId);
-    if (!session) return false;
-    if (session.intervalId) clearInterval(session.intervalId);
-    const targets = Array.isArray(session.targets) && session.targets.length ? session.targets : [chatId];
     activeInfiniteTypingSessions.delete(chatId);
-    sendPresenceToTargets(sock || session.sock || activeSockRef, targets, 'paused').catch(() => {});
-    syncSessionCountToSupabase().catch(() => {});
-    return true;
+    const stopped = infinitePresence.stopMode(chatId, 'composing', sock || activeSockRef);
+    if (stopped) syncSessionCountToSupabase().catch(() => {});
+    return stopped;
 }
 
 function stopAllInfiniteTyping(force = false, sock = null) {
     if (!force) return 0;
-    let count = 0;
-    for (const [chatId, session] of Array.from(activeInfiniteTypingSessions.entries())) {
-        if (session?.intervalId) clearInterval(session.intervalId);
-        const targets = Array.isArray(session?.targets) && session.targets.length ? session.targets : [chatId];
-        activeInfiniteTypingSessions.delete(chatId);
-        sendPresenceToTargets(sock || session?.sock || activeSockRef, targets, 'paused').catch(() => {});
-        count++;
-    }
+    activeInfiniteTypingSessions.clear();
+    const count = infinitePresence.stopAllForMode('composing', sock || activeSockRef);
     if (count > 0) syncSessionCountToSupabase().catch(() => {});
     return count;
 }
 
 async function startInfiniteTyping(sock, chatId, message = null) {
     if (sock) activeSockRef = sock;
-    if (!readAutotypingConfig().enabled || !readAutotypingConfig().infinite) {
+    const isStillActive = () => {
+        const cfg = readAutotypingConfig();
+        return Boolean(cfg.enabled && cfg.infinite);
+    };
+    if (!isStillActive()) {
         stopAllInfiniteTyping(true, sock);
         return false;
     }
-    stopInfiniteTyping(chatId, true, sock);
+
     const targets = getPresenceTargets(chatId, message);
     if (!targets.length) return false;
 
-    const pulseComposing = async () => {
-        const currentCfg = readAutotypingConfig();
-        if (!currentCfg.enabled || !currentCfg.infinite) {
-            stopInfiniteTyping(chatId, true, sock);
-            return;
-        }
-        for (const jid of targets) {
-            try { await (sock || activeSockRef)?.presenceSubscribe?.(jid); } catch (e) {}
-            try { await (sock || activeSockRef)?.sendPresenceUpdate?.('available', jid); } catch (e) {}
-            try { await (sock || activeSockRef)?.sendPresenceUpdate?.('composing', jid); } catch (e) {}
-        }
-    };
-
-    try { await pulseComposing(); } catch (e) {}
-    if (!readAutotypingConfig().enabled || !readAutotypingConfig().infinite) {
-        stopInfiniteTyping(chatId, true, sock);
-        return false;
-    }
-
-    const session = { chatId, targets, sock, startTime: Date.now(), refreshCount: 0 };
-    session.intervalId = setInterval(async () => {
-        try {
-            const currentCfg = readAutotypingConfig();
-            if (!currentCfg.enabled || !currentCfg.infinite) {
-                stopInfiniteTyping(chatId, true, sock);
-                return;
-            }
-            await pulseComposing();
-            session.refreshCount++;
-        } catch (e) {}
-    }, INFINITE_REFRESH_MS);
-
-    activeInfiniteTypingSessions.set(chatId, session);
+    activeInfiniteTypingSessions.set(chatId, { chatId, targets, startTime: Date.now() });
+    await infinitePresence.startMode(sock || activeSockRef, chatId, targets, 'composing', isStillActive);
     await syncSessionCountToSupabase(sock?.slotMeta?.userId || null).catch(() => {});
     return true;
 }
