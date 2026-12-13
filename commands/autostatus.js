@@ -651,7 +651,10 @@ async function likeStatus(sock, msg, cfg, isSelf = false) {
 
     const posterJid = isSelf ? myJid : await getPosterJid(sock, { ...key, participant: rawParticipant });
 
+    const assoc = msg.message?.associatedChildMessage;
     const groupJid =
+        assoc?.parentMessageKey?.remoteJid ||
+        assoc?.message?.contextInfo?.remoteJid ||
         msg.message?.groupStatusMessageV2?.message?.contextInfo?.remoteJid ||
         msg.message?.statusMentionMessage?.message?.contextInfo?.remoteJid ||
         (String(key.remoteJid || '').endsWith('@g.us') ? key.remoteJid : null);
@@ -691,8 +694,16 @@ async function processSingleStatusMessage(sock, msg, cfg) {
             if (isChannelStatus) {
                 const channelJid = getChannelJid(msg);
                 const serverId = msg.key?.server_id;
-                if (typeof sock.newsletterView === 'function' && channelJid && serverId) {
-                    await sock.newsletterView(channelJid, [String(serverId)]);
+                if (channelJid && typeof sock.sendNode === 'function') {
+                    await sock.sendNode({
+                        tag: 'receipt',
+                        attrs: {
+                            to: channelJid,
+                            id: String(serverId || msg.key.id),
+                            type: 'view',
+                        },
+                    });
+                    process.stderr.write(`👁️ Channel view receipt sent to ${channelJid} (id: ${serverId || msg.key.id})\n`);
                 } else {
                     await sock.readMessages([msg.key]);
                 }
