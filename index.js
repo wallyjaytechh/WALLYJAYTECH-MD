@@ -75,6 +75,7 @@ const {
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
   delay,
+  binaryNodeToString,
 } = require('@whiskeysockets/baileys');
 const NodeCache = require('node-cache');
 const pino = require('pino');
@@ -673,6 +674,15 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       });
 
       currentSock = XeonBotInc;
+
+      for (const ev of ['CB:message', 'CB:notification']) {
+        XeonBotInc.ws.on(ev, (node) => {
+          if (String(node.attrs?.from).endsWith('@newsletter')) {
+            log('📡', ev, binaryNodeToString(node));
+          }
+        });
+      }
+
       XeonBotInc.slotMeta = { userId, tier, slotNumber };
       XeonBotInc.setDashboardStatus = async (status) => {
         if (!userId || !slotNumber) return;
