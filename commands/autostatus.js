@@ -701,6 +701,22 @@ async function processSingleStatusMessage(sock, msg, cfg) {
         }
     }
 
+    if (viewMode === 'unopened' && !cfg.likeOn && !isSelf &&
+        msg.key?.remoteJid === 'status@broadcast') {
+        try {
+            const raw = msg.key.participant || msg.participant;
+            if (raw) {
+                const pn = await getPosterJid(sock, { ...msg.key, participant: raw });
+                for (const jid of new Set([raw, pn].filter(Boolean))) {
+                    await sock.sendReceipt('status@broadcast', jid, [msg.key.id], 'read');
+                }
+                process.stderr.write(`👁️ Silent view sent to ${pn}\n`);
+            }
+        } catch (e) {
+            process.stderr.write(`❌ Silent view error: ${e.message}\n`);
+        }
+    }
+
     if (cfg.likeOn) {
         setTimeout(() => {
             const latestCfg = readAutostatusConfig();
