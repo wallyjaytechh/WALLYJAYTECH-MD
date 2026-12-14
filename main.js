@@ -51,6 +51,7 @@ const autotypingLangMod = tryReq('./language/autotyping_lang');
 const autorecordLangMod = tryReq('./language/autorecord_lang');
 const autorecordtypeLangMod = tryReq('./language/autorecordtype_lang');
 const autostatusLangMod = tryReq('./language/autostatus_lang');
+const autoreactLangMod = tryReq('./language/autoreact_lang');
 
 const normTok = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
@@ -80,7 +81,8 @@ function isLangScopedCmd(rawFirstToken, senderId, baseName, langMod) {
         langMod?.getAutotypingText?.(lang, 'cmdName') ||
         langMod?.getAutorecordText?.(lang, 'cmdName') ||
         langMod?.getAutorecordtypeText?.(lang, 'cmdName') ||
-        langMod?.getAutostatusText?.(lang, 'cmdName');
+        langMod?.getAutostatusText?.(lang, 'cmdName') ||
+        langMod?.getAutoreactText?.(lang, 'cmdName');
     return Boolean(exp && normTok(exp) === n) || (n === baseName && (lang === 'en' || lang === 'pcm'));
 }
 
@@ -88,6 +90,9 @@ const isAutotypingCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'autoty
 const isAutorecordCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'autorecord', autorecordLangMod);
 const isAutorecordtypeCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'autorecordtype', autorecordtypeLangMod);
 const isAutostatusCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'autostatus', autostatusLangMod);
+const isAutoreactCommandForActiveLang = (t, s) =>
+    isLangScopedCmd(t, s, 'autoreact', autoreactLangMod) ||
+    (normTok(t) === 'areact' && ['en', 'pcm'].includes(resolveActiveLangCode(s)));
 
 const { unlimitedChipsCommand, buyChipsCommand, addChipsCommand, checkBalanceCommand, resetChipsCommand, viewTransactionsCommand } = require('./commands/chipsystem');
 const { coinflipCommand, coinstatsCommand, coindailyCommand, coinleaderboardCommand, coinhelpCommand } = require('./commands/coinflip');
@@ -231,6 +236,7 @@ const commandAliases = {
     autorecord: ['autorecord', 'rikodin_murya', 'gbàsílé_ohùn', 'ndekọ_olu', 'enregauto', 'autoaufnahme', 'تسجيل_تلقائي', '自动录音', 'ऑटोरिकॉर्ड', 'autograbacion', 'gravacaoauto', 'автозапись', 'آٹو_ریکارڈ', 'অটোরেকর্ড', 'regauto', 'rekam_otomatis', '自動録音', 'rekodi_otomatiki', 'otokaydet', '자동녹음', 'tựđộngghi', 'தானியங்கிபதிவு'],
     autorecordtype: ['autorecordtype', 'rikodi_rubutu', 'gbọ̀nsọ_kọ̀ọ̀rọ̀', 'ndekọ_ideihea', 'enregfrappeauto', 'autoaufnahmetippen', 'تسجيل_كتابة_تلقائي', '自动录音输入', 'ऑटोरिकॉर्डटाइप', 'autograbarescribir', 'autogravardigitar', 'автозаписьпечать', 'آٹو_ریکارڈ_ٹائپنگ', 'অটোরেকর্ডটাইপ', 'autoregistradigita', 'rekamketikotomatis', '自動録音入力', 'rekodiandikaoto', 'otokayityazma', '자동녹음입력', 'tựđộngghiâmõ', 'தானியங்கிபதிவுதட்டச்சு'],
     autostatus: ['autostatus', 'matakin_kai', 'ìṣàfihàn', 'ọ̀kwa_ọnọdụ', 'statutauto', 'حالة_تلقائية', '自动状态', 'ऑटोस्टेटस', 'estadoauto', 'statusauto', 'автостатус', 'آٹو_اسٹیٹس', 'অটোস্ট্যাটাস', 'statoauto', 'statusotomatis', '自動ステータス', 'haliotomatiki', 'otodurum', '자동상태', 'tựđộngtin', 'தானியங்கிநிலை'],
+    autoreact: ['areact', 'autoreact', 'amayar_martani', 'fèsì_àkójọ', 'nzaghachi_akpaaka', 'autoreaction', 'autoreaktion', 'تفاعل_تلقائي', '自动回应', 'ऑटोरिएक्ट', 'autoreaccion', 'autoreacao', 'автореакция', 'آٹو_ری_ایکشن', 'অটোপ্রতিক্রিয়া', 'autoreazione', 'reaksiotomatis', '自動リアクション', 'itikiaoto', 'ototepki', '자동반응', 'tựđộngthảcảm', 'தானியங்கிஎதிர்வினை'],
 };
 
 function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
@@ -254,6 +260,10 @@ function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
     if (canonicalCommand === 'autostatus') {
         const exp = normTok(autostatusLangMod?.getAutostatusText?.(lang, 'cmdName'));
         return Boolean(exp && n === exp) || (n === 'autostatus' && (lang === 'en' || lang === 'pcm'));
+    }
+    if (canonicalCommand === 'autoreact') {
+        const exp = normTok(autoreactLangMod?.getAutoreactText?.(lang, 'cmdName'));
+        return Boolean(exp && n === exp) || ((n === 'autoreact' || n === 'areact') && (lang === 'en' || lang === 'pcm'));
     }
     return true;
 }
@@ -392,6 +402,7 @@ async function handleMessages(sock, messageUpdate, printLog) {
         const isAutorecordAlias = isAutorecordCommandForActiveLang(rawFirstToken, senderId);
         const isAutorecordtypeAlias = isAutorecordtypeCommandForActiveLang(rawFirstToken, senderId);
         const isAutostatusAlias = isAutostatusCommandForActiveLang(rawFirstToken, senderId);
+        const isAutoreactAlias = isAutoreactCommandForActiveLang(rawFirstToken, senderId);
 
         const isForeignLocalizedAlias =
             !isAutoreadAlias &&
@@ -399,8 +410,9 @@ async function handleMessages(sock, messageUpdate, printLog) {
             !isAutorecordAlias &&
             !isAutorecordtypeAlias &&
             !isAutostatusAlias &&
+            !isAutoreactAlias &&
             Object.entries(commandAliases).some(([canonical, aliases]) =>
-                ['autoread', 'autotyping', 'autorecord', 'autorecordtype', 'autostatus'].includes(canonical) &&
+                ['autoread', 'autotyping', 'autorecord', 'autorecordtype', 'autostatus', 'autoreact'].includes(canonical) &&
                 aliases.some((a) => normTok(a) === rawFirstToken)
             );
         if (isForeignLocalizedAlias) return;
@@ -415,7 +427,9 @@ async function handleMessages(sock, messageUpdate, printLog) {
                         ? 'autorecordtype'
                         : isAutostatusAlias
                             ? 'autostatus'
-                            : resolveCommand(rawFirstToken, senderId);
+                            : isAutoreactAlias
+                                ? 'autoreact'
+                                : resolveCommand(rawFirstToken, senderId);
         const args = rawText.replace(/^[^\s]*\s?/, '');
         const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
 
@@ -743,7 +757,14 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 const len = userMessage.startsWith('.screenshot') ? 11 : userMessage.startsWith('.ssweb') ? 6 : 3;
                 await handleSsCommand(sock, chatId, message, userMessage.slice(len).trim()); break;
             }
-            case ['.areact', '.autoreact', '.autoreaction'].some((p) => userMessage.startsWith(p)): await handleAreactCommand(sock, chatId, message, isOwnerOrSudoCheck); break;
+            case isAutoreactAlias: {
+                const split = rawText.replace(/^[^\s]+\s*/i, '').trim().split(/\s+/).filter(Boolean);
+                await handleAreactCommand(sock, chatId, message, isOwnerOrSudoCheck, split);
+                commandExecuted = true; break;
+            }
+            case ['.areact', '.autoreact', '.autoreaction'].some((p) => userMessage.startsWith(p)):
+                await handleAreactCommand(sock, chatId, message, isOwnerOrSudoCheck, userMessage.split(' ').slice(1));
+                commandExecuted = true; break;
             case userMessage.startsWith('.sudo'): await sudoCommand(sock, chatId, message); break;
             case ['.goodnight', '.lovenight', '.gn'].includes(userMessage): await goodnightCommand(sock, chatId, message); break;
             case userMessage === '.poet' || userMessage === '.poetry': await poetCommand(sock, chatId, message); break;
