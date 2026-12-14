@@ -43,7 +43,7 @@ const DEFAULT_CONFIG = {
     infinite: false,
     allChats: true,
     groups: true,
-    openGroups: true,
+    unlockedGroups: true,
     lockedGroups: true,
     dms: true,
     filterType: 'include',
@@ -145,16 +145,18 @@ function normalizeAutorecordConfig(raw = {}) {
         else { allChats = true; groups = true; dms = true; }
     }
 
-    const openGroups = typeof raw.openGroups === 'boolean'
-        ? raw.openGroups
-        : typeof raw.openedGroups === 'boolean'
-            ? raw.openedGroups
-            : groups;
+    const unlockedGroups = typeof raw.unlockedGroups === 'boolean'
+        ? raw.unlockedGroups
+        : typeof raw.openGroups === 'boolean'
+            ? raw.openGroups
+            : typeof raw.openedGroups === 'boolean'
+                ? raw.openedGroups
+                : groups;
     const lockedGroups = typeof raw.lockedGroups === 'boolean'
         ? raw.lockedGroups
         : groups;
 
-    groups = Boolean(openGroups || lockedGroups);
+    groups = Boolean(unlockedGroups || lockedGroups);
     const mode = !allChats && groups && !dms ? 'groups' : !allChats && !groups && dms ? 'dms' : 'all';
     const parsedDur = parseInt(raw.duration, 10);
     const duration = VALID_DURATIONS.includes(parsedDur) ? parsedDur : DEFAULT_DURATION;
@@ -162,7 +164,7 @@ function normalizeAutorecordConfig(raw = {}) {
 
     return {
         enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled,
-        mode, duration, infinite, allChats, groups, openGroups, lockedGroups, dms, filterType,
+        mode, duration, infinite, allChats, groups, unlockedGroups, lockedGroups, dms, filterType,
         includeMode: filterType === 'include',
         numberList: filterType === 'include' ? includeNumbers : excludeNumbers,
         includeNumbers, excludeNumbers,
@@ -215,10 +217,11 @@ async function pushAutorecordToSupabase(normalized, userIdOverride = null, disar
                       },
                   }
                 : {}),
-            autorecord: normalized.enabled, autorecordMode: normalized.mode, autorecordDuration: normalized.duration,
-            autorecordInfinite: normalized.infinite, autorecordIncludeMode: normalized.includeMode,
-            autorecordNumberList: normalized.numberList, autorecordActiveSessions: count,
-            autorecordConfig: { ...normalized, activeSessions: count },
+            autorecord: normalized.enabled, autorecordMode: normalized.mode,
+            autorecordUnlockedGroups: normalized.unlockedGroups, autorecordLockedGroups: normalized.lockedGroups,
+            autorecordDuration: normalized.duration, autorecordInfinite: normalized.infinite,
+            autorecordIncludeMode: normalized.includeMode, autorecordNumberList: normalized.numberList,
+            autorecordActiveSessions: count, autorecordConfig: { ...normalized, activeSessions: count },
         };
         await fetch(`${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`, {
             method: 'PATCH',
@@ -283,7 +286,11 @@ async function syncAutorecordFromSupabaseIfAvailable(sock = null, force = false)
                 mode: remoteAr.mode || remoteControls?.autorecordMode || 'all',
                 duration: remoteAr.duration ?? remoteControls?.autorecordDuration ?? DEFAULT_DURATION,
                 infinite: typeof remoteAr.infinite === 'boolean' ? remoteAr.infinite : Boolean(remoteControls?.autorecordInfinite),
-                openGroups: typeof remoteAr.openGroups === 'boolean' ? remoteAr.openGroups : remoteControls?.autorecordOpenGroups,
+                unlockedGroups: typeof remoteAr.unlockedGroups === 'boolean'
+                    ? remoteAr.unlockedGroups
+                    : typeof remoteAr.openGroups === 'boolean'
+                        ? remoteAr.openGroups
+                        : remoteControls?.autorecordUnlockedGroups ?? remoteControls?.autorecordOpenGroups,
                 lockedGroups: typeof remoteAr.lockedGroups === 'boolean' ? remoteAr.lockedGroups : remoteControls?.autorecordLockedGroups,
                 includeMode: typeof remoteAr.includeMode === 'boolean' ? remoteAr.includeMode : Boolean(remoteControls?.autorecordIncludeMode),
                 numberList: Array.isArray(remoteAr.numberList) ? remoteAr.numberList : remoteControls?.autorecordNumberList || [],
@@ -409,7 +416,7 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} ${durCmd} ${infCmd}`,
             `• .${cmd} ${allCmd}`,
             `• .${cmd} ${groupsCmd}`,
-            `• .${cmd} opengroups`,
+            `• .${cmd} unlockedgroups`,
             `• .${cmd} lockedgroups`,
             `• .${cmd} ${dmsCmd}`,
             `• .${cmd} +${incCmd} ${numsHint}`,
@@ -440,7 +447,7 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
         `⏱️ ${getAutorecordText(langCode, 'duration')}: ${durLabel}`,
         `🌐 ${getAutorecordText(langCode, 'allChats')}: ${formatBoolWithSign(cfg.allChats, langCode)}`,
         `👥 ${getAutorecordText(langCode, 'groups')}: ${formatBoolWithSign(cfg.groups, langCode)}`,
-        `🔓 Open Groups: ${formatBoolWithSign(cfg.openGroups, langCode)}`,
+        `🔓 Unlocked Groups: ${formatBoolWithSign(cfg.unlockedGroups, langCode)}`,
         `🔒 Locked Groups: ${formatBoolWithSign(cfg.lockedGroups, langCode)}`,
         `💬 ${getAutorecordText(langCode, 'dms')}: ${formatBoolWithSign(cfg.dms, langCode)}`,
         `📋 ${getAutorecordText(langCode, 'filter')}: ${filterLabel}`,
@@ -493,7 +500,8 @@ async function isGroupLockedChat(sock, chatId) {
 
     try {
         const meta = await activeSock.groupMetadata(jid);
-        const locked = Boolean(meta?.announce);
+        const rawAnnounce = meta?.announce ?? meta?.data?.announce;
+        const locked = rawAnnounce === true || rawAnnounce === 1 || String(rawAnnounce).toLowerCase() === 'true';
         groupLockCache.set(jid, { locked, fetchedAt: Date.now() });
         return locked;
     } catch (e) {
@@ -519,7 +527,7 @@ function getPresenceTargets(targetChatId, message) {
     const set = new Set();
     if (targetChatId) set.add(String(targetChatId).trim());
     const rawRemote = message?.key?.remoteJid;
-    if (rawRemote && rawRemote !== 'status@broadcast' && !String(rawRemote).endsWith('@g.us')) set.add(String(rawRemote).trim());
+    if (rawRemote && rawRemote !== 'status@broadcast') set.add(String(rawRemote).trim());
     return Array.from(set);
 }
 
@@ -549,11 +557,12 @@ function stopAllInfiniteRecordings(force = false, sock = null) {
 
 async function startInfiniteRecording(sock, chatId, message = null) {
     if (sock) activeSockRef = sock;
-    const isStillActive = () => {
+    const isStillActive = async () => {
         const cfg = readAutorecordConfig();
-        return Boolean(cfg.enabled && cfg.infinite);
+        if (!cfg.enabled || !cfg.infinite) return false;
+        return matchesChatTarget(sock || activeSockRef, chatId, cfg);
     };
-    if (!isStillActive()) {
+    if (!(await isStillActive())) {
         stopAllInfiniteRecordings(true, sock);
         return false;
     }
@@ -597,12 +606,12 @@ async function matchesChatTarget(sock, remoteJid, cfg) {
         return Boolean(cfg.allChats || cfg.dms);
     }
 
-    const locked = await isGroupLockedChat(sock, jid);
-    if (cfg.allChats) {
-        return locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.openGroups);
+    if (!cfg.allChats && !cfg.groups) {
+        return false;
     }
-    if (!cfg.groups) return false;
-    return locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.openGroups);
+
+    const locked = await isGroupLockedChat(sock, jid);
+    return locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.unlockedGroups);
 }
 
 function numberMatchesList(senderNumber, list) {
@@ -651,7 +660,7 @@ async function handleAutorecordForMessage(sock, chatId, userMessage, message) {
         const refreshMs = duration <= 10 ? 2000 : 5000;
         const totalLoops = Math.floor((duration * 1000) / refreshMs);
 
-        for (const jid of targets) { try { await sock.presenceSubscribe(jid); } catch (e) {} }
+        for (const jid of targets) { try { await (sock || activeSockRef)?.presenceSubscribe?.(jid); } catch (e) {} }
         await delay(200);
         await sendPresenceToTargets(sock, targets, 'available');
         await delay(200);
@@ -745,32 +754,32 @@ async function autorecordCommand(sock, chatId, message, args = [], userArgs = []
             return;
         }
         const flags = second === 'groups'
-            ? { allChats: false, groups: true, openGroups: true, lockedGroups: true, dms: false, mode: 'groups' }
+            ? { allChats: false, groups: true, unlockedGroups: true, lockedGroups: true, dms: false, mode: 'groups' }
             : second === 'dms'
-                ? { allChats: false, groups: false, openGroups: false, lockedGroups: false, dms: true, mode: 'dms' }
-                : { allChats: true, groups: true, openGroups: true, lockedGroups: true, dms: true, mode: 'all' };
+                ? { allChats: false, groups: false, unlockedGroups: false, lockedGroups: false, dms: true, mode: 'dms' }
+                : { allChats: true, groups: true, unlockedGroups: true, lockedGroups: true, dms: true, mode: 'all' };
         const updated = saveAutorecordConfig({ ...current, ...flags }, uid);
         await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
         return;
     }
     if (first === 'all') {
-        const updated = saveAutorecordConfig({ ...current, allChats: true, groups: true, openGroups: true, lockedGroups: true, dms: true, mode: 'all' }, uid);
+        const updated = saveAutorecordConfig({ ...current, allChats: true, groups: true, unlockedGroups: true, lockedGroups: true, dms: true, mode: 'all' }, uid);
         await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
         return;
     }
     if (first === 'groups') {
-        const updated = saveAutorecordConfig({ ...current, allChats: false, groups: true, openGroups: true, lockedGroups: true, dms: false, mode: 'groups' }, uid);
+        const updated = saveAutorecordConfig({ ...current, allChats: false, groups: true, unlockedGroups: true, lockedGroups: true, dms: false, mode: 'groups' }, uid);
         await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
         return;
     }
-    if (['opengroups', 'openedgroups', 'open'].includes(first)) {
-        const nextOpen = second === 'off' ? false : second === 'on' ? true : !current.openGroups;
-        const nextGroups = Boolean(nextOpen || current.lockedGroups);
+    if (['unlockedgroups', 'opengroups', 'openedgroups', 'unlocked', 'open'].includes(first)) {
+        const nextUnlocked = second === 'off' ? false : second === 'on' ? true : !current.unlockedGroups;
+        const nextGroups = Boolean(nextUnlocked || current.lockedGroups);
         const updated = saveAutorecordConfig({
             ...current,
             allChats: false,
             groups: nextGroups,
-            openGroups: nextOpen,
+            unlockedGroups: nextUnlocked,
             mode: nextGroups && !current.dms ? 'groups' : current.mode,
         }, uid);
         await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
@@ -778,7 +787,7 @@ async function autorecordCommand(sock, chatId, message, args = [], userArgs = []
     }
     if (['lockedgroups', 'locked'].includes(first)) {
         const nextLocked = second === 'off' ? false : second === 'on' ? true : !current.lockedGroups;
-        const nextGroups = Boolean(current.openGroups || nextLocked);
+        const nextGroups = Boolean(current.unlockedGroups || nextLocked);
         const updated = saveAutorecordConfig({
             ...current,
             allChats: false,
@@ -794,7 +803,7 @@ async function autorecordCommand(sock, chatId, message, args = [], userArgs = []
             await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordText(langCode, 'alreadySetTitle'), '*DMs*', `.${cmd} ${allCmd}`, langCode) }, { quoted: message });
             return;
         }
-        const updated = saveAutorecordConfig({ ...current, allChats: false, groups: false, openGroups: false, lockedGroups: false, dms: true, mode: 'dms' }, uid);
+        const updated = saveAutorecordConfig({ ...current, allChats: false, groups: false, unlockedGroups: false, lockedGroups: false, dms: true, mode: 'dms' }, uid);
         await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
         return;
     }
