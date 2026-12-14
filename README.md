@@ -71,7 +71,7 @@
 
 <br>
 
-**WALLYJAYTECH-MD** (`https://www.wallyjaytech-md.online`) is the official web home for the **WALLYJAYTECH-MD** (also searched as **WalidTech MD** / **WallyJayTech MD**) multi-device WhatsApp bot ecosystem. Whether you are setting up a bot slot, managing live bot controls, or exploring features and guides, start at **[https://www.wallyjaytech-md.online](https://www.wallyjaytech-md.online)**.
+**WALLYJAYTECH-MD** (`https://www.wallyjaytech-md.online`) is the official web home for the **WALLYJAYTECH-MD** (also searched as **wallyjaytech-md**) multi-device WhatsApp bot ecosystem. Whether you are setting up a bot slot, managing live bot controls, or exploring features and guides, start at **[https://www.wallyjaytech-md.online](https://www.wallyjaytech-md.online)**.
 
 <table align="center">
 <tr>
