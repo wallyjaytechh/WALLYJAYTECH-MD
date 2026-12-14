@@ -142,10 +142,12 @@ function normalizeAutotypingConfig(raw = {}) {
     let allChats = typeof raw.allChats === 'boolean' ? raw.allChats : true;
     let groups = typeof raw.groups === 'boolean' ? raw.groups : true;
     let dms = typeof raw.dms === 'boolean' ? raw.dms : true;
-    if (typeof raw.allChats !== 'boolean' && raw.mode) {
-        if (raw.mode === 'groups') { allChats = false; groups = true; dms = false; }
-        else if (raw.mode === 'dms') { allChats = false; groups = false; dms = true; }
-        else { allChats = true; groups = true; dms = true; }
+    if (raw.mode === 'groups') {
+        allChats = false; groups = true; dms = false;
+    } else if (raw.mode === 'dms') {
+        allChats = false; groups = false; dms = true;
+    } else if (raw.mode === 'all') {
+        allChats = true; groups = true; dms = true;
     }
 
     const unlockedGroups = typeof raw.unlockedGroups === 'boolean'
@@ -159,8 +161,16 @@ function normalizeAutotypingConfig(raw = {}) {
         ? raw.lockedGroups
         : groups;
 
-    groups = Boolean(unlockedGroups || lockedGroups);
-    const mode = !allChats && groups && !dms ? 'groups' : !allChats && !groups && dms ? 'dms' : 'all';
+    if (raw.mode !== 'dms') {
+        groups = Boolean(unlockedGroups || lockedGroups);
+    }
+    const mode = raw.mode === 'dms'
+        ? 'dms'
+        : !allChats && groups && !dms
+            ? 'groups'
+            : !allChats && !groups && dms
+                ? 'dms'
+                : 'all';
     const parsedDur = parseInt(raw.duration, 10);
     const duration = VALID_DURATIONS.includes(parsedDur) ? parsedDur : DEFAULT_DURATION;
     const infinite = Boolean(raw.infinite);
@@ -538,7 +548,12 @@ async function sendPresenceToTargets(sock, jids, state) {
     const activeSock = sock || activeSockRef;
     if (!activeSock || typeof activeSock.sendPresenceUpdate !== 'function') return;
     for (const jid of jids) {
-        try { await activeSock.sendPresenceUpdate(state, jid); } catch (e) {}
+        try {
+            await activeSock.sendPresenceUpdate(state, jid);
+            console.log('[AUTOTYPING PRESENCE OK]', state, jid);
+        } catch (e) {
+            console.error('[AUTOTYPING PRESENCE ERR]', state, jid, e?.message || e);
+        }
     }
 }
 
