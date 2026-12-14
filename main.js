@@ -322,11 +322,10 @@ async function handleMessages(sock, messageUpdate, printLog) {
         storeMessage(sock, message);
 
         if (!isGroup && message.key.remoteJid?.endsWith('@lid')) {
-            log('🔍 LID KEY:', JSON.stringify(message.key));
             try {
                 const store = require('./lib/lightweight_store');
                 const realJid = message.key.participant || message.participant || message.verifiedBizAcc || null;
-                if (realJid?.includes('@s.whatsapp.net')) { store.contacts[message.key.remoteJid] = { id: realJid }; log(`📌 Cached LID: ${message.key.remoteJid} → ${realJid}`); }
+                if (realJid?.includes('@s.whatsapp.net')) { store.contacts[message.key.remoteJid] = { id: realJid }; }
             } catch {}
         }
 
@@ -343,8 +342,6 @@ async function handleMessages(sock, messageUpdate, printLog) {
         const senderIsSudo = await isSudo(senderId);
         const senderIsOwnerOrSudo = await isOwnerOrSudo(senderId, sock, chatId);
 
-        log('═══════════════════════════════════════\n📨 MESSAGE DEBUG\n├ chatId:', chatId, '\n├ isGroup:', isGroup, '\n├ fromMe:', message.key.fromMe, '\n├ senderId:', senderId, '\n├ isSudo:', senderIsSudo, '\n├ isOwnerOrSudo:', senderIsOwnerOrSudo, '\n═══════════════════════════════════════');
-
         if (message.message?.buttonsResponseMessage) {
             const btn = message.message.buttonsResponseMessage.selectedButtonId;
             if (btn === 'channel') { await sock.sendMessage(chatId, { text: '📢 *Join our Channel:*\nhttps://whatsapp.com/channel/0029Vb64CFeHFxP6SQN1VY0I' }, { quoted: message }); return; }
@@ -352,8 +349,8 @@ async function handleMessages(sock, messageUpdate, printLog) {
             if (btn === 'support') { await sock.sendMessage(chatId, { text: '🔗 *Support*\n\nhttps://chat.whatsapp.com/KWr561NJbHGGrT8YCSRibi?mode=wwt' }, { quoted: message }); return; }
         }
 
-        try { if (await handleMenuNumberReply(sock, message, chatId)) { log('✅ Menu number reply handled'); return; } }
-        catch (e) { log('⚠️ Menu number reply error:', e.message); }
+        try { if (await handleMenuNumberReply(sock, message, chatId)) { return; } }
+        catch (e) {}
 
         const rawMessageText = (
             message.message?.conversation?.trim() ||
@@ -422,12 +419,8 @@ async function handleMessages(sock, messageUpdate, printLog) {
         const args = rawText.replace(/^[^\s]*\s?/, '');
         const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
 
-        log('═══════════════════════════════════════\n🔧 COMMAND PARSED\n├ userMessage:', userMessage, '\n├ rawText:', rawText, '\n├ resolvedCommand:', resolvedCommand, '\n├ args:', args, '\n├ chatId (for reply):', chatId, '\n═══════════════════════════════════════');
-        log(`📝 Command used in ${isGroup ? 'group' : 'private'}: ${resolvedCommand} (prefix: ${currentPrefix || 'none'})`);
-
         const isPublic = readPublicFlag();
         const isOwnerOrSudoCheck = message.key.fromMe || senderIsOwnerOrSudo;
-        log('═══════════════════════════════════════\n🔒 ACCESS CHECK\n├ isPublic:', isPublic, '\n├ isOwnerOrSudoCheck:', isOwnerOrSudoCheck, '\n├ willExecute:', isPublic || isOwnerOrSudoCheck, '\n═══════════════════════════════════════');
 
         if (isBanned(senderId) && !userMessage.startsWith('.unban')) {
             if (Math.random() < 0.1) await sock.sendMessage(chatId, { text: '❌ You are banned from using the bot. Contact an admin to get unbanned.', ...channelInfo });
@@ -452,7 +445,7 @@ async function handleMessages(sock, messageUpdate, printLog) {
             } catch {}
         }
 
-        if (!isPublic && !isOwnerOrSudoCheck) { log('⛔ BLOCKED: Private mode + not owner/sudo'); return; }
+        if (!isPublic && !isOwnerOrSudoCheck) { return; }
 
         const adminCommands = ['.mute', '.unmute', '.promote', '.demote', '.kick', '.tagall', '.tagnotadmin', '.hidetag', '.antilink', '.antitag', '.setgdesc', '.setgname', '.setgpp'];
         const isAdminCommand = adminCommands.some((c) => userMessage.startsWith(c));
@@ -515,7 +508,7 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 try {
                     if (!fs.existsSync('./data/messageCount.json')) { fs.mkdirSync('./data', { recursive: true }); fs.writeFileSync('./data/messageCount.json', JSON.stringify(data, null, 2)); }
                     else data = JSON.parse(fs.readFileSync('./data/messageCount.json', 'utf8'));
-                } catch (e) { log('Error reading access mode:', e); }
+                } catch (e) {}
                 const action = userMessage.split(' ')[1]?.toLowerCase();
                 if (!action) {
                     const cur = data.isPublic ? 'public' : 'private';
@@ -536,7 +529,6 @@ async function handleMessages(sock, messageUpdate, printLog) {
                     fs.writeFileSync('./data/messageCount.json', JSON.stringify(data, null, 2));
                     await sock.sendMessage(chatId, { text: `${action === 'public' ? '🌐 *PUBLIC MODE' : '🔒 *PRIVATE MODE'} ACTIVATED*\n\n${action === 'public' ? '✅ Everyone can now use bot commands' : '🔐 Only bot owner can use commands now'}`, ...channelInfo }, { quoted: message });
                 } catch (e) {
-                    log('Error updating access mode:', e);
                     await sock.sendMessage(chatId, { text: '❌ Failed to update bot access mode', ...channelInfo }, { quoted: message });
                 }
                 break;
@@ -725,9 +717,8 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 await textmakerCommand(sock, chatId, message, userMessage, userMessage.slice(1).split(/\s+/)[0]); break;
             case userMessage.startsWith('.antidelete'): {
                 const antideleteArgs = userMessage.slice(11).trim().split(' ');
-                log('🔍 Antidelete command detected | 📦 Args:', antideleteArgs);
-                try { await handleAntideleteCommand(sock, chatId, message, antideleteArgs); log('✅ Antidelete command executed'); }
-                catch (e) { log('❌ Antidelete error:', e); }
+                try { await handleAntideleteCommand(sock, chatId, message, antideleteArgs); }
+                catch (e) {}
                 commandExecuted = true; break;
             }
             case userMessage === '.surrender': await handleTicTacToeMove(sock, chatId, senderId, 'surrender'); break;
@@ -827,9 +818,7 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 commandExecuted = false; break;
         }
 
-        log('📤 SWITCH END. commandExecuted:', commandExecuted);
         if (commandExecuted !== false) {
-            log('✅ Command executed, showing typing/recording indicator');
             const rtPostFn = typeof showRecordTypeAfterCommand === 'function'
                 ? showRecordTypeAfterCommand
                 : typeof showAutorecordtypeAfterCommand === 'function'
