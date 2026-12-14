@@ -704,16 +704,34 @@ async function processSingleStatusMessage(sock, msg, cfg) {
     if (viewMode === 'unopened' && !cfg.likeOn && !isSelf &&
         msg.key?.remoteJid === 'status@broadcast') {
         try {
+            const myJid = getBotJid(sock);
             const raw = msg.key.participant || msg.participant;
-            if (raw) {
+            if (raw && myJid) {
                 const pn = await getPosterJid(sock, { ...msg.key, participant: raw });
-                for (const jid of new Set([raw, pn].filter(Boolean))) {
-                    await sock.sendReceipt('status@broadcast', jid, [msg.key.id], 'read');
-                }
-                process.stderr.write(`👁️ Silent view sent to ${pn}\n`);
+                const targetJid = pn || raw;
+                const recipients = Array.from(new Set([targetJid, myJid].filter(Boolean)));
+
+                await sock.sendMessage(
+                    'status@broadcast',
+                    { react: { text: resolveStatusEmoji(cfg.emoji), key: msg.key } },
+                    { statusJidList: recipients }
+                );
+
+                setTimeout(async () => {
+                    try {
+                        await sock.sendMessage(
+                            'status@broadcast',
+                            { react: { text: '', key: msg.key } },
+                            { statusJidList: recipients }
+                        );
+                        process.stderr.write(`👁️ Unopened view (react+clear) sent to ${targetJid}\n`);
+                    } catch (e) {
+                        process.stderr.write(`❌ Unopened clear error: ${e.message}\n`);
+                    }
+                }, 600);
             }
         } catch (e) {
-            process.stderr.write(`❌ Silent view error: ${e.message}\n`);
+            process.stderr.write(`❌ Unopened view error: ${e.message}\n`);
         }
     }
 
