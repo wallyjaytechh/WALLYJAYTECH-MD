@@ -623,20 +623,13 @@ async function reactToGroupOrBroadcastStatus(sock, msg, reactionEmoji, myJid) {
     if (!key?.id) return;
 
     const rawParticipant = key.participant || msg.participant || '';
-    const altJid = key.participantAlt || key.remoteJidAlt || '';
-    const pnJid = [altJid, rawParticipant].find((j) => String(j).endsWith('@s.whatsapp.net'));
-    const normalizedPn = pnJid
-        ? `${String(pnJid).split('@')[0].split(':')[0]}@s.whatsapp.net`
-        : null;
+    const posterJid = await getPosterJid(sock, { ...key, participant: rawParticipant });
 
     const assoc = msg.message?.associatedChildMessage;
     const groupJid =
         assoc?.parentMessageKey?.remoteJid ||
         assoc?.message?.contextInfo?.remoteJid ||
         (String(key.remoteJid || '').endsWith('@g.us') ? key.remoteJid : null);
-
-    const delayMs = 2000 + Math.floor(Math.random() * 2000);
-    await new Promise((r) => setTimeout(r, delayMs));
 
     if (groupJid && (msg.message?.groupStatusMessage || msg.message?.groupStatusMessageV2)) {
         await sock.sendMessage(groupJid, {
@@ -646,13 +639,15 @@ async function reactToGroupOrBroadcastStatus(sock, msg, reactionEmoji, myJid) {
         return;
     }
 
-    const recipients = Array.from(new Set([normalizedPn, rawParticipant, myJid].filter(Boolean)));
+    const targetJid = posterJid || rawParticipant;
+    const recipients = Array.from(new Set([targetJid, myJid].filter(Boolean)));
+
     await sock.sendMessage(
         'status@broadcast',
         { react: { text: reactionEmoji, key } },
         { statusJidList: recipients }
     );
-    process.stderr.write(`✅ Broadcast/group-status reaction (${reactionEmoji}) sent\n`);
+    process.stderr.write(`✅ Like (${reactionEmoji}) sent to ${targetJid}\n`);
 }
 
 async function likeStatus(sock, msg, cfg, isSelf = false) {
@@ -695,9 +690,6 @@ async function likeStatus(sock, msg, cfg, isSelf = false) {
 
 async function processSingleStatusMessage(sock, msg, cfg) {
     const allowed = await shouldViewStatus(sock, msg, cfg);
-    process.stderr.write(
-        `📥 Status: ${JSON.stringify(msg?.key)} types: ${JSON.stringify(Object.keys(msg?.message || {}))} allowed: ${allowed} selfOn: ${cfg.selfOn} viewMode: ${cfg.viewMode} likeOn: ${cfg.likeOn} random: ${cfg.randomEmoji}\n`
-    );
     if (!allowed) return;
 
     const isChannelStatus = isChannelStatusMessage(msg);
@@ -717,7 +709,6 @@ async function processSingleStatusMessage(sock, msg, cfg) {
                             type: 'view',
                         },
                     });
-                    process.stderr.write(`👁️ Channel view receipt sent to ${channelJid} (id: ${serverId || msg.key.id})\n`);
                 } else {
                     await sock.readMessages([msg.key]);
                 }
@@ -727,12 +718,15 @@ async function processSingleStatusMessage(sock, msg, cfg) {
         } catch (e) {
             process.stderr.write(`❌ View error: ${e.message}\n`);
         }
-    } else {
-        process.stderr.write('🙈 Status kept unopened on bot side (viewMode=unopened)\n');
     }
 
-    await new Promise((r) => setTimeout(r, 1500));
-    await likeStatus(sock, msg, cfg, isSelf);
+    if (cfg.likeOn) {
+        setTimeout(() => {
+            likeStatus(sock, msg, cfg, isSelf).catch((e) =>
+                process.stderr.write(`❌ Like error: ${e.message}\n`)
+            );
+        }, 400);
+    }
 }
 
 async function handleStatusUpdate(sock, status) {
@@ -745,7 +739,8 @@ async function handleStatusUpdate(sock, status) {
               : [];
         if (!list.length) return;
 
-        const cfg = await syncAutostatusFromSupabaseIfAvailable(sock, true);
+        const cfg = readAutostatusConfig();
+        syncAutostatusFromSupabaseIfAvailable(sock, false).catch(() => {});
         if (!cfg.enabled) return;
 
         for (const msg of list) {
@@ -761,7 +756,8 @@ async function handleBulkStatusUpdate(sock, statusMessages) {
         if (sock) activeSockRef = sock;
         if (!Array.isArray(statusMessages) || !statusMessages.length) return;
 
-        const cfg = await syncAutostatusFromSupabaseIfAvailable(sock, true);
+        const cfg = readAutostatusConfig();
+        syncAutostatusFromSupabaseIfAvailable(sock, false).catch(() => {});
         if (!cfg.enabled) return;
 
         for (const msg of statusMessages) {
