@@ -711,8 +711,16 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               : mek.message;
 
           const remoteJid = String(mek.key?.remoteJid || '');
+          const isGroupStatus = Boolean(
+            mek.isGroupStatus ||
+            mek.message?.groupStatusMessage ||
+            mek.message?.groupStatusMessageV2 ||
+            mek.message?.associatedChildMessage
+          );
           const isBroadcastOrChannel =
-            remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter');
+            remoteJid === 'status@broadcast' ||
+            remoteJid.endsWith('@newsletter') ||
+            (remoteJid.endsWith('@g.us') && isGroupStatus);
 
           if (mek.key && isBroadcastOrChannel) {
             if (mek.key.fromMe) {
@@ -726,15 +734,25 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             if (chatUpdate.messages.length > 1) {
               const sm = chatUpdate.messages.filter((msg) => {
                 const rJid = String(msg.key?.remoteJid || '');
+                const msgIsGroupStatus = Boolean(
+                  msg.isGroupStatus ||
+                  msg.message?.groupStatusMessage ||
+                  msg.message?.groupStatusMessageV2 ||
+                  msg.message?.associatedChildMessage
+                );
                 return (
                   msg.key &&
-                  (rJid === 'status@broadcast' || rJid.endsWith('@newsletter')) &&
+                  (rJid === 'status@broadcast' ||
+                    rJid.endsWith('@newsletter') ||
+                    (rJid.endsWith('@g.us') && msgIsGroupStatus)) &&
                   !msg.key.fromMe
                 );
               });
               if (sm.length > 0) handleBulkStatusUpdate(XeonBotInc, sm).catch(() => {});
             }
-            if (remoteJid.endsWith('@newsletter')) return;
+            if (remoteJid.endsWith('@newsletter') || (remoteJid.endsWith('@g.us') && isGroupStatus)) {
+              return;
+            }
           }
 
           if (!XeonBotInc.public && !mek.key.fromMe && chatUpdate.type === 'notify') {
