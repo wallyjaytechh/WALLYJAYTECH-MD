@@ -160,7 +160,8 @@ function normalizeAutostatusConfig(raw = {}) {
     const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled;
     const likeOn = enabled ? Boolean(raw.likeOn) : false;
     const selfOn = Boolean(raw.selfOn);
-    const viewMode = normalizeViewMode(raw.viewMode ?? raw.autostatusViewMode);
+    const rawViewMode = normalizeViewMode(raw.viewMode ?? raw.autostatusViewMode);
+    const viewMode = enabled && likeOn ? rawViewMode : 'viewed';
     const emoji = resolveStatusEmoji(raw.emoji);
     const randomEmoji = enabled && likeOn ? Boolean(raw.randomEmoji ?? raw.autostatusRandomEmoji) : false;
 
@@ -701,40 +702,6 @@ async function processSingleStatusMessage(sock, msg, cfg) {
         }
     }
 
-    if (viewMode === 'unopened' && !cfg.likeOn && !isSelf &&
-        msg.key?.remoteJid === 'status@broadcast') {
-        try {
-            const myJid = getBotJid(sock);
-            const raw = msg.key.participant || msg.participant;
-            if (raw && myJid) {
-                const pn = await getPosterJid(sock, { ...msg.key, participant: raw });
-                const targetJid = pn || raw;
-                const recipients = Array.from(new Set([targetJid, myJid].filter(Boolean)));
-
-                await sock.sendMessage(
-                    'status@broadcast',
-                    { react: { text: resolveStatusEmoji(cfg.emoji), key: msg.key } },
-                    { statusJidList: recipients }
-                );
-
-                setTimeout(async () => {
-                    try {
-                        await sock.sendMessage(
-                            'status@broadcast',
-                            { react: { text: '', key: msg.key } },
-                            { statusJidList: recipients }
-                        );
-                        process.stderr.write(`👁️ Unopened view (react+clear) sent to ${targetJid}\n`);
-                    } catch (e) {
-                        process.stderr.write(`❌ Unopened clear error: ${e.message}\n`);
-                    }
-                }, 600);
-            }
-        } catch (e) {
-            process.stderr.write(`❌ Unopened view error: ${e.message}\n`);
-        }
-    }
-
     if (cfg.likeOn) {
         setTimeout(() => {
             const latestCfg = readAutostatusConfig();
@@ -886,6 +853,21 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 );
                 return;
             }
+            if (targetView === 'unopened' && (!current.enabled || !current.likeOn)) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatUsageCard(
+                            getAutostatusText(langCode, 'likesRequiredTitle'),
+                            getAutostatusText(langCode, 'likesRequiredLine'),
+                            `.${cmd} ${likeCmd} ${onCmd}`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
             if (normalizeViewMode(current.viewMode) === targetView) {
                 await sock.sendMessage(
                     chatId,
@@ -941,7 +923,7 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 );
                 return;
             }
-            const updated = saveAutostatusConfig({ ...current, enabled: false, likeOn: false, randomEmoji: false }, uid);
+            const updated = saveAutostatusConfig({ ...current, enabled: false, likeOn: false, randomEmoji: false, viewMode: 'viewed' }, uid);
             await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
             return;
         }
@@ -993,7 +975,12 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 return;
             }
             const updated = saveAutostatusConfig(
-                { ...current, likeOn: targetLike, randomEmoji: targetLike ? current.randomEmoji : false },
+                {
+                    ...current,
+                    likeOn: targetLike,
+                    randomEmoji: targetLike ? current.randomEmoji : false,
+                    viewMode: targetLike ? current.viewMode : 'viewed',
+                },
                 uid
             );
             await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
