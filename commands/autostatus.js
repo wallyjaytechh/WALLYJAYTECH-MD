@@ -618,6 +618,43 @@ async function getPosterJid(sock, key) {
     return `${String(pn).split('@')[0].split(':')[0]}@s.whatsapp.net`;
 }
 
+async function reactToGroupOrBroadcastStatus(sock, msg, reactionEmoji, myJid) {
+    const key = msg?.key;
+    if (!key?.id) return;
+
+    const rawParticipant = key.participant || msg.participant || '';
+    const altJid = key.participantAlt || key.remoteJidAlt || '';
+    const pnJid = [altJid, rawParticipant].find((j) => String(j).endsWith('@s.whatsapp.net'));
+    const normalizedPn = pnJid
+        ? `${String(pnJid).split('@')[0].split(':')[0]}@s.whatsapp.net`
+        : null;
+
+    const assoc = msg.message?.associatedChildMessage;
+    const groupJid =
+        assoc?.parentMessageKey?.remoteJid ||
+        assoc?.message?.contextInfo?.remoteJid ||
+        (String(key.remoteJid || '').endsWith('@g.us') ? key.remoteJid : null);
+
+    const delayMs = 2000 + Math.floor(Math.random() * 2000);
+    await new Promise((r) => setTimeout(r, delayMs));
+
+    if (groupJid && (msg.message?.groupStatusMessage || msg.message?.groupStatusMessageV2)) {
+        await sock.sendMessage(groupJid, {
+            react: { text: reactionEmoji, key },
+        });
+        process.stderr.write(`✅ Group status reaction (${reactionEmoji}) sent to ${groupJid}\n`);
+        return;
+    }
+
+    const recipients = Array.from(new Set([normalizedPn, rawParticipant, myJid].filter(Boolean)));
+    await sock.sendMessage(
+        'status@broadcast',
+        { react: { text: reactionEmoji, key } },
+        { statusJidList: recipients }
+    );
+    process.stderr.write(`✅ Broadcast/group-status reaction (${reactionEmoji}) sent\n`);
+}
+
 async function likeStatus(sock, msg, cfg, isSelf = false) {
     const key = msg?.key;
     const myJid = getBotJid(sock);
@@ -649,31 +686,8 @@ async function likeStatus(sock, msg, cfg, isSelf = false) {
     const rawParticipant = key.participant || msg.participant || '';
     if (!rawParticipant && !isSelf) return;
 
-    const posterJid = isSelf ? myJid : await getPosterJid(sock, { ...key, participant: rawParticipant });
-
-    const assoc = msg.message?.associatedChildMessage;
-    const groupJid =
-        assoc?.parentMessageKey?.remoteJid ||
-        assoc?.message?.contextInfo?.remoteJid ||
-        msg.message?.groupStatusMessageV2?.message?.contextInfo?.remoteJid ||
-        msg.message?.statusMentionMessage?.message?.contextInfo?.remoteJid ||
-        (String(key.remoteJid || '').endsWith('@g.us') ? key.remoteJid : null);
-
-    const targetKey = {
-        ...key,
-        participant: rawParticipant || posterJid,
-    };
-
     try {
-        const recipients = Array.from(
-            new Set([posterJid, rawParticipant, groupJid, myJid].filter(Boolean))
-        );
-        await sock.sendMessage(
-            groupJid || 'status@broadcast',
-            { react: { text: reactionEmoji, key: targetKey } },
-            groupJid ? undefined : { statusJidList: recipients }
-        );
-        process.stderr.write(`✅ Like (${reactionEmoji}) sent to ${groupJid || posterJid || rawParticipant}\n`);
+        await reactToGroupOrBroadcastStatus(sock, msg, reactionEmoji, myJid);
     } catch (e) {
         process.stderr.write(`❌ Like error: ${e.message}\n`);
     }
