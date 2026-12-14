@@ -298,7 +298,12 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
                 includeNumbers: Array.isArray(remoteAs.includeNumbers) ? remoteAs.includeNumbers : remoteControls?.autostatusIncludeNumbers,
                 excludeNumbers: Array.isArray(remoteAs.excludeNumbers) ? remoteAs.excludeNumbers : remoteControls?.autostatusExcludeNumbers,
             });
-            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) writeConfigDiskOnly(normalizedRemote);
+            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
+                writeConfigDiskOnly(normalizedRemote);
+            }
+            if (JSON.stringify(remoteAs) !== JSON.stringify(normalizedRemote)) {
+                pushAutostatusToSupabase(normalizedRemote, userId).catch(() => {});
+            }
             return normalizedRemote;
         }
     } catch (e) { process.stderr.write(`autostatus sync error: ${e.message}\n`); }
