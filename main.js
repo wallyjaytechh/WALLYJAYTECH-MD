@@ -551,7 +551,7 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 if (!message.key.fromMe && !senderIsOwnerOrSudo) { await sock.sendMessage(chatId, { text: 'Only owner/sudo can use anticall.' }, { quoted: message }); break; }
                 await anticallCommand(sock, chatId, message, userMessage.split(' ').slice(1).join(' ')); break;
             case userMessage.startsWith('.pmblocker'): await pmblockerCommand(sock, chatId, message, userMessage.split(' ').slice(1).join(' ')); commandExecuted = true; break;
-            case userMessage === '.owner': await ownerCommand(sock, chatId); break;
+            case userMessage === '.owner': await ownerCommand(sock, chatId); commandExecuted = true; break;
             case userMessage === '.tagall': await tagAllCommand(sock, chatId, senderId, message); break;
             case userMessage === '.tagnotadmin': await tagNotAdminCommand(sock, chatId, senderId, message); break;
             case userMessage.startsWith('.hidetag'): await hideTagCommand(sock, chatId, senderId, rawText.slice(8).trim(), quotedMsgCtx, message); break;
@@ -635,8 +635,8 @@ async function handleMessages(sock, messageUpdate, printLog) {
             case userMessage.startsWith('.setauthor'): await setAuthorCommand(sock, chatId, message, rawText.slice(10).trim().split(' ')); break;
             case userMessage.startsWith('.settimezone'): await setTimezoneCommand(sock, chatId, message, rawText.slice(12).trim().split(' ')); break;
             case userMessage === '.confighelp': await configHelpCommand(sock, chatId, message); break;
-            case userMessage === '.ping': await pingCommand(sock, chatId, message); break;
-            case userMessage === '.alive': await aliveCommand(sock, chatId, message); break;
+            case userMessage === '.ping': await pingCommand(sock, chatId, message); commandExecuted = true; break;
+            case userMessage === '.alive': await aliveCommand(sock, chatId, message); commandExecuted = true; break;
             case userMessage.startsWith('.mention '): await mentionToggleCommand(sock, chatId, message, userMessage.split(' ').slice(1).join(' '), message.key.fromMe || senderIsSudo); break;
             case userMessage === '.setmention': await setMentionCommand(sock, chatId, message, message.key.fromMe || senderIsSudo); break;
             case userMessage.startsWith('.blur'): await blurCommand(sock, chatId, message, quotedMsgCtx); break;
@@ -839,17 +839,15 @@ async function handleMessages(sock, messageUpdate, printLog) {
                 commandExecuted = false; break;
         }
 
-        if (commandExecuted !== false) {
-            const rtPostFn = typeof showRecordTypeAfterCommand === 'function'
-                ? showRecordTypeAfterCommand
-                : typeof showAutorecordtypeAfterCommand === 'function'
-                    ? showAutorecordtypeAfterCommand
-                    : handleAutorecordtypeForCommand;
-            const artPostActive = await rtPostFn(sock, chatId, message);
-            if (!artPostActive) {
-                await showTypingAfterCommand(sock, chatId, message);
-                await showRecordingAfterCommand(sock, chatId, message);
-            }
+        const rtPostFn = typeof showRecordTypeAfterCommand === 'function'
+            ? showRecordTypeAfterCommand
+            : typeof showAutorecordtypeAfterCommand === 'function'
+                ? showAutorecordtypeAfterCommand
+                : handleAutorecordtypeForCommand;
+        const artPostActive = await rtPostFn(sock, chatId, message);
+        if (!artPostActive) {
+            await showTypingAfterCommand(sock, chatId, message);
+            await showRecordingAfterCommand(sock, chatId, message);
         }
         if (userMessage.startsWith('.')) await addCommandReaction(sock, message);
     } catch (error) {
