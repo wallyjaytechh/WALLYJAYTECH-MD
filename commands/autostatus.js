@@ -565,6 +565,17 @@ function getChannelJid(msg) {
     return null;
 }
 
+function isGroupStatusEvent(msg) {
+    const remote = String(msg?.key?.remoteJid || '');
+    return Boolean(
+        msg?.isGroupStatus === true ||
+        msg?.message?.groupStatusMessage ||
+        msg?.message?.groupStatusMessageV2 ||
+        msg?.message?.associatedChildMessage ||
+        (remote.endsWith('@g.us') && msg?.message?.statusMentionMessage)
+    );
+}
+
 async function isSelfStatusMessage(sock, message) {
     if (isChannelStatusMessage(message)) return false;
     const botDigits = normalizeDigits((sock?.user?.id || '').split('@')[0].split(':')[0]);
@@ -588,7 +599,8 @@ async function shouldViewStatus(sock, message, cfg) {
 
         const isChannelStatus = isChannelStatusMessage(message);
         const isBroadcastStatus = message.key.remoteJid === 'status@broadcast';
-        if (!isChannelStatus && !isBroadcastStatus) return false;
+        const isGroupStatus = isGroupStatusEvent(message);
+        if (!isChannelStatus && !isBroadcastStatus && !isGroupStatus) return false;
 
         if (isChannelStatus) return true;
 
@@ -627,14 +639,19 @@ async function reactToGroupOrBroadcastStatus(sock, msg, reactionEmoji, myJid) {
 
     const assoc = msg.message?.associatedChildMessage;
     const groupJid =
+        (String(key.remoteJid || '').endsWith('@g.us') ? key.remoteJid : null) ||
         assoc?.parentMessageKey?.remoteJid ||
         assoc?.message?.contextInfo?.remoteJid ||
-        (String(key.remoteJid || '').endsWith('@g.us') ? key.remoteJid : null);
+        msg.message?.groupStatusMessageV2?.message?.contextInfo?.remoteJid ||
+        msg.message?.groupStatusMessage?.message?.contextInfo?.remoteJid ||
+        null;
 
-    if (groupJid && (msg.message?.groupStatusMessage || msg.message?.groupStatusMessageV2)) {
-        await sock.sendMessage(groupJid, {
-            react: { text: reactionEmoji, key },
-        });
+    if (groupJid && isGroupStatusEvent(msg)) {
+        await sock.sendMessage(
+            groupJid,
+            { react: { text: reactionEmoji, key } },
+            { groupStatus: true }
+        );
         process.stderr.write(`✅ Group status reaction (${reactionEmoji}) sent to ${groupJid}\n`);
         return;
     }
@@ -734,7 +751,9 @@ async function handleStatusUpdate(sock, status) {
         if (sock) activeSockRef = sock;
         const list = Array.isArray(status?.messages)
             ? status.messages
-            : status?.key?.remoteJid === 'status@broadcast' || isChannelStatusMessage(status)
+            : status?.key?.remoteJid === 'status@broadcast' ||
+                isChannelStatusMessage(status) ||
+                isGroupStatusEvent(status)
               ? [status]
               : [];
         if (!list.length) return;
