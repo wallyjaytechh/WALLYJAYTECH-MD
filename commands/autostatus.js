@@ -259,7 +259,8 @@ function saveAutostatusConfig(nextConfig, userIdOverride = null) {
 }
 
 let lastRemoteSyncAt = 0;
-const REMOTE_SYNC_INTERVAL_MS = 3000;
+const REMOTE_SYNC_INTERVAL_MS = 2000;
+let bgSyncTimer = null;
 
 async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false) {
     if (sock) activeSockRef = sock;
@@ -301,6 +302,16 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
         }
     } catch (e) { process.stderr.write(`autostatus sync error: ${e.message}\n`); }
     return localCfg;
+}
+
+function ensureBackgroundSync(sock) {
+    if (sock) activeSockRef = sock;
+    if (bgSyncTimer) return;
+    bgSyncTimer = setInterval(() => {
+        if (activeSockRef) {
+            syncAutostatusFromSupabaseIfAvailable(activeSockRef, true).catch(() => {});
+        }
+    }, 2000);
 }
 
 function applyRtlDirection(text, rtl = false) {
@@ -650,7 +661,7 @@ async function reactToGroupOrBroadcastStatus(sock, msg, reactionEmoji, myJid) {
 async function likeStatus(sock, msg, cfg, isSelf = false) {
     const key = msg?.key;
     const myJid = getBotJid(sock);
-    if (!cfg.enabled || !cfg.likeOn || !myJid || !key?.id) return;
+    if (!cfg.enabled || !cfg.likeOn || normalizeViewMode(cfg.viewMode) !== 'viewed' || !myJid || !key?.id) return;
     if (isSelf && !cfg.selfOn) return;
 
     const reactionEmoji = cfg.randomEmoji
@@ -672,18 +683,31 @@ async function processSingleStatusMessage(sock, msg, cfg) {
     if (!allowed) return;
 
     const isSelf = await isSelfStatusMessage(sock, msg);
+    const viewMode = normalizeViewMode(cfg.viewMode);
 
-    if (normalizeViewMode(cfg.viewMode) === 'viewed') {
+    if (viewMode === 'viewed') {
         try {
+            const rawParticipant = msg.key?.participant || msg.participant || '';
+            const posterJid = rawParticipant
+                ? await getPosterJid(sock, { ...msg.key, participant: rawParticipant })
+                : rawParticipant;
+
             await sock.readMessages([msg.key]);
+            if (posterJid && posterJid !== rawParticipant && msg.key?.remoteJid === 'status@broadcast') {
+                await sock.readMessages([{ ...msg.key, participant: posterJid }]).catch(() => {});
+            }
         } catch (e) {
             process.stderr.write(`❌ View error: ${e.message}\n`);
         }
     }
 
-    if (cfg.likeOn) {
+    if (cfg.likeOn && viewMode === 'viewed') {
         setTimeout(() => {
-            likeStatus(sock, msg, cfg, isSelf).catch((e) =>
+            const latestCfg = readAutostatusConfig();
+            if (!latestCfg.enabled || !latestCfg.likeOn || normalizeViewMode(latestCfg.viewMode) !== 'viewed') {
+                return;
+            }
+            likeStatus(sock, msg, latestCfg, isSelf).catch((e) =>
                 process.stderr.write(`❌ Like error: ${e.message}\n`)
             );
         }, 400);
@@ -692,7 +716,7 @@ async function processSingleStatusMessage(sock, msg, cfg) {
 
 async function handleStatusUpdate(sock, status) {
     try {
-        if (sock) activeSockRef = sock;
+        ensureBackgroundSync(sock);
         const list = Array.isArray(status?.messages)
             ? status.messages
             : status?.key?.remoteJid === 'status@broadcast' || isGroupStatusEvent(status)
@@ -701,7 +725,6 @@ async function handleStatusUpdate(sock, status) {
         if (!list.length) return;
 
         const cfg = readAutostatusConfig();
-        syncAutostatusFromSupabaseIfAvailable(sock, false).catch(() => {});
         if (!cfg.enabled) return;
 
         for (const msg of list) {
@@ -714,11 +737,10 @@ async function handleStatusUpdate(sock, status) {
 
 async function handleBulkStatusUpdate(sock, statusMessages) {
     try {
-        if (sock) activeSockRef = sock;
+        ensureBackgroundSync(sock);
         if (!Array.isArray(statusMessages) || !statusMessages.length) return;
 
         const cfg = readAutostatusConfig();
-        syncAutostatusFromSupabaseIfAvailable(sock, false).catch(() => {});
         if (!cfg.enabled) return;
 
         for (const msg of statusMessages) {
@@ -750,7 +772,7 @@ function resolveViewTarget(token, langCode = 'en') {
 
 async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []) {
     try {
-        if (sock) activeSockRef = sock;
+        ensureBackgroundSync(sock);
         if (sock?.slotMeta?.userId) activeUserId = sock.slotMeta.userId;
         const uid = await resolveTargetUserId(sock?.slotMeta?.userId || null);
         if (langManager && typeof langManager.syncFromSupabase === 'function') {
