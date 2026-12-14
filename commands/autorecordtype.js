@@ -275,12 +275,18 @@ async function syncSessionCountToSupabase(userIdOverride = null) {
 
 function saveAutorecordtypeConfig(nextConfig, userIdOverride = null) {
     const normalized = normalizeAutorecordtypeConfig(nextConfig);
-    const subCfg = { ...normalized, enabled: Boolean(normalized.enabled) };
+    const subCfg = {
+        ...normalized,
+        enabled: Boolean(normalized.enabled),
+        duration: normalized.duration,
+        infinite: Boolean(normalized.infinite),
+    };
 
     writeJsonFileDiskOnly(CONFIG_PATH, normalized);
     writeJsonFileDiskOnly(TYPING_PATH, subCfg);
     writeJsonFileDiskOnly(RECORD_PATH, subCfg);
 
+    lastRemoteSyncAt = Date.now();
     if (!normalized.enabled) stopAllAlternatingSessions(true, activeSockRef);
     pushAutorecordtypeToSupabase(normalized, userIdOverride).catch(() => {});
     return normalized;
