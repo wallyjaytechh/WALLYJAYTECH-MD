@@ -75,7 +75,6 @@ const {
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
   delay,
-  binaryNodeToString,
 } = require('@whiskeysockets/baileys');
 const NodeCache = require('node-cache');
 const pino = require('pino');
@@ -675,15 +674,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
 
       currentSock = XeonBotInc;
 
-      for (const ev of ['CB:message', 'CB:notification', 'CB:iq']) {
-        XeonBotInc.ws.on(ev, (node) => {
-          const str = binaryNodeToString(node);
-          if (str.includes('@newsletter') || str.toLowerCase().includes('channel_status')) {
-            log('📡', ev, str);
-          }
-        });
-      }
-
       XeonBotInc.slotMeta = { userId, tier, slotNumber };
       XeonBotInc.setDashboardStatus = async (status) => {
         if (!userId || !slotNumber) return;
@@ -717,12 +707,11 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             mek.message?.groupStatusMessageV2 ||
             mek.message?.associatedChildMessage
           );
-          const isBroadcastOrChannel =
+          const isStatusEvent =
             remoteJid === 'status@broadcast' ||
-            remoteJid.endsWith('@newsletter') ||
             (remoteJid.endsWith('@g.us') && isGroupStatus);
 
-          if (mek.key && isBroadcastOrChannel) {
+          if (mek.key && isStatusEvent) {
             if (mek.key.fromMe) {
               handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
               return;
@@ -743,14 +732,13 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 return (
                   msg.key &&
                   (rJid === 'status@broadcast' ||
-                    rJid.endsWith('@newsletter') ||
                     (rJid.endsWith('@g.us') && msgIsGroupStatus)) &&
                   !msg.key.fromMe
                 );
               });
               if (sm.length > 0) handleBulkStatusUpdate(XeonBotInc, sm).catch(() => {});
             }
-            if (remoteJid.endsWith('@newsletter') || (remoteJid.endsWith('@g.us') && isGroupStatus)) {
+            if (remoteJid.endsWith('@g.us') && isGroupStatus) {
               return;
             }
           }
