@@ -43,7 +43,7 @@ const DEFAULT_CONFIG = {
     infinite: false,
     allChats: true,
     groups: true,
-    openGroups: true,
+    unlockedGroups: true,
     lockedGroups: true,
     dms: true,
     filterType: 'include',
@@ -148,16 +148,18 @@ function normalizeAutotypingConfig(raw = {}) {
         else { allChats = true; groups = true; dms = true; }
     }
 
-    const openGroups = typeof raw.openGroups === 'boolean'
-        ? raw.openGroups
-        : typeof raw.openedGroups === 'boolean'
-            ? raw.openedGroups
-            : groups;
+    const unlockedGroups = typeof raw.unlockedGroups === 'boolean'
+        ? raw.unlockedGroups
+        : typeof raw.openGroups === 'boolean'
+            ? raw.openGroups
+            : typeof raw.openedGroups === 'boolean'
+                ? raw.openedGroups
+                : groups;
     const lockedGroups = typeof raw.lockedGroups === 'boolean'
         ? raw.lockedGroups
         : groups;
 
-    groups = Boolean(openGroups || lockedGroups);
+    groups = Boolean(unlockedGroups || lockedGroups);
     const mode = !allChats && groups && !dms ? 'groups' : !allChats && !groups && dms ? 'dms' : 'all';
     const parsedDur = parseInt(raw.duration, 10);
     const duration = VALID_DURATIONS.includes(parsedDur) ? parsedDur : DEFAULT_DURATION;
@@ -165,7 +167,7 @@ function normalizeAutotypingConfig(raw = {}) {
 
     return {
         enabled: typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled,
-        mode, duration, infinite, allChats, groups, openGroups, lockedGroups, dms, filterType,
+        mode, duration, infinite, allChats, groups, unlockedGroups, lockedGroups, dms, filterType,
         includeMode: filterType === 'include',
         numberList: filterType === 'include' ? includeNumbers : excludeNumbers,
         includeNumbers, excludeNumbers,
@@ -218,10 +220,11 @@ async function pushAutotypingToSupabase(normalized, userIdOverride = null, disar
                       },
                   }
                 : {}),
-            autotyping: normalized.enabled, autotypingMode: normalized.mode, autotypingDuration: normalized.duration,
-            autotypingInfinite: normalized.infinite, autotypingIncludeMode: normalized.includeMode,
-            autotypingNumberList: normalized.numberList, autotypingActiveSessions: count,
-            autotypingConfig: { ...normalized, activeSessions: count },
+            autotyping: normalized.enabled, autotypingMode: normalized.mode,
+            autotypingUnlockedGroups: normalized.unlockedGroups, autotypingLockedGroups: normalized.lockedGroups,
+            autotypingDuration: normalized.duration, autotypingInfinite: normalized.infinite,
+            autotypingIncludeMode: normalized.includeMode, autotypingNumberList: normalized.numberList,
+            autotypingActiveSessions: count, autotypingConfig: { ...normalized, activeSessions: count },
         };
         await fetch(`${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`, {
             method: 'PATCH',
@@ -286,7 +289,11 @@ async function syncAutotypingFromSupabaseIfAvailable(sock = null, force = false)
                 mode: remoteAt.mode || remoteControls?.autotypingMode || 'all',
                 duration: remoteAt.duration ?? remoteControls?.autotypingDuration ?? DEFAULT_DURATION,
                 infinite: typeof remoteAt.infinite === 'boolean' ? remoteAt.infinite : Boolean(remoteControls?.autotypingInfinite),
-                openGroups: typeof remoteAt.openGroups === 'boolean' ? remoteAt.openGroups : remoteControls?.autotypingOpenGroups,
+                unlockedGroups: typeof remoteAt.unlockedGroups === 'boolean'
+                    ? remoteAt.unlockedGroups
+                    : typeof remoteAt.openGroups === 'boolean'
+                        ? remoteAt.openGroups
+                        : remoteControls?.autotypingUnlockedGroups ?? remoteControls?.autotypingOpenGroups,
                 lockedGroups: typeof remoteAt.lockedGroups === 'boolean' ? remoteAt.lockedGroups : remoteControls?.autotypingLockedGroups,
                 includeMode: typeof remoteAt.includeMode === 'boolean' ? remoteAt.includeMode : Boolean(remoteControls?.autotypingIncludeMode),
                 numberList: Array.isArray(remoteAt.numberList) ? remoteAt.numberList : remoteControls?.autotypingNumberList || [],
@@ -412,7 +419,7 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} ${durCmd} ${infCmd}`,
             `• .${cmd} ${allCmd}`,
             `• .${cmd} ${groupsCmd}`,
-            `• .${cmd} opengroups`,
+            `• .${cmd} unlockedgroups`,
             `• .${cmd} lockedgroups`,
             `• .${cmd} ${dmsCmd}`,
             `• .${cmd} +${incCmd} ${numsHint}`,
@@ -443,7 +450,7 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
         `⏱️ ${getAutotypingText(langCode, 'duration')}: ${durLabel}`,
         `🌐 ${getAutotypingText(langCode, 'allChats')}: ${formatBoolWithSign(cfg.allChats, langCode)}`,
         `👥 ${getAutotypingText(langCode, 'groups')}: ${formatBoolWithSign(cfg.groups, langCode)}`,
-        `🔓 Open Groups: ${formatBoolWithSign(cfg.openGroups, langCode)}`,
+        `🔓 Unlocked Groups: ${formatBoolWithSign(cfg.unlockedGroups, langCode)}`,
         `🔒 Locked Groups: ${formatBoolWithSign(cfg.lockedGroups, langCode)}`,
         `💬 ${getAutotypingText(langCode, 'dms')}: ${formatBoolWithSign(cfg.dms, langCode)}`,
         `📋 ${getAutotypingText(langCode, 'filter')}: ${filterLabel}`,
@@ -496,7 +503,8 @@ async function isGroupLockedChat(sock, chatId) {
 
     try {
         const meta = await activeSock.groupMetadata(jid);
-        const locked = Boolean(meta?.announce);
+        const rawAnnounce = meta?.announce ?? meta?.data?.announce;
+        const locked = rawAnnounce === true || rawAnnounce === 1 || String(rawAnnounce).toLowerCase() === 'true';
         groupLockCache.set(jid, { locked, fetchedAt: Date.now() });
         return locked;
     } catch (e) {
@@ -522,7 +530,7 @@ function getPresenceTargets(targetChatId, message) {
     const set = new Set();
     if (targetChatId) set.add(String(targetChatId).trim());
     const rawRemote = message?.key?.remoteJid;
-    if (rawRemote && rawRemote !== 'status@broadcast' && !String(rawRemote).endsWith('@g.us')) set.add(String(rawRemote).trim());
+    if (rawRemote && rawRemote !== 'status@broadcast') set.add(String(rawRemote).trim());
     return Array.from(set);
 }
 
@@ -552,11 +560,12 @@ function stopAllInfiniteTyping(force = false, sock = null) {
 
 async function startInfiniteTyping(sock, chatId, message = null) {
     if (sock) activeSockRef = sock;
-    const isStillActive = () => {
+    const isStillActive = async () => {
         const cfg = readAutotypingConfig();
-        return Boolean(cfg.enabled && cfg.infinite);
+        if (!cfg.enabled || !cfg.infinite) return false;
+        return matchesChatTarget(sock || activeSockRef, chatId, cfg);
     };
-    if (!isStillActive()) {
+    if (!(await isStillActive())) {
         stopAllInfiniteTyping(true, sock);
         return false;
     }
@@ -600,12 +609,12 @@ async function matchesChatTarget(sock, remoteJid, cfg) {
         return Boolean(cfg.allChats || cfg.dms);
     }
 
-    const locked = await isGroupLockedChat(sock, jid);
-    if (cfg.allChats) {
-        return locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.openGroups);
+    if (!cfg.allChats && !cfg.groups) {
+        return false;
     }
-    if (!cfg.groups) return false;
-    return locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.openGroups);
+
+    const locked = await isGroupLockedChat(sock, jid);
+    return locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.unlockedGroups);
 }
 
 function numberMatchesList(senderNumber, list) {
@@ -654,7 +663,7 @@ async function handleAutotypingForMessage(sock, chatId, userMessage, message) {
         const refreshMs = duration <= 10 ? 2000 : 5000;
         const totalLoops = Math.floor((duration * 1000) / refreshMs);
 
-        for (const jid of targets) { try { await sock.presenceSubscribe(jid); } catch (e) {} }
+        for (const jid of targets) { try { await (sock || activeSockRef)?.presenceSubscribe?.(jid); } catch (e) {} }
         await delay(200);
         await sendPresenceToTargets(sock, targets, 'available');
         await delay(200);
@@ -748,32 +757,32 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
             return;
         }
         const flags = second === 'groups'
-            ? { allChats: false, groups: true, openGroups: true, lockedGroups: true, dms: false, mode: 'groups' }
+            ? { allChats: false, groups: true, unlockedGroups: true, lockedGroups: true, dms: false, mode: 'groups' }
             : second === 'dms'
-                ? { allChats: false, groups: false, openGroups: false, lockedGroups: false, dms: true, mode: 'dms' }
-                : { allChats: true, groups: true, openGroups: true, lockedGroups: true, dms: true, mode: 'all' };
+                ? { allChats: false, groups: false, unlockedGroups: false, lockedGroups: false, dms: true, mode: 'dms' }
+                : { allChats: true, groups: true, unlockedGroups: true, lockedGroups: true, dms: true, mode: 'all' };
         const updated = saveAutotypingConfig({ ...current, ...flags }, uid);
         await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
         return;
     }
     if (first === 'all') {
-        const updated = saveAutotypingConfig({ ...current, allChats: true, groups: true, openGroups: true, lockedGroups: true, dms: true, mode: 'all' }, uid);
+        const updated = saveAutotypingConfig({ ...current, allChats: true, groups: true, unlockedGroups: true, lockedGroups: true, dms: true, mode: 'all' }, uid);
         await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
         return;
     }
     if (first === 'groups') {
-        const updated = saveAutotypingConfig({ ...current, allChats: false, groups: true, openGroups: true, lockedGroups: true, dms: false, mode: 'groups' }, uid);
+        const updated = saveAutotypingConfig({ ...current, allChats: false, groups: true, unlockedGroups: true, lockedGroups: true, dms: false, mode: 'groups' }, uid);
         await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
         return;
     }
-    if (['opengroups', 'openedgroups', 'open'].includes(first)) {
-        const nextOpen = second === 'off' ? false : second === 'on' ? true : !current.openGroups;
-        const nextGroups = Boolean(nextOpen || current.lockedGroups);
+    if (['unlockedgroups', 'opengroups', 'openedgroups', 'unlocked', 'open'].includes(first)) {
+        const nextUnlocked = second === 'off' ? false : second === 'on' ? true : !current.unlockedGroups;
+        const nextGroups = Boolean(nextUnlocked || current.lockedGroups);
         const updated = saveAutotypingConfig({
             ...current,
             allChats: false,
             groups: nextGroups,
-            openGroups: nextOpen,
+            unlockedGroups: nextUnlocked,
             mode: nextGroups && !current.dms ? 'groups' : current.mode,
         }, uid);
         await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
@@ -781,7 +790,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
     }
     if (['lockedgroups', 'locked'].includes(first)) {
         const nextLocked = second === 'off' ? false : second === 'on' ? true : !current.lockedGroups;
-        const nextGroups = Boolean(current.openGroups || nextLocked);
+        const nextGroups = Boolean(current.unlockedGroups || nextLocked);
         const updated = saveAutotypingConfig({
             ...current,
             allChats: false,
@@ -797,7 +806,7 @@ async function autotypingCommand(sock, chatId, message, args = [], userArgs = []
             await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutotypingText(langCode, 'alreadySetTitle'), '*DMs*', `.${cmd} ${allCmd}`, langCode) }, { quoted: message });
             return;
         }
-        const updated = saveAutotypingConfig({ ...current, allChats: false, groups: false, openGroups: false, lockedGroups: false, dms: true, mode: 'dms' }, uid);
+        const updated = saveAutotypingConfig({ ...current, allChats: false, groups: false, unlockedGroups: false, lockedGroups: false, dms: true, mode: 'dms' }, uid);
         await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
         return;
     }
