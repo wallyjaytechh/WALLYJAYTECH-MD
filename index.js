@@ -7,9 +7,9 @@
 //════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════════//
 
 
-const log = (...args) =>
+const log = (...a) =>
   process.stderr.write(
-    args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ') + '\n'
+    a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ') + '\n'
   );
 
 const c = {
@@ -738,9 +738,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               });
               if (sm.length > 0) handleBulkStatusUpdate(XeonBotInc, sm).catch(() => {});
             }
-            if (remoteJid.endsWith('@g.us') && isGroupStatus) {
-              return;
-            }
+            return;
           }
 
           if (!XeonBotInc.public && !mek.key.fromMe && chatUpdate.type === 'notify') {
