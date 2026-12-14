@@ -661,7 +661,7 @@ async function reactToGroupOrBroadcastStatus(sock, msg, reactionEmoji, myJid) {
 async function likeStatus(sock, msg, cfg, isSelf = false) {
     const key = msg?.key;
     const myJid = getBotJid(sock);
-    if (!cfg.enabled || !cfg.likeOn || normalizeViewMode(cfg.viewMode) !== 'viewed' || !myJid || !key?.id) return;
+    if (!cfg.enabled || !cfg.likeOn || !myJid || !key?.id) return;
     if (isSelf && !cfg.selfOn) return;
 
     const reactionEmoji = cfg.randomEmoji
@@ -701,12 +701,10 @@ async function processSingleStatusMessage(sock, msg, cfg) {
         }
     }
 
-    if (cfg.likeOn && viewMode === 'viewed') {
+    if (cfg.likeOn) {
         setTimeout(() => {
             const latestCfg = readAutostatusConfig();
-            if (!latestCfg.enabled || !latestCfg.likeOn || normalizeViewMode(latestCfg.viewMode) !== 'viewed') {
-                return;
-            }
+            if (!latestCfg.enabled || !latestCfg.likeOn) return;
             likeStatus(sock, msg, latestCfg, isSelf).catch((e) =>
                 process.stderr.write(`❌ Like error: ${e.message}\n`)
             );
