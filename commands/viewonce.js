@@ -58,7 +58,40 @@ const voCache = new Map(); // messageId -> { type, buffer, ptt, mimetype, at }
 const VO_MAX = 60;
 const VO_TTL_MS = 6 * 60 * 60 * 1000;
 
-function isViewOnceMsg(raw, inner) {
+function unwrapMessage(raw) {
+    let cur = raw;
+    let sawVoWrapper = false;
+    const wrappers = [
+        'ephemeralMessage',
+        'viewOnceMessage',
+        'viewOnceMessageV2',
+        'viewOnceMessageV2Extension',
+        'documentWithCaptionMessage',
+        'deviceSentMessage',
+        'editedMessage',
+        'associatedChildMessage',
+        'botInvokeMessage',
+        'groupStatusMessage',
+        'groupStatusMessageV2',
+    ];
+    for (let i = 0; i < 8 && cur && typeof cur === 'object'; i++) {
+        let unwrapped = false;
+        for (const w of wrappers) {
+            if (cur[w]?.message) {
+                if (w.startsWith('viewOnceMessage')) sawVoWrapper = true;
+                cur = cur[w].message;
+                unwrapped = true;
+                break;
+            }
+        }
+        if (!unwrapped) break;
+    }
+    const norm = normalizeMessageContent(cur) || cur;
+    return { inner: norm, sawVoWrapper };
+}
+
+function isViewOnceMsg(raw, inner, sawVoWrapper = false) {
+    if (sawVoWrapper) return true;
     const json = JSON.stringify(raw || {});
     return Boolean(
         json.includes('viewOnceMessage') ||
@@ -71,23 +104,34 @@ function isViewOnceMsg(raw, inner) {
 async function cacheViewOnce(sock, msg) {
     try {
         const id = msg?.key?.id;
-        const jid = msg?.key?.remoteJid;
-        if (!id || !msg?.message || jid === 'status@broadcast') return;
+        const jid = String(msg?.key?.remoteJid || '');
+        if (!id || jid === 'status@broadcast') return;
 
-        const inner = normalizeMessageContent(msg.message);
+        if (!msg?.message) {
+            if (!jid.endsWith('@g.us') && !msg?.key?.fromMe) {
+                log('💾 DM STUB (no message yet):', id, '| stubType:', msg?.messageStubType);
+            }
+            return;
+        }
+
+        if (voCache.has(id)) return;
+
+        const { inner, sawVoWrapper } = unwrapMessage(msg.message);
         const isMedia = Boolean(inner?.imageMessage || inner?.videoMessage || inner?.audioMessage);
-        const isVo = isViewOnceMsg(msg.message, inner);
+        const isVo = isViewOnceMsg(msg.message, inner, sawVoWrapper);
 
-        if (isMedia || isVo) {
+        if (isMedia || isVo || (!jid.endsWith('@g.us') && !msg?.key?.fromMe)) {
             log(
-                '💾 INCOMING MEDIA:',
+                '💾 INCOMING:',
                 id,
                 '| isVo:',
                 isVo,
                 '| hasMediaKey:',
                 hasMedia(inner),
-                '| keys:',
-                Object.keys(msg.message)
+                '| rawKeys:',
+                Object.keys(msg.message),
+                '| innerKeys:',
+                Object.keys(inner || {})
             );
         }
 
@@ -159,7 +203,7 @@ async function viewOnceCommand(sock, chatId, message) {
         const cached = ctx?.stanzaId ? voCache.get(ctx.stanzaId) : null;
         log('💾 cache hit:', Boolean(cached), '| stanzaId:', ctx?.stanzaId, '| cache size:', voCache.size);
 
-        let inner = normalizeMessageContent(quotedMessage);
+        let { inner } = unwrapMessage(quotedMessage);
         log('🔍 quoted keys:', Object.keys(quotedMessage), '→', Object.keys(inner || {}));
 
         if (cached) {
@@ -192,7 +236,7 @@ async function viewOnceCommand(sock, chatId, message) {
                     orig = await store.loadMessage(jid, ctx.stanzaId);
                     if (orig?.message) break;
                 }
-                if (orig?.message) inner = normalizeMessageContent(orig.message);
+                if (orig?.message) ({ inner } = unwrapMessage(orig.message));
                 log('🗂️ store fallback found:', Boolean(orig?.message), '| jids:', jidCandidates);
             } catch (e) {
                 log('🗂️ store fallback error:', e.message);
