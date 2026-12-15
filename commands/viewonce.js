@@ -71,15 +71,27 @@ function isViewOnceMsg(raw, inner) {
 async function cacheViewOnce(sock, msg) {
     try {
         const id = msg?.key?.id;
-        if (!id || !msg?.message) return;
-        const inner = normalizeMessageContent(msg.message);
-        const isVo = isViewOnceMsg(msg.message, inner);
-        if (!isVo) return;
+        const jid = msg?.key?.remoteJid;
+        if (!id || !msg?.message || jid === 'status@broadcast') return;
 
-        if (!hasMedia(inner)) {
-            log('💾 VO arrived without mediaKey:', id, Object.keys(msg.message), '→', Object.keys(inner || {}));
-            return;
+        const inner = normalizeMessageContent(msg.message);
+        const isMedia = Boolean(inner?.imageMessage || inner?.videoMessage || inner?.audioMessage);
+        const isVo = isViewOnceMsg(msg.message, inner);
+
+        if (isMedia || isVo) {
+            log(
+                '💾 INCOMING MEDIA:',
+                id,
+                '| isVo:',
+                isVo,
+                '| hasMediaKey:',
+                hasMedia(inner),
+                '| keys:',
+                Object.keys(msg.message)
+            );
         }
+
+        if (!isVo || !hasMedia(inner)) return;
 
         let type, media;
         if (inner.imageMessage) { type = 'image'; media = inner.imageMessage; }
