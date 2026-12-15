@@ -75,6 +75,7 @@ const {
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
   delay,
+  Browsers,
 } = require('@whiskeysockets/baileys');
 const NodeCache = require('node-cache');
 const pino = require('pino');
@@ -642,15 +643,25 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         tier
       );
 
+      const hasAndroidBrowser = typeof Browsers?.android === 'function';
+      const browserIdentity = hasAndroidBrowser
+        ? Browsers.android('13')
+        : ['Android', 'Chrome', '13'];
+      await appendSlotLog(
+        slotNumber,
+        c.cyan +
+          `📱 Browser identity: ${JSON.stringify(browserIdentity)} (Browsers.android=${hasAndroidBrowser})` +
+          c.reset,
+        tier
+      );
+
       const msgRetryCounterCache = new NodeCache();
 
       const XeonBotInc = makeWASocket({
         version,
         logger: pino({ level: 'silent' }),
         printQRInTerminal: !pairingCode && slotNumber === 1,
-        browser: pairingCode
-          ? ['Ubuntu', 'Chrome', '120.0.6099.109']
-          : ['WALLYJAYTECH-MD', 'Chrome', '120.0.6099.109'],
+        browser: browserIdentity,
         auth: {
           creds: state.creds,
           keys: makeCacheableSignalKeyStore(
