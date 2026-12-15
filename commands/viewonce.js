@@ -51,7 +51,11 @@ function streamToBuffer(stream) {
 }
 
 const hasMedia = (m) =>
-    Boolean(m?.imageMessage?.mediaKey || m?.videoMessage?.mediaKey || m?.audioMessage?.mediaKey);
+    Boolean(
+        (m?.imageMessage?.mediaKey && m.imageMessage.mediaKey.length) ||
+        (m?.videoMessage?.mediaKey && m.videoMessage.mediaKey.length) ||
+        (m?.audioMessage?.mediaKey && m.audioMessage.mediaKey.length)
+    );
 
 // ---- CACHE: grab view-once media the moment it arrives ----
 const voCache = new Map(); // messageId -> { type, buffer, ptt, mimetype, at }
@@ -108,8 +112,8 @@ async function cacheViewOnce(sock, msg) {
         if (!id || jid === 'status@broadcast') return;
 
         if (!msg?.message) {
-            if (!jid.endsWith('@g.us') && !msg?.key?.fromMe) {
-                log('💾 DM STUB (no message yet):', id, '| stubType:', msg?.messageStubType);
+            if (msg?.key?.isViewOnce) {
+                log('💾 View-once stub received (WhatsApp withheld media):', id);
             }
             return;
         }
@@ -117,24 +121,7 @@ async function cacheViewOnce(sock, msg) {
         if (voCache.has(id)) return;
 
         const { inner, sawVoWrapper } = unwrapMessage(msg.message);
-        const isMedia = Boolean(inner?.imageMessage || inner?.videoMessage || inner?.audioMessage);
         const isVo = isViewOnceMsg(msg.message, inner, sawVoWrapper);
-
-        if (isMedia || isVo || (!jid.endsWith('@g.us') && !msg?.key?.fromMe)) {
-            log(
-                '💾 INCOMING:',
-                id,
-                '| isVo:',
-                isVo,
-                '| hasMediaKey:',
-                hasMedia(inner),
-                '| rawKeys:',
-                Object.keys(msg.message),
-                '| innerKeys:',
-                Object.keys(inner || {})
-            );
-        }
-
         if (!isVo || !hasMedia(inner)) return;
 
         let type, media;
@@ -201,10 +188,7 @@ async function viewOnceCommand(sock, chatId, message) {
 
         // ---- FIND THE MEDIA ----
         const cached = ctx?.stanzaId ? voCache.get(ctx.stanzaId) : null;
-        log('💾 cache hit:', Boolean(cached), '| stanzaId:', ctx?.stanzaId, '| cache size:', voCache.size);
-
         let { inner } = unwrapMessage(quotedMessage);
-        log('🔍 quoted keys:', Object.keys(quotedMessage), '→', Object.keys(inner || {}));
 
         if (cached) {
             const mediaMessage =
@@ -226,7 +210,7 @@ async function viewOnceCommand(sock, chatId, message) {
             return;
         }
 
-        // The quoted copy often has no media key; re-read the original from the store
+        // Fallback to lightweight store if not in memory cache
         if (!hasMedia(inner) && ctx?.stanzaId) {
             try {
                 const store = require('../lib/lightweight_store');
@@ -237,10 +221,7 @@ async function viewOnceCommand(sock, chatId, message) {
                     if (orig?.message) break;
                 }
                 if (orig?.message) ({ inner } = unwrapMessage(orig.message));
-                log('🗂️ store fallback found:', Boolean(orig?.message), '| jids:', jidCandidates);
-            } catch (e) {
-                log('🗂️ store fallback error:', e.message);
-            }
+            } catch (e) {}
         }
 
         if (!hasMedia(inner)) {
