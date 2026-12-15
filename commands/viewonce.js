@@ -48,6 +48,47 @@ function streamToBuffer(stream) {
 const hasMedia = (m) =>
     Boolean(m?.imageMessage?.mediaKey || m?.videoMessage?.mediaKey || m?.audioMessage?.mediaKey);
 
+// ---- CACHE: grab view-once media the moment it arrives ----
+const voCache = new Map(); // messageId -> { type, buffer, ptt, mimetype, at }
+const VO_MAX = 60;
+const VO_TTL_MS = 6 * 60 * 60 * 1000;
+
+function isViewOnceMsg(raw, inner) {
+    const r = raw || {};
+    return Boolean(
+        r.viewOnceMessage || r.viewOnceMessageV2 || r.viewOnceMessageV2Extension ||
+        r.ephemeralMessage?.message?.viewOnceMessage ||
+        r.ephemeralMessage?.message?.viewOnceMessageV2 ||
+        r.ephemeralMessage?.message?.viewOnceMessageV2Extension ||
+        inner?.imageMessage?.viewOnce || inner?.videoMessage?.viewOnce || inner?.audioMessage?.viewOnce
+    );
+}
+
+async function cacheViewOnce(sock, msg) {
+    try {
+        const id = msg?.key?.id;
+        if (!id || !msg.message) return;
+        const inner = normalizeMessageContent(msg.message);
+        if (!hasMedia(inner) || !isViewOnceMsg(msg.message, inner)) return;
+
+        let type, media;
+        if (inner.imageMessage) { type = 'image'; media = inner.imageMessage; }
+        else if (inner.videoMessage) { type = 'video'; media = inner.videoMessage; }
+        else { type = 'audio'; media = inner.audioMessage; }
+
+        const buffer = await streamToBuffer(await downloadContentFromMessage(media, type));
+        voCache.set(id, { type, buffer, ptt: media.ptt === true, mimetype: media.mimetype, at: Date.now() });
+        console.log('💾 View-once cached:', id, type, buffer.length, 'bytes');
+
+        for (const [k, v] of voCache) {
+            if (Date.now() - v.at > VO_TTL_MS) voCache.delete(k);
+        }
+        while (voCache.size > VO_MAX) voCache.delete(voCache.keys().next().value);
+    } catch (e) {
+        console.log('💾 View-once cache failed:', e.message);
+    }
+}
+
 function getOwnerJid(sock) {
     const owner = String(settings.ownerNumber || '').replace(/\D/g, '');
     if (owner.length >= 7) return `${owner}@s.whatsapp.net`;
@@ -93,8 +134,31 @@ async function viewOnceCommand(sock, chatId, message) {
         }
 
         // ---- FIND THE MEDIA ----
+        const cached = ctx?.stanzaId ? voCache.get(ctx.stanzaId) : null;
+        console.log('💾 cache hit:', Boolean(cached), '| stanzaId:', ctx?.stanzaId, '| cache size:', voCache.size);
+
         let inner = normalizeMessageContent(quotedMessage);
         console.log('🔍 quoted keys:', Object.keys(quotedMessage), '→', Object.keys(inner || {}));
+
+        if (cached) {
+            const mediaMessage =
+                cached.type === 'image' ? { image: cached.buffer, caption: `${t('image_revealed')}\n\n*${t('powered_by')}*` }
+                : cached.type === 'video' ? { video: cached.buffer, caption: `${t('video_revealed')}\n\n*${t('powered_by')}*` }
+                : { audio: cached.buffer, ptt: cached.ptt, mimetype: cached.mimetype || 'audio/ogg; codecs=opus' };
+
+            if (toDm || silent) {
+                const ownerJid = getOwnerJid(sock);
+                if (!ownerJid) throw new Error('Owner number not found');
+                await sock.sendMessage(ownerJid, mediaMessage);
+                if (toDm) {
+                    let m = buildStyledMessage(styleId, t('title'), [t('sent_owner')]);
+                    await sock.sendMessage(chatId, { text: applyFont(m, fontId) }, { quoted: message });
+                }
+                return;
+            }
+            await sock.sendMessage(chatId, mediaMessage, { quoted: message });
+            return;
+        }
 
         // The quoted copy often has no media key; re-read the original from the store
         if (!hasMedia(inner) && ctx?.stanzaId) {
@@ -162,3 +226,4 @@ async function viewOnceCommand(sock, chatId, message) {
 }
 
 module.exports = viewOnceCommand;
+module.exports.cacheViewOnce = cacheViewOnce;
