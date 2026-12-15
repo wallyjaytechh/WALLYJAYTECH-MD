@@ -747,6 +747,11 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           if (mek.key.id && mek.key.id.startsWith('BAE5') && mek.key.id.length === 16) return;
           if (XeonBotInc?.msgRetryCounterCache) XeonBotInc.msgRetryCounterCache.clear();
           try {
+            console.log('[INDEX TO MAIN]', {
+              remoteJid: mek.key?.remoteJid,
+              fromMe: mek.key?.fromMe,
+              isGroupStatus,
+            });
             await handleMessages(XeonBotInc, chatUpdate, true);
           } catch (err) {
             if (mek.key?.remoteJid && mek.key.remoteJid !== 'status@broadcast')
