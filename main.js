@@ -382,6 +382,7 @@ async function handleMessages(sock, messageUpdate, printLog) {
 
         if (!isCommand) {
             if (chatId !== 'status@broadcast' && !message.key.fromMe) {
+                console.log('[MAIN PRESENCE REACHED]', { chatId, isGroup, text: rawMessageText });
                 const artActive = await handleAutorecordtypeForMessage(sock, chatId, rawMessageText, message);
                 if (!artActive) {
                     await handleAutorecordForMessage(sock, chatId, rawMessageText, message);
