@@ -171,24 +171,6 @@ function normalizeAutorecordtypeConfig(raw = {}) {
     };
 }
 
-function areConfigsEqual(a, b) {
-    if (!a || !b) return false;
-    if (Boolean(a.enabled) !== Boolean(b.enabled)) return false;
-    if ((a.mode || 'all') !== (b.mode || 'all')) return false;
-    if ((Number(a.duration) || DEFAULT_DURATION) !== (Number(b.duration) || DEFAULT_DURATION)) return false;
-    if (Boolean(a.infinite) !== Boolean(b.infinite)) return false;
-    if (Boolean(a.unlockedGroups ?? a.openGroups ?? a.groups) !== Boolean(b.unlockedGroups ?? b.openGroups ?? b.groups)) return false;
-    if (Boolean(a.lockedGroups ?? a.groups) !== Boolean(b.lockedGroups ?? b.groups)) return false;
-    if (Boolean(a.includeMode) !== Boolean(b.includeMode)) return false;
-    const listA = cleanNumberArray(a.numberList);
-    const listB = cleanNumberArray(b.numberList);
-    if (listA.length !== listB.length) return false;
-    for (let i = 0; i < listA.length; i++) {
-        if (listA[i] !== listB[i]) return false;
-    }
-    return true;
-}
-
 function readJsonFileNormalized(filePath) {
     try {
         if (fs.existsSync(filePath)) return normalizeAutorecordtypeConfig(JSON.parse(fs.readFileSync(filePath, 'utf8')));
@@ -205,23 +187,7 @@ function writeJsonFileDiskOnly(filePath, normalized) {
 }
 
 function readAutorecordtypeConfig() {
-    const artCfg = readJsonFileNormalized(CONFIG_PATH);
-    const typingCfg = readJsonFileNormalized(TYPING_PATH);
-    const recordCfg = readJsonFileNormalized(RECORD_PATH);
-
-    if (
-        artCfg.enabled &&
-        (!typingCfg.enabled ||
-            !recordCfg.enabled ||
-            !areConfigsEqual(artCfg, typingCfg) ||
-            !areConfigsEqual(artCfg, recordCfg))
-    ) {
-        const disarmed = { ...artCfg, enabled: false };
-        writeJsonFileDiskOnly(CONFIG_PATH, disarmed);
-        return disarmed;
-    }
-
-    return artCfg;
+    return readJsonFileNormalized(CONFIG_PATH);
 }
 
 function isAutorecordtypeEnabled() {
@@ -353,27 +319,9 @@ async function syncAutorecordtypeFromSupabaseIfAvailable(sock = null, force = fa
         const rows = await res.json();
         const remoteControls = rows?.[0]?.bot_controls;
         if (remoteControls && typeof remoteControls === 'object') {
-            const remoteArt = extractRemoteSubConfig(remoteControls, 'autorecordtype');
-            const remoteTyping = extractRemoteSubConfig(remoteControls, 'autotyping');
-            const remoteRecord = extractRemoteSubConfig(remoteControls, 'autorecord');
-
-            const stillSynced =
-                remoteArt.enabled &&
-                remoteTyping.enabled &&
-                remoteRecord.enabled &&
-                areConfigsEqual(remoteArt, remoteTyping) &&
-                areConfigsEqual(remoteArt, remoteRecord);
-
-            const normalizedRemote = { ...remoteArt, enabled: stillSynced };
+            const normalizedRemote = extractRemoteSubConfig(remoteControls, 'autorecordtype');
             if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
                 writeJsonFileDiskOnly(CONFIG_PATH, normalizedRemote);
-                if (stillSynced) {
-                    writeJsonFileDiskOnly(TYPING_PATH, normalizedRemote);
-                    writeJsonFileDiskOnly(RECORD_PATH, normalizedRemote);
-                }
-            }
-            if (!stillSynced && Boolean(remoteControls.autorecordtype)) {
-                pushAutorecordtypeToSupabase(normalizedRemote, userId).catch(() => {});
             }
             if (!normalizedRemote.enabled) stopAllAlternatingSessions(true, sock || activeSockRef);
             return normalizedRemote;
@@ -665,26 +613,13 @@ async function startAlternatingSession(sock, chatId, message = null) {
     const targets = getPresenceTargets(chatId, message);
     if (!targets.length) return false;
 
-    if (cfg.infinite) {
-        const isStillActive = async () => {
-            const live = readAutorecordtypeConfig();
-            if (!live.enabled || !live.infinite) return false;
-            return matchesChatTarget(sock || activeSockRef, chatId, live);
-        };
-        activeAlternatingSessions.set(chatId, { chatId, targets, startTime: Date.now(), infinite: true });
-        await infinitePresence.startMode(sock || activeSockRef, chatId, targets, 'recording', isStillActive);
-        await infinitePresence.startMode(sock || activeSockRef, chatId, targets, 'composing', isStillActive);
-        await syncSessionCountToSupabase(sock?.slotMeta?.userId || null).catch(() => {});
-        return true;
-    }
-
+    const isInfinite = Boolean(cfg.infinite);
     const durSec = VALID_DURATIONS.includes(cfg.duration) ? cfg.duration : DEFAULT_DURATION;
-    const stepMs = durSec === 5 ? SHORT_FIVE_STEP_MS : SWITCH_INTERVAL_MS;
-    const totalMs = durSec * 1000;
-    const endAt = Date.now() + totalMs;
+    const stepMs = isInfinite ? SWITCH_INTERVAL_MS : durSec === 5 ? SHORT_FIVE_STEP_MS : SWITCH_INTERVAL_MS;
+    const endAt = isInfinite ? Infinity : Date.now() + durSec * 1000;
     let isRecording = true;
 
-    const session = { chatId, targets, startTime: Date.now(), infinite: false, timerId: null };
+    const session = { chatId, targets, startTime: Date.now(), infinite: isInfinite, timerId: null };
     activeAlternatingSessions.set(chatId, session);
     await syncSessionCountToSupabase(sock?.slotMeta?.userId || null).catch(() => {});
 
@@ -700,7 +635,7 @@ async function startAlternatingSession(sock, chatId, message = null) {
     };
 
     const scheduleNext = () => {
-        const remainingMs = endAt - Date.now();
+        const remainingMs = isInfinite ? stepMs : endAt - Date.now();
         if (remainingMs <= 0) {
             finishSession().catch(() => {});
             return;
@@ -709,17 +644,17 @@ async function startAlternatingSession(sock, chatId, message = null) {
         session.timerId = setTimeout(async () => {
             try {
                 const live = readAutorecordtypeConfig();
-                if (!live.enabled || live.infinite) {
+                if (!live.enabled || Boolean(live.infinite) !== isInfinite) {
                     stopAlternatingSession(chatId, true, sock);
                     return;
                 }
-                if (Date.now() >= endAt) {
+                if (!isInfinite && Date.now() >= endAt) {
                     await finishSession();
                     return;
                 }
                 isRecording = !isRecording;
                 await sendPresenceToTargets(sock, targets, isRecording ? 'recording' : 'composing');
-                if (endAt - Date.now() <= 0) {
+                if (!isInfinite && endAt - Date.now() <= 0) {
                     await finishSession();
                     return;
                 }
@@ -784,12 +719,12 @@ function matchesFilter(senderNumber, cfg) {
 
 async function shouldShowAutorecordtype(chatId, message, sock = null) {
     try {
+        const activeSock = sock || activeSockRef;
         const cfg = readAutorecordtypeConfig();
         if (!cfg.enabled) return false;
-        if (!(await matchesChatTarget(sock || activeSockRef, chatId, cfg))) return false;
+        if (!(await matchesChatTarget(activeSock, chatId, cfg))) return false;
         if (message) {
-            const raw = message?.key?.participantAlt || message?.key?.remoteJidAlt || message?.key?.participant || chatId;
-            const phone = normalizeDigits(String(raw || '').split('@')[0].split(':')[0]);
+            const phone = await extractSenderNumber(activeSock, message, chatId);
             if (phone.length >= 7 && !matchesFilter(phone, cfg)) return false;
         }
         return true;
