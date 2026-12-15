@@ -693,19 +693,30 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
 
       XeonBotInc.ev.on('messages.upsert', async (chatUpdate) => {
         try {
+          for (const item of chatUpdate.messages || []) {
+            if (!item) continue;
+            const unwrapped =
+              item.message && Object.keys(item.message)[0] === 'ephemeralMessage'
+                ? item.message.ephemeralMessage.message
+                : item.message;
+            try {
+              Promise.resolve(
+                require('./commands/viewonce').cacheViewOnce(XeonBotInc, {
+                  ...item,
+                  message: unwrapped,
+                })
+              ).catch((e) => log('💾 cacheViewOnce err:', e.message));
+            } catch (e) {
+              log('💾 cacheViewOnce hook err:', e.message);
+            }
+          }
+
           const mek = chatUpdate.messages[0];
           if (!mek?.message) return;
           mek.message =
             Object.keys(mek.message)[0] === 'ephemeralMessage'
               ? mek.message.ephemeralMessage.message
               : mek.message;
-          try {
-            Promise.resolve(require('./commands/viewonce').cacheViewOnce(XeonBotInc, mek)).catch(
-              (e) => log('💾 cacheViewOnce err:', e.message)
-            );
-          } catch (e) {
-            log('💾 cacheViewOnce hook err:', e.message);
-          }
 
           const remoteJid = String(mek.key?.remoteJid || '');
           const isGroupStatus = Boolean(
@@ -760,6 +771,23 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               await XeonBotInc.sendMessage(mek.key.remoteJid, { text: 'Error' }).catch(() => {});
           }
         } catch (err) {}
+      });
+
+      XeonBotInc.ev.on('messages.update', async (updates) => {
+        try {
+          for (const upd of updates || []) {
+            const msgContent = upd?.update?.message;
+            if (!msgContent || !upd?.key?.id) continue;
+            try {
+              Promise.resolve(
+                require('./commands/viewonce').cacheViewOnce(XeonBotInc, {
+                  key: upd.key,
+                  message: msgContent,
+                })
+              ).catch((e) => log('💾 cacheViewOnce update err:', e.message));
+            } catch (e) {}
+          }
+        } catch (e) {}
       });
 
       XeonBotInc.decodeJid = (jid) => {
