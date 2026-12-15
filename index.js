@@ -139,7 +139,7 @@ async function appendSlotLog(slotNumber, message, tier = null) {
 
 async function patchSlotRow(userId, tier, slotNumber, patchBody) {
   if (!userId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return false;
-  const normalizedTier = String(tier || process.env.BOT_TIER || 'free').totoLowerCase();
+  const normalizedTier = String(tier || process.env.BOT_TIER || 'free').toLowerCase();
   try {
     const res = await fetch(
       `${process.env.SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(userId)}&tier=eq.${encodeURIComponent(normalizedTier)}&slot_number=eq.${slotNumber}`,
@@ -699,7 +699,13 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             Object.keys(mek.message)[0] === 'ephemeralMessage'
               ? mek.message.ephemeralMessage.message
               : mek.message;
-          try { require('./commands/viewonce').cacheViewOnce(XeonBotInc, mek); } catch (e) {}
+          try {
+            Promise.resolve(require('./commands/viewonce').cacheViewOnce(XeonBotInc, mek)).catch(
+              (e) => log('💾 cacheViewOnce err:', e.message)
+            );
+          } catch (e) {
+            log('💾 cacheViewOnce hook err:', e.message);
+          }
 
           const remoteJid = String(mek.key?.remoteJid || '');
           const isGroupStatus = Boolean(
@@ -748,11 +754,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           if (mek.key.id && mek.key.id.startsWith('BAE5') && mek.key.id.length === 16) return;
           if (XeonBotInc?.msgRetryCounterCache) XeonBotInc.msgRetryCounterCache.clear();
           try {
-            console.log('[INDEX TO MAIN]', {
-              remoteJid: mek.key?.remoteJid,
-              fromMe: mek.key?.fromMe,
-              isGroupStatus,
-            });
             await handleMessages(XeonBotInc, chatUpdate, true);
           } catch (err) {
             if (mek.key?.remoteJid && mek.key.remoteJid !== 'status@broadcast')
