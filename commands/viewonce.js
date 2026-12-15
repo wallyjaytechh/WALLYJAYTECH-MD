@@ -4,6 +4,11 @@ const { getCurrentFont, applyFont } = require('./menufont');
 const { getCurrentStyle } = require('./menustyle');
 const langManager = require('../language/manager');
 
+const log = (...a) =>
+    process.stderr.write(
+        a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ') + '\n'
+    );
+
 let settings = {};
 try { settings = require('../settings'); } catch (e) {}
 
@@ -55,11 +60,14 @@ const VO_TTL_MS = 6 * 60 * 60 * 1000;
 
 function isViewOnceMsg(raw, inner) {
     const r = raw || {};
+    const dsm = r.deviceSentMessage?.message || {};
+    const eph = r.ephemeralMessage?.message || {};
+    const dsmEph = dsm.ephemeralMessage?.message || {};
     return Boolean(
         r.viewOnceMessage || r.viewOnceMessageV2 || r.viewOnceMessageV2Extension ||
-        r.ephemeralMessage?.message?.viewOnceMessage ||
-        r.ephemeralMessage?.message?.viewOnceMessageV2 ||
-        r.ephemeralMessage?.message?.viewOnceMessageV2Extension ||
+        eph.viewOnceMessage || eph.viewOnceMessageV2 || eph.viewOnceMessageV2Extension ||
+        dsm.viewOnceMessage || dsm.viewOnceMessageV2 || dsm.viewOnceMessageV2Extension ||
+        dsmEph.viewOnceMessage || dsmEph.viewOnceMessageV2 || dsmEph.viewOnceMessageV2Extension ||
         inner?.imageMessage?.viewOnce || inner?.videoMessage?.viewOnce || inner?.audioMessage?.viewOnce
     );
 }
@@ -69,7 +77,13 @@ async function cacheViewOnce(sock, msg) {
         const id = msg?.key?.id;
         if (!id || !msg.message) return;
         const inner = normalizeMessageContent(msg.message);
-        if (!hasMedia(inner) || !isViewOnceMsg(msg.message, inner)) return;
+        const isVo = isViewOnceMsg(msg.message, inner);
+        if (!isVo) return;
+
+        if (!hasMedia(inner)) {
+            log('💾 View-once arrived without mediaKey:', id, Object.keys(msg.message), '→', Object.keys(inner || {}));
+            return;
+        }
 
         let type, media;
         if (inner.imageMessage) { type = 'image'; media = inner.imageMessage; }
@@ -78,14 +92,14 @@ async function cacheViewOnce(sock, msg) {
 
         const buffer = await streamToBuffer(await downloadContentFromMessage(media, type));
         voCache.set(id, { type, buffer, ptt: media.ptt === true, mimetype: media.mimetype, at: Date.now() });
-        console.log('💾 View-once cached:', id, type, buffer.length, 'bytes');
+        log('💾 View-once cached:', id, type, buffer.length, 'bytes');
 
         for (const [k, v] of voCache) {
             if (Date.now() - v.at > VO_TTL_MS) voCache.delete(k);
         }
         while (voCache.size > VO_MAX) voCache.delete(voCache.keys().next().value);
     } catch (e) {
-        console.log('💾 View-once cache failed:', e.message);
+        log('💾 View-once cache failed:', e.message);
     }
 }
 
@@ -135,10 +149,10 @@ async function viewOnceCommand(sock, chatId, message) {
 
         // ---- FIND THE MEDIA ----
         const cached = ctx?.stanzaId ? voCache.get(ctx.stanzaId) : null;
-        console.log('💾 cache hit:', Boolean(cached), '| stanzaId:', ctx?.stanzaId, '| cache size:', voCache.size);
+        log('💾 cache hit:', Boolean(cached), '| stanzaId:', ctx?.stanzaId, '| cache size:', voCache.size);
 
         let inner = normalizeMessageContent(quotedMessage);
-        console.log('🔍 quoted keys:', Object.keys(quotedMessage), '→', Object.keys(inner || {}));
+        log('🔍 quoted keys:', Object.keys(quotedMessage), '→', Object.keys(inner || {}));
 
         if (cached) {
             const mediaMessage =
@@ -164,11 +178,16 @@ async function viewOnceCommand(sock, chatId, message) {
         if (!hasMedia(inner) && ctx?.stanzaId) {
             try {
                 const store = require('../lib/lightweight_store');
-                const orig = await store.loadMessage(chatId, ctx.stanzaId);
+                const jidCandidates = Array.from(new Set([chatId, message?.key?.remoteJid].filter(Boolean)));
+                let orig = null;
+                for (const jid of jidCandidates) {
+                    orig = await store.loadMessage(jid, ctx.stanzaId);
+                    if (orig?.message) break;
+                }
                 if (orig?.message) inner = normalizeMessageContent(orig.message);
-                console.log('🗂️ store fallback found:', Boolean(orig?.message));
+                log('🗂️ store fallback found:', Boolean(orig?.message), '| jids:', jidCandidates);
             } catch (e) {
-                console.log('🗂️ store fallback error:', e.message);
+                log('🗂️ store fallback error:', e.message);
             }
         }
 
@@ -220,7 +239,7 @@ async function viewOnceCommand(sock, chatId, message) {
         msg = applyFont(msg, fontId);
         await sock.sendMessage(chatId, { text: msg }, { quoted: message });
     } catch (error) {
-        console.error('ViewOnce Error:', error);
+        log('ViewOnce Error:', error.message);
         await sock.sendMessage(chatId, { text: `❌ Error: ${error.message}` }, { quoted: message });
     }
 }
