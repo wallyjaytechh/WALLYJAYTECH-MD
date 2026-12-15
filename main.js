@@ -382,7 +382,6 @@ async function handleMessages(sock, messageUpdate, printLog) {
 
         if (!isCommand) {
             if (chatId !== 'status@broadcast' && !message.key.fromMe) {
-                console.log('[MAIN PRESENCE REACHED]', { chatId, isGroup, text: rawMessageText });
                 const artActive = await handleAutorecordtypeForMessage(sock, chatId, rawMessageText, message);
                 if (!artActive) {
                     await handleAutorecordForMessage(sock, chatId, rawMessageText, message);
@@ -719,7 +718,10 @@ async function handleMessages(sock, messageUpdate, printLog) {
             case userMessage.startsWith('.tourl') || userMessage.startsWith('.url'): await urlCommand(sock, chatId, message); break;
             case userMessage.startsWith('.emojimix') || userMessage.startsWith('.emix'): await emojimixCommand(sock, chatId, message); break;
             case ['.tg', '.stickertelegram', '.tgsticker', '.telesticker'].some((p) => userMessage.startsWith(p)): await stickerTelegramCommand(sock, chatId, message); break;
-            case userMessage === '.vv': await viewOnceCommand(sock, chatId, message); break;
+            case userMessage === '.vv' || userMessage.startsWith('.vv '):
+                await viewOnceCommand(sock, chatId, message);
+                commandExecuted = true;
+                break;
             case userMessage === '.clearsession' || userMessage === '.clearsesi': await clearSessionCommand(sock, chatId, message); break;
             case isAutostatusAlias: {
                 const split = rawText.replace(/^[^\s]+\s*/i, '').trim().split(/\s+/).filter(Boolean);
