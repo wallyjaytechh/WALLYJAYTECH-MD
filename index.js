@@ -75,7 +75,6 @@ const {
   jidNormalizedUser,
   makeCacheableSignalKeyStore,
   delay,
-  Browsers,
 } = require('@whiskeysockets/baileys');
 const NodeCache = require('node-cache');
 const pino = require('pino');
@@ -643,15 +642,12 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         tier
       );
 
-      const hasAndroidBrowser = typeof Browsers?.android === 'function';
-      const browserIdentity = hasAndroidBrowser
-        ? Browsers.android('13')
-        : ['Android', 'Chrome', '13'];
+      const browserIdentity = pairingCode
+        ? ['Ubuntu', 'Chrome', '120.0.6099.109']
+        : ['WALLYJAYTECH-MD', 'Chrome', '120.0.6099.109'];
       await appendSlotLog(
         slotNumber,
-        c.cyan +
-          `📱 Browser identity: ${JSON.stringify(browserIdentity)} (Browsers.android=${hasAndroidBrowser})` +
-          c.reset,
+        c.cyan + `🌐 Browser identity: ${JSON.stringify(browserIdentity)}` + c.reset,
         tier
       );
 
@@ -1153,7 +1149,17 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           const statusCode =
             lastDisconnect?.error?.output?.statusCode ||
             new Boom(lastDisconnect?.error)?.output?.statusCode;
+          const closeReason =
+            lastDisconnect?.error?.message ||
+            lastDisconnect?.error?.output?.payload?.message ||
+            'unknown';
+
           if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
+            await appendSlotLog(
+              slotNumber,
+              c.red + `❌ Session rejected (code ${statusCode}: ${closeReason})` + c.reset,
+              tier
+            );
             try {
               rmSync(sessionDir, { recursive: true, force: true });
             } catch (e) {}
@@ -1167,7 +1173,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             await appendSlotLog(
               slotNumber,
               c.yellow +
-                `⚠️ Connection closed (code ${statusCode || 'unknown'}), reconnecting (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...` +
+                `⚠️ Connection closed (code ${statusCode || 'unknown'}: ${closeReason}), reconnecting (${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS})...` +
                 c.reset,
               tier
             );
