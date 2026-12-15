@@ -59,29 +59,25 @@ const VO_MAX = 60;
 const VO_TTL_MS = 6 * 60 * 60 * 1000;
 
 function isViewOnceMsg(raw, inner) {
-    const r = raw || {};
-    const dsm = r.deviceSentMessage?.message || {};
-    const eph = r.ephemeralMessage?.message || {};
-    const dsmEph = dsm.ephemeralMessage?.message || {};
+    const json = JSON.stringify(raw || {});
     return Boolean(
-        r.viewOnceMessage || r.viewOnceMessageV2 || r.viewOnceMessageV2Extension ||
-        eph.viewOnceMessage || eph.viewOnceMessageV2 || eph.viewOnceMessageV2Extension ||
-        dsm.viewOnceMessage || dsm.viewOnceMessageV2 || dsm.viewOnceMessageV2Extension ||
-        dsmEph.viewOnceMessage || dsmEph.viewOnceMessageV2 || dsmEph.viewOnceMessageV2Extension ||
-        inner?.imageMessage?.viewOnce || inner?.videoMessage?.viewOnce || inner?.audioMessage?.viewOnce
+        json.includes('viewOnceMessage') ||
+        inner?.imageMessage?.viewOnce ||
+        inner?.videoMessage?.viewOnce ||
+        inner?.audioMessage?.viewOnce
     );
 }
 
 async function cacheViewOnce(sock, msg) {
     try {
         const id = msg?.key?.id;
-        if (!id || !msg.message) return;
+        if (!id || !msg?.message) return;
         const inner = normalizeMessageContent(msg.message);
         const isVo = isViewOnceMsg(msg.message, inner);
         if (!isVo) return;
 
         if (!hasMedia(inner)) {
-            log('💾 View-once arrived without mediaKey:', id, Object.keys(msg.message), '→', Object.keys(inner || {}));
+            log('💾 VO arrived without mediaKey:', id, Object.keys(msg.message), '→', Object.keys(inner || {}));
             return;
         }
 
@@ -92,7 +88,7 @@ async function cacheViewOnce(sock, msg) {
 
         const buffer = await streamToBuffer(await downloadContentFromMessage(media, type));
         voCache.set(id, { type, buffer, ptt: media.ptt === true, mimetype: media.mimetype, at: Date.now() });
-        log('💾 View-once cached:', id, type, buffer.length, 'bytes');
+        log('💾 View-once cached:', id, type, buffer.length, 'bytes | size:', voCache.size);
 
         for (const [k, v] of voCache) {
             if (Date.now() - v.at > VO_TTL_MS) voCache.delete(k);
