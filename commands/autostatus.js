@@ -50,8 +50,8 @@ const DEFAULT_CONFIG = {
     viewMode: 'viewed',
     emoji: DEFAULT_STATUS_EMOJI,
     randomEmoji: false,
-    filterType: 'include',
-    includeMode: true,
+    filterType: 'exclude',
+    includeMode: false,
     numberList: [],
     includeNumbers: [],
     excludeNumbers: [],
@@ -130,32 +130,44 @@ function cleanNumberArray(arr) {
 }
 
 function normalizeAutostatusConfig(raw = {}) {
-    const filterType =
-        raw.filterType === 'exclude'
-            ? 'exclude'
-            : raw.filterType === 'include'
-              ? 'include'
-              : typeof raw.includeMode === 'boolean'
-                ? raw.includeMode
-                    ? 'include'
-                    : 'exclude'
-                : 'include';
+    const hasExplicitIncludeMode = typeof raw.includeMode === 'boolean';
+    const hasExplicitFilterType = raw.filterType === 'include' || raw.filterType === 'exclude';
+
+    const includeMode = hasExplicitIncludeMode
+        ? raw.includeMode
+        : hasExplicitFilterType
+          ? raw.filterType === 'include'
+          : DEFAULT_CONFIG.includeMode;
+    const filterType = includeMode ? 'include' : 'exclude';
 
     const legacyList = cleanNumberArray(raw.numberList);
     const rawInclude = cleanNumberArray(raw.includeNumbers);
     const rawExclude = cleanNumberArray(raw.excludeNumbers);
+
     const includeNumbers =
-        rawInclude.length > 0 || Array.isArray(raw.includeNumbers)
+        Array.isArray(raw.includeNumbers) && rawInclude.length > 0
             ? rawInclude
-            : filterType === 'include'
-              ? legacyList
-              : [];
+            : Array.isArray(raw.includeNumbers)
+              ? rawInclude
+              : includeMode
+                ? legacyList
+                : [];
+
     const excludeNumbers =
-        rawExclude.length > 0 || Array.isArray(raw.excludeNumbers)
+        Array.isArray(raw.excludeNumbers) && rawExclude.length > 0
             ? rawExclude
-            : filterType === 'exclude'
-              ? legacyList
-              : [];
+            : Array.isArray(raw.excludeNumbers)
+              ? rawExclude
+              : !includeMode
+                ? legacyList
+                : [];
+
+    const numberList =
+        Array.isArray(raw.numberList) && raw.numberList.length > 0
+            ? legacyList
+            : includeMode
+              ? includeNumbers
+              : excludeNumbers;
 
     const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled;
     const likeOn = enabled ? Boolean(raw.likeOn) : false;
@@ -173,8 +185,8 @@ function normalizeAutostatusConfig(raw = {}) {
         emoji,
         randomEmoji,
         filterType,
-        includeMode: filterType === 'include',
-        numberList: filterType === 'include' ? includeNumbers : excludeNumbers,
+        includeMode,
+        numberList,
         includeNumbers,
         excludeNumbers,
     };
@@ -284,6 +296,13 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
         const remoteControls = rows?.[0]?.bot_controls;
         const remoteAs = remoteControls?.autostatusConfig;
         if (remoteAs && typeof remoteAs === 'object') {
+            const resolvedIncludeMode =
+                typeof remoteControls?.autostatusIncludeMode === 'boolean'
+                    ? remoteControls.autostatusIncludeMode
+                    : typeof remoteAs.includeMode === 'boolean'
+                      ? remoteAs.includeMode
+                      : remoteAs.filterType === 'include';
+
             const normalizedRemote = normalizeAutostatusConfig({
                 ...remoteAs,
                 enabled: typeof remoteAs.enabled === 'boolean' ? remoteAs.enabled : Boolean(remoteControls?.autostatus),
@@ -292,11 +311,23 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
                 viewMode: remoteAs.viewMode ?? remoteControls?.autostatusViewMode ?? 'viewed',
                 emoji: remoteAs.emoji ?? remoteControls?.autostatusEmoji ?? DEFAULT_STATUS_EMOJI,
                 randomEmoji: remoteAs.randomEmoji ?? remoteControls?.autostatusRandomEmoji ?? false,
-                filterType: remoteAs.filterType || remoteControls?.autostatusFilterType,
-                includeMode: typeof remoteAs.includeMode === 'boolean' ? remoteAs.includeMode : Boolean(remoteControls?.autostatusIncludeMode),
-                numberList: Array.isArray(remoteAs.numberList) ? remoteAs.numberList : remoteControls?.autostatusNumberList || [],
-                includeNumbers: Array.isArray(remoteAs.includeNumbers) ? remoteAs.includeNumbers : remoteControls?.autostatusIncludeNumbers,
-                excludeNumbers: Array.isArray(remoteAs.excludeNumbers) ? remoteAs.excludeNumbers : remoteControls?.autostatusExcludeNumbers,
+                includeMode: resolvedIncludeMode,
+                filterType: resolvedIncludeMode ? 'include' : 'exclude',
+                numberList: Array.isArray(remoteControls?.autostatusNumberList)
+                    ? remoteControls.autostatusNumberList
+                    : Array.isArray(remoteAs.numberList)
+                      ? remoteAs.numberList
+                      : [],
+                includeNumbers: Array.isArray(remoteControls?.autostatusIncludeNumbers)
+                    ? remoteControls.autostatusIncludeNumbers
+                    : Array.isArray(remoteAs.includeNumbers)
+                      ? remoteAs.includeNumbers
+                      : [],
+                excludeNumbers: Array.isArray(remoteControls?.autostatusExcludeNumbers)
+                    ? remoteControls.autostatusExcludeNumbers
+                    : Array.isArray(remoteAs.excludeNumbers)
+                      ? remoteAs.excludeNumbers
+                      : [],
             });
             if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
                 writeConfigDiskOnly(normalizedRemote);
