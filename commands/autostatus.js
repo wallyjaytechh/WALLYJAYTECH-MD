@@ -308,9 +308,9 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
                 enabled: typeof remoteAs.enabled === 'boolean' ? remoteAs.enabled : Boolean(remoteControls?.autostatus),
                 likeOn: typeof remoteAs.likeOn === 'boolean' ? remoteAs.likeOn : Boolean(remoteControls?.autostatusLikeOn),
                 selfOn: typeof remoteAs.selfOn === 'boolean' ? remoteAs.selfOn : Boolean(remoteControls?.autostatusSelfOn),
-                viewMode: remoteAs.viewMode ?? remoteControls?.autostatusViewMode ?? 'viewed',
-                emoji: remoteAs.emoji ?? remoteControls?.autostatusEmoji ?? DEFAULT_STATUS_EMOJI,
-                randomEmoji: remoteAs.randomEmoji ?? remoteControls?.autostatusRandomEmoji ?? false,
+                viewMode: remoteControls?.autostatusViewMode ?? remoteAs.viewMode ?? 'viewed',
+                emoji: remoteControls?.autostatusEmoji ?? remoteAs.emoji ?? DEFAULT_STATUS_EMOJI,
+                randomEmoji: remoteControls?.autostatusRandomEmoji ?? remoteAs.randomEmoji ?? false,
                 includeMode: resolvedIncludeMode,
                 filterType: resolvedIncludeMode ? 'include' : 'exclude',
                 numberList: Array.isArray(remoteControls?.autostatusNumberList)
@@ -729,10 +729,16 @@ async function processSingleStatusMessage(sock, msg, cfg) {
                 ? await getPosterJid(sock, { ...msg.key, participant: rawParticipant })
                 : rawParticipant;
 
-            await sock.readMessages([msg.key]);
+            const primaryKey =
+                posterJid && msg.key?.remoteJid === 'status@broadcast'
+                    ? { ...msg.key, participant: posterJid }
+                    : msg.key;
+
+            await sock.readMessages([primaryKey]);
             if (posterJid && posterJid !== rawParticipant && msg.key?.remoteJid === 'status@broadcast') {
-                await sock.readMessages([{ ...msg.key, participant: posterJid }]).catch(() => {});
+                await sock.readMessages([msg.key]).catch(() => {});
             }
+            process.stderr.write(`👁️ Viewed status from ${posterJid || rawParticipant}\n`);
         } catch (e) {
             process.stderr.write(`❌ View error: ${e.message}\n`);
         }
