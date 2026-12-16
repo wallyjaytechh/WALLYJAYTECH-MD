@@ -729,15 +729,21 @@ async function processSingleStatusMessage(sock, msg, cfg) {
                 ? await getPosterJid(sock, { ...msg.key, participant: rawParticipant })
                 : rawParticipant;
 
+            // 1. Mark as viewed on the poster's side
             const primaryKey =
                 posterJid && msg.key?.remoteJid === 'status@broadcast'
                     ? { ...msg.key, participant: posterJid }
                     : msg.key;
-
             await sock.readMessages([primaryKey]);
-            if (posterJid && posterJid !== rawParticipant && msg.key?.remoteJid === 'status@broadcast') {
-                await sock.readMessages([msg.key]).catch(() => {});
+
+            // 2. Sync "opened" state to your own phone (clears the green ring)
+            if (msg.key?.remoteJid === 'status@broadcast' && typeof sock.sendReceipt === 'function') {
+                const participants = Array.from(new Set([rawParticipant, posterJid].filter(Boolean)));
+                for (const p of participants) {
+                    await sock.sendReceipt('status@broadcast', p, [msg.key.id], 'read-self').catch(() => {});
+                }
             }
+
             process.stderr.write(`👁️ Viewed status from ${posterJid || rawParticipant}\n`);
         } catch (e) {
             process.stderr.write(`❌ View error: ${e.message}\n`);
