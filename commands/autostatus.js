@@ -715,39 +715,94 @@ async function likeStatus(sock, msg, cfg, isSelf = false) {
     }
 }
 
-async function processSingleStatusMessage(sock, msg, cfg) {
-    const allowed = await shouldViewStatus(sock, msg, cfg);
-    if (!allowed) return;
+// ---- STRICT SEQUENTIAL VIEW QUEUE (NO-SKIP) ----
+const viewQueue = [];
+const queuedOrViewedIds = new Set();
+let isDrainingViewQueue = false;
+const MAX_TRACKED_VIEW_IDS = 1500;
+const VIEW_PACE_MS = 300; // Pacing between receipts to avoid WhatsApp rate-limit drops
+const MAX_VIEW_RETRIES = 3;
 
-    const isSelf = await isSelfStatusMessage(sock, msg);
-    const viewMode = normalizeViewMode(cfg.viewMode);
+function trackViewedId(id) {
+    if (!id) return;
+    queuedOrViewedIds.add(id);
+    if (queuedOrViewedIds.size > MAX_TRACKED_VIEW_IDS) {
+        const oldest = queuedOrViewedIds.values().next().value;
+        queuedOrViewedIds.delete(oldest);
+    }
+}
 
-    if (viewMode === 'viewed') {
+async function sendStatusReadWithRetry(sock, msg) {
+    const rawParticipant = msg.key?.participant || msg.participant || '';
+    const posterJid = rawParticipant
+        ? await getPosterJid(sock, { ...msg.key, participant: rawParticipant })
+        : rawParticipant;
+
+    for (let attempt = 1; attempt <= MAX_VIEW_RETRIES; attempt++) {
         try {
-            const rawParticipant = msg.key?.participant || msg.participant || '';
-            const posterJid = rawParticipant
-                ? await getPosterJid(sock, { ...msg.key, participant: rawParticipant })
-                : rawParticipant;
-
             await sock.readMessages([msg.key]);
             if (posterJid && posterJid !== rawParticipant && msg.key?.remoteJid === 'status@broadcast') {
                 await sock.readMessages([{ ...msg.key, participant: posterJid }]).catch(() => {});
             }
             process.stderr.write(`👁️ Viewed status from ${posterJid || rawParticipant}\n`);
+            return true;
         } catch (e) {
-            process.stderr.write(`❌ View error: ${e.message}\n`);
+            if (attempt === MAX_VIEW_RETRIES) {
+                process.stderr.write(`❌ View failed after ${MAX_VIEW_RETRIES} tries (${posterJid || rawParticipant}): ${e.message}\n`);
+                return false;
+            }
+            await new Promise((r) => setTimeout(r, 800 * attempt));
         }
     }
+    return false;
+}
 
-    if (cfg.likeOn) {
-        setTimeout(() => {
+async function drainViewQueue() {
+    if (isDrainingViewQueue) return;
+    isDrainingViewQueue = true;
+
+    try {
+        while (viewQueue.length > 0) {
+            const job = viewQueue.shift();
+            if (!job?.sock || !job?.msg) continue;
+
             const latestCfg = readAutostatusConfig();
-            if (!latestCfg.enabled || !latestCfg.likeOn) return;
-            likeStatus(sock, msg, latestCfg, isSelf).catch((e) =>
-                process.stderr.write(`❌ Like error: ${e.message}\n`)
-            );
-        }, 400);
+            if (!latestCfg.enabled) continue;
+
+            const viewMode = normalizeViewMode(latestCfg.viewMode);
+            if (viewMode === 'viewed') {
+                await sendStatusReadWithRetry(job.sock, job.msg);
+            }
+
+            if (latestCfg.likeOn) {
+                await likeStatus(job.sock, job.msg, latestCfg, job.isSelf).catch((e) =>
+                    process.stderr.write(`❌ Like error: ${e.message}\n`)
+                );
+            }
+
+            if (viewQueue.length > 0) {
+                await new Promise((r) => setTimeout(r, VIEW_PACE_MS));
+            }
+        }
+    } finally {
+        isDrainingViewQueue = false;
+        if (viewQueue.length > 0) {
+            setImmediate(() => drainViewQueue().catch(() => {}));
+        }
     }
+}
+
+async function processSingleStatusMessage(sock, msg, cfg) {
+    const allowed = await shouldViewStatus(sock, msg, cfg);
+    if (!allowed) return;
+
+    const id = msg?.key?.id;
+    if (id && queuedOrViewedIds.has(id)) return;
+    trackViewedId(id);
+
+    const isSelf = await isSelfStatusMessage(sock, msg);
+    viewQueue.push({ sock, msg, isSelf });
+    drainViewQueue().catch(() => {});
 }
 
 async function handleStatusUpdate(sock, status) {
