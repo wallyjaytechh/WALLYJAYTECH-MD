@@ -707,6 +707,18 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           const regularMessages = [];
 
           for (const item of allMessages) {
+            if (
+              item.key?.fromMe &&
+              (item.key?.remoteJid === 'status@broadcast' ||
+                item.message?.reactionMessage ||
+                item.message?.encReactionMessage)
+            ) {
+              log(
+                '🎯 MANUAL TAP:',
+                JSON.stringify({ key: item.key, message: item.message }).slice(0, 1500)
+              );
+            }
+
             if (item.message && Object.keys(item.message)[0] === 'ephemeralMessage') {
               item.message = item.message.ephemeralMessage.message;
             }
