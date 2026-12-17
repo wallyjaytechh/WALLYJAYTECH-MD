@@ -830,6 +830,12 @@ async function drainViewQueue() {
 
 async function processSingleStatusMessage(sock, msg, cfg) {
     if (sock) activeSockRef = sock;
+
+    // Temporary debug log to inspect Reaction Sticker protobuf fields
+    if (msg?.key?.remoteJid === 'status@broadcast') {
+        process.stderr.write(`🔍 STATUS KEYS: ${JSON.stringify(msg.message).slice(0, 1500)}\n`);
+    }
+
     const allowed = await shouldViewStatus(sock, msg, cfg);
     if (!allowed) return;
 
