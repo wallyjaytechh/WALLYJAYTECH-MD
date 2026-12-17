@@ -704,28 +704,58 @@ async function getPosterJid(sock, key) {
     return `${String(pn).split('@')[0].split(':')[0]}@s.whatsapp.net`;
 }
 
+function unwrapStatusMessageContent(rawMessage) {
+    let m = rawMessage;
+    for (let i = 0; i < 4 && m && typeof m === 'object'; i++) {
+        if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message;
+        else if (m.viewOnceMessage?.message) m = m.viewOnceMessage.message;
+        else if (m.viewOnceMessageV2?.message) m = m.viewOnceMessageV2.message;
+        else if (m.viewOnceMessageV2Extension?.message) m = m.viewOnceMessageV2Extension.message;
+        else if (m.associatedChildMessage?.message) m = m.associatedChildMessage.message;
+        else break;
+    }
+    return m;
+}
+
 function extractStatusReactionStickers(msg) {
-    const content =
-        msg?.message?.imageMessage ||
-        msg?.message?.videoMessage ||
-        msg?.message?.extendedTextMessage ||
-        null;
-    const annotations = Array.isArray(content?.annotations) ? content.annotations : [];
+    const unwrapped = unwrapStatusMessageContent(msg?.message);
+    const candidates = [
+        unwrapped?.imageMessage,
+        unwrapped?.videoMessage,
+        unwrapped?.extendedTextMessage,
+        unwrapped?.stickerMessage,
+        msg?.message?.imageMessage,
+        msg?.message?.videoMessage,
+        msg?.message?.extendedTextMessage,
+    ].filter(Boolean);
+
     const results = [];
+    const seenStanzas = new Set();
 
-    for (const rawAnn of annotations) {
-        const ann = typeof rawAnn?.toJSON === 'function' ? rawAnn.toJSON() : rawAnn;
-        const embMsg = ann?.embeddedContent?.embeddedMessage;
-        const assoc = embMsg?.message?.messageContextInfo?.messageAssociation;
-        const assocType = String(assoc?.associationType ?? '').toUpperCase();
-        const isStatusReaction =
-            assocType === 'STATUS_REACTION' ||
-            Boolean(assoc?.parentMessageKey?.id && embMsg?.stanzaId && embMsg?.message?.conversation);
+    for (const content of candidates) {
+        const annotations = Array.isArray(content?.annotations) ? content.annotations : [];
+        for (const rawAnn of annotations) {
+            const ann = typeof rawAnn?.toJSON === 'function' ? rawAnn.toJSON() : rawAnn;
+            const embMsg = ann?.embeddedContent?.embeddedMessage;
+            const assoc =
+                embMsg?.message?.messageContextInfo?.messageAssociation ||
+                ann?.messageContextInfo?.messageAssociation ||
+                null;
+            const assocType = String(assoc?.associationType ?? '').toUpperCase();
+            const stanzaId = embMsg?.stanzaId || assoc?.parentMessageKey?.id || '';
+            const emoji =
+                embMsg?.message?.conversation ||
+                embMsg?.message?.extendedTextMessage?.text ||
+                ann?.text ||
+                '';
 
-        if (isStatusReaction) {
-            const stanzaId = embMsg?.stanzaId;
-            const emoji = embMsg?.message?.conversation || '';
-            if (stanzaId && emoji) {
+            const isStatusReaction =
+                assocType === 'STATUS_REACTION' ||
+                assocType === '6' ||
+                Boolean(stanzaId && emoji && (assoc || ann?.embeddedContent));
+
+            if (isStatusReaction && stanzaId && emoji && !seenStanzas.has(stanzaId)) {
+                seenStanzas.add(stanzaId);
                 results.push({ stanzaId, emoji });
             }
         }
@@ -747,7 +777,7 @@ async function tapStatusReactionSticker(sock, msg, cfg, isSelf = false) {
     const rawParticipant = key.participant || msg.participant || '';
     const posterJid = await getPosterJid(sock, { ...key, participant: rawParticipant });
     const targetJid = posterJid || rawParticipant;
-    const recipients = Array.from(new Set([targetJid, myJid].filter(Boolean)));
+    const recipients = Array.from(new Set([targetJid, rawParticipant, myJid].filter(Boolean)));
 
     const reactionTypeEnum =
         proto?.Message?.StatusStickerInteractionMessage?.Type?.REACTION ?? 1;
@@ -760,7 +790,7 @@ async function tapStatusReactionSticker(sock, msg, cfg, isSelf = false) {
                         remoteJid: key.remoteJid || 'status@broadcast',
                         fromMe: Boolean(key.fromMe),
                         id: key.id,
-                        participant: rawParticipant || posterJid,
+                        participant: posterJid || rawParticipant,
                     },
                     stickerKey: sticker.stanzaId,
                     type: reactionTypeEnum,
@@ -779,6 +809,35 @@ async function tapStatusReactionSticker(sock, msg, cfg, isSelf = false) {
     }
 }
 
+function buildSlimQuotedStatus(msg, posterJid, rawParticipant) {
+    const unwrapped = unwrapStatusMessageContent(msg?.message) || {};
+    const slimMessage = {};
+
+    if (unwrapped.imageMessage) {
+        const { jpegThumbnail, scansSidecar, midQualityFileSha256, ...restImg } = unwrapped.imageMessage;
+        slimMessage.imageMessage = restImg;
+    } else if (unwrapped.videoMessage) {
+        const { jpegThumbnail, ...restVid } = unwrapped.videoMessage;
+        slimMessage.videoMessage = restVid;
+    } else if (unwrapped.extendedTextMessage) {
+        slimMessage.extendedTextMessage = unwrapped.extendedTextMessage;
+    } else if (unwrapped.conversation) {
+        slimMessage.conversation = unwrapped.conversation;
+    } else {
+        slimMessage.conversation = 'Status';
+    }
+
+    return {
+        key: {
+            remoteJid: 'status@broadcast',
+            fromMe: false,
+            id: msg.key.id,
+            ...(posterJid || rawParticipant ? { participant: posterJid || rawParticipant } : {}),
+        },
+        message: slimMessage,
+    };
+}
+
 async function replyStatusWithEmoji(sock, msg, cfg, isSelf = false) {
     const key = msg?.key;
     if (!cfg.enabled || !cfg.responseEmojiOn || !key?.id) return;
@@ -794,16 +853,15 @@ async function replyStatusWithEmoji(sock, msg, cfg, isSelf = false) {
         : resolveStatusEmoji(cfg.responseEmoji);
 
     try {
-        const quotedStatusMsg = {
-            ...msg,
-            key: {
-                ...key,
-                remoteJid: key.remoteJid || 'status@broadcast',
-                participant: rawParticipant || posterJid,
-            },
-        };
-        await sock.sendMessage(targetJid, { text: chosenResponseEmoji }, { quoted: quotedStatusMsg });
-        process.stderr.write(`💬 Response emoji (${chosenResponseEmoji}) sent as status reply to ${targetJid}\n`);
+        const quotedStatusMsg = buildSlimQuotedStatus(msg, posterJid, rawParticipant);
+        await sock.sendMessage(
+            targetJid,
+            { text: chosenResponseEmoji },
+            { quoted: quotedStatusMsg }
+        );
+        process.stderr.write(
+            `💬 Response emoji (${chosenResponseEmoji}) sent as status reply to ${targetJid}\n`
+        );
     } catch (e) {
         process.stderr.write(`❌ Response emoji error: ${e.message}\n`);
     }
@@ -1206,123 +1264,9 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                         chatId,
                         {
                             text: formatAlreadyCard(
-                                getAutostatusText(langCode, 'alreadySetTitle'),
-                                `${getAutostatusText(langCode, 'responseEmoji')}: ${formatBoolWithSign(current.responseEmojiOn, langCode)}`,
-                                `.${cmd} ${responseCmd} ${targetRespOn ? offCmd : onCmd}`,
-                                langCode
-                            ),
-                        },
-                        { quoted: message }
-                    );
-                    return;
-                }
-                const updated = saveAutostatusConfig(
-                    {
-                        ...current,
-                        responseEmojiOn: targetRespOn,
-                        randomResponseEmoji: targetRespOn ? current.randomResponseEmoji : false,
-                    },
-                    uid
-                );
-                await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
-                return;
-            }
-            if (second === 'list') {
-                await sock.sendMessage(chatId, { text: formatAllowedEmojisCard(langCode) }, { quoted: message });
-                return;
-            }
-            if (second === 'random') {
-                const randMode = resolveAutostatusSubcommand(effectiveArgs[2], langCode);
-                if (randMode !== 'on' && randMode !== 'off') {
-                    await sock.sendMessage(
-                        chatId,
-                        {
-                            text: formatUsageCard(
-                                `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
-                                `${onCmd} | ${offCmd}`,
-                                `.${cmd} ${responseCmd} ${randomCmd} ${onCmd}|${offCmd}`,
-                                langCode
-                            ),
-                        },
-                        { quoted: message }
-                    );
-                    return;
-                }
-                const targetRandomResp = randMode === 'on';
-                if (targetRandomResp && !current.enabled) {
-                    await sock.sendMessage(
-                        chatId,
-                        {
-                            text: formatUsageCard(
-                                getAutostatusText(langCode, 'responseRequiredTitle'),
-                                getAutostatusText(langCode, 'responseRequiredLine'),
-                                `.${cmd} ${onCmd}`,
-                                langCode
-                            ),
-                        },
-                        { quoted: message }
-                    );
-                    return;
-                }
-                if (current.randomResponseEmoji === targetRandomResp && (!targetRandomResp || current.responseEmojiOn)) {
-                    await sock.sendMessage(
-                        chatId,
-                        {
-                            text: formatAlreadyCard(
-                                getAutostatusText(langCode, 'alreadySetTitle'),
-                                `🎲 ${getAutostatusText(langCode, 'randomResponseMode')}: ${formatBoolWithSign(current.randomResponseEmoji, langCode)}`,
-                                `.${cmd} ${responseCmd} ${randomCmd} ${targetRandomResp ? offCmd : onCmd}`,
-                                langCode
-                            ),
-                        },
-                        { quoted: message }
-                    );
-                    return;
-                }
-                const updated = saveAutostatusConfig(
-                    {
-                        ...current,
-                        responseEmojiOn: targetRandomResp ? true : current.responseEmojiOn,
-                        randomResponseEmoji: targetRandomResp,
-                    },
-                    uid
-                );
-                await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
-                return;
-            }
-            if (second === 'reset') {
-                if (current.responseEmoji === DEFAULT_STATUS_EMOJI && !current.randomResponseEmoji) {
-                    await sock.sendMessage(
-                        chatId,
-                        {
-                            text: formatAlreadyCard(
-                                getAutostatusText(langCode, 'alreadySetTitle'),
-                                `${getAutostatusText(langCode, 'responseEmoji')}: ${DEFAULT_STATUS_EMOJI}`,
-                                `.${cmd} ${responseCmd} ❤️`,
-                                langCode
-                            ),
-                        },
-                        { quoted: message }
-                    );
-                    return;
-                }
-                const updated = saveAutostatusConfig(
-                    { ...current, responseEmoji: DEFAULT_STATUS_EMOJI, randomResponseEmoji: false },
-                    uid
-                );
-                await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
-                return;
-            }
-
-            const rawEmojiArg = restArgs.join('').trim();
-            if (!rawEmojiArg || !isAllowedStatusEmoji(rawEmojiArg)) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatUsageCard(
-                            getAutostatusText(langCode, 'invalidEmojiTitle'),
-                            getAutostatusText(langCode, 'invalidEmojiLine'),
-                            `.${cmd} ${responseCmd} ${emojiHint} | .${cmd} ${responseCmd} ${randomCmd} ${onCmd}|${offCmd} | .${cmd} ${responseCmd} ${resetCmd}`,
+                            getAutostatusText(langCode, 'alreadySetTitle'),
+                            `${getAutostatusText(langCode, 'responseEmoji')}: ${formatBoolWithSign(current.responseEmojiOn, langCode)}`,
+                            `.${cmd} ${responseCmd} ${targetRespOn ? offCmd : onCmd}`,
                             langCode
                         ),
                     },
@@ -1330,7 +1274,40 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 );
                 return;
             }
-            if (!current.enabled) {
+            const updated = saveAutostatusConfig(
+                {
+                    ...current,
+                    responseEmojiOn: targetRespOn,
+                    randomResponseEmoji: targetRespOn ? current.randomResponseEmoji : false,
+                },
+                uid
+            );
+            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+            return;
+        }
+        if (second === 'list') {
+            await sock.sendMessage(chatId, { text: formatAllowedEmojisCard(langCode) }, { quoted: message });
+            return;
+        }
+        if (second === 'random') {
+            const randMode = resolveAutostatusSubcommand(effectiveArgs[2], langCode);
+            if (randMode !== 'on' && randMode !== 'off') {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatUsageCard(
+                            `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
+                            `${onCmd} | ${offCmd}`,
+                            `.${cmd} ${responseCmd} ${randomCmd} ${onCmd}|${offCmd}`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+            const targetRandomResp = randMode === 'on';
+            if (targetRandomResp && !current.enabled) {
                 await sock.sendMessage(
                     chatId,
                     {
@@ -1345,109 +1322,14 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 );
                 return;
             }
-            const chosenRespEmoji = resolveStatusEmoji(rawEmojiArg);
-            if (current.responseEmoji === chosenRespEmoji && !current.randomResponseEmoji && current.responseEmojiOn) {
+            if (current.randomResponseEmoji === targetRandomResp && (!targetRandomResp || current.responseEmojiOn)) {
                 await sock.sendMessage(
                     chatId,
                     {
                         text: formatAlreadyCard(
                             getAutostatusText(langCode, 'alreadySetTitle'),
-                            `${getAutostatusText(langCode, 'responseEmoji')}: ${chosenRespEmoji}`,
-                            `.${cmd} ${responseCmd} ${resetCmd}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const updated = saveAutostatusConfig(
-                { ...current, responseEmojiOn: true, responseEmoji: chosenRespEmoji, randomResponseEmoji: false },
-                uid
-            );
-            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
-            return;
-        }
-        if (first === 'view') {
-            const targetView = resolveViewTarget(effectiveArgs[1], langCode);
-            if (!targetView) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatUsageCard(
-                            `${viewedCmd.toUpperCase()} / ${unopenedCmd.toUpperCase()}`,
-                            `${viewedCmd} | ${unopenedCmd}`,
-                            `.${cmd} ${viewCmd} ${viewedCmd}|${unopenedCmd}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            if (targetView === 'unopened' && (!current.enabled || !current.likeOn)) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatUsageCard(
-                            getAutostatusText(langCode, 'likesRequiredTitle'),
-                            getAutostatusText(langCode, 'likesRequiredLine'),
-                            `.${cmd} ${likeCmd} ${onCmd}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            if (normalizeViewMode(current.viewMode) === targetView) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatAlreadyCard(
-                            getAutostatusText(langCode, 'alreadySetTitle'),
-                            `${getAutostatusText(langCode, 'viewMode')}: ${formatViewModeLabel(current.viewMode, langCode)}`,
-                            `.${cmd} ${viewCmd} ${targetView === 'viewed' ? unopenedCmd : viewedCmd}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const updated = saveAutostatusConfig({ ...current, viewMode: targetView }, uid);
-            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
-            return;
-        }
-        if (first === 'on' || first === 'enable') {
-            if (current.enabled) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatAlreadyCard(
-                            getAutostatusText(langCode, 'alreadyEnabledTitle'),
-                            getAutostatusText(langCode, 'alreadyEnabledLine'),
-                            `.${cmd} ${offCmd}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const updated = saveAutostatusConfig({ ...current, enabled: true }, uid);
-            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
-            return;
-        }
-        if (first === 'off' || first === 'disable') {
-            if (!current.enabled) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatAlreadyCard(
-                            getAutostatusText(langCode, 'alreadyDisabledTitle'),
-                            getAutostatusText(langCode, 'alreadyDisabledLine'),
-                            `.${cmd} ${onCmd}`,
+                            `🎲 ${getAutostatusText(langCode, 'randomResponseMode')}: ${formatBoolWithSign(current.randomResponseEmoji, langCode)}`,
+                            `.${cmd} ${responseCmd} ${randomCmd} ${targetRandomResp ? offCmd : onCmd}`,
                             langCode
                         ),
                     },
@@ -1458,27 +1340,300 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
             const updated = saveAutostatusConfig(
                 {
                     ...current,
-                    enabled: false,
-                    likeOn: false,
-                    stickerReactionOn: false,
-                    responseEmojiOn: false,
-                    randomEmoji: false,
-                    randomResponseEmoji: false,
-                    viewMode: 'viewed',
+                    responseEmojiOn: targetRandomResp ? true : current.responseEmojiOn,
+                    randomResponseEmoji: targetRandomResp,
                 },
                 uid
             );
             await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
             return;
         }
-        if (first === 'autostatuslike') {
-            if (second !== 'on' && second !== 'off') {
+        if (second === 'reset') {
+            if (current.responseEmoji === DEFAULT_STATUS_EMOJI && !current.randomResponseEmoji) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatAlreadyCard(
+                            getAutostatusText(langCode, 'alreadySetTitle'),
+                            `${getAutostatusText(langCode, 'responseEmoji')}: ${DEFAULT_STATUS_EMOJI}`,
+                            `.${cmd} ${responseCmd} ❤️`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+            const updated = saveAutostatusConfig(
+                { ...current, responseEmoji: DEFAULT_STATUS_EMOJI, randomResponseEmoji: false },
+                uid
+            );
+            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+            return;
+        }
+
+        const rawEmojiArg = restArgs.join('').trim();
+        if (!rawEmojiArg || !isAllowedStatusEmoji(rawEmojiArg)) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getAutostatusText(langCode, 'invalidEmojiTitle'),
+                        getAutostatusText(langCode, 'invalidEmojiLine'),
+                        `.${cmd} ${responseCmd} ${emojiHint} | .${cmd} ${responseCmd} ${randomCmd} ${onCmd}|${offCmd} | .${cmd} ${responseCmd} ${resetCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        if (!current.enabled) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getAutostatusText(langCode, 'responseRequiredTitle'),
+                        getAutostatusText(langCode, 'responseRequiredLine'),
+                        `.${cmd} ${onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const chosenRespEmoji = resolveStatusEmoji(rawEmojiArg);
+        if (current.responseEmoji === chosenRespEmoji && !current.randomResponseEmoji && current.responseEmojiOn) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutostatusText(langCode, 'alreadySetTitle'),
+                        `${getAutostatusText(langCode, 'responseEmoji')}: ${chosenRespEmoji}`,
+                        `.${cmd} ${responseCmd} ${resetCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutostatusConfig(
+            { ...current, responseEmojiOn: true, responseEmoji: chosenRespEmoji, randomResponseEmoji: false },
+            uid
+        );
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (first === 'view') {
+        const targetView = resolveViewTarget(effectiveArgs[1], langCode);
+        if (!targetView) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        `${viewedCmd.toUpperCase()} / ${unopenedCmd.toUpperCase()}`,
+                        `${viewedCmd} | ${unopenedCmd}`,
+                        `.${cmd} ${viewCmd} ${viewedCmd}|${unopenedCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        if (targetView === 'unopened' && (!current.enabled || !current.likeOn)) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getAutostatusText(langCode, 'likesRequiredTitle'),
+                        getAutostatusText(langCode, 'likesRequiredLine'),
+                        `.${cmd} ${likeCmd} ${onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        if (normalizeViewMode(current.viewMode) === targetView) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutostatusText(langCode, 'alreadySetTitle'),
+                        `${getAutostatusText(langCode, 'viewMode')}: ${formatViewModeLabel(current.viewMode, langCode)}`,
+                        `.${cmd} ${viewCmd} ${targetView === 'viewed' ? unopenedCmd : viewedCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutostatusConfig({ ...current, viewMode: targetView }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (first === 'on' || first === 'enable') {
+        if (current.enabled) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutostatusText(langCode, 'alreadyEnabledTitle'),
+                        getAutostatusText(langCode, 'alreadyEnabledLine'),
+                        `.${cmd} ${offCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutostatusConfig({ ...current, enabled: true }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (first === 'off' || first === 'disable') {
+        if (!current.enabled) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutostatusText(langCode, 'alreadyDisabledTitle'),
+                        getAutostatusText(langCode, 'alreadyDisabledLine'),
+                        `.${cmd} ${onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutostatusConfig(
+            {
+                ...current,
+                enabled: false,
+                likeOn: false,
+                stickerReactionOn: false,
+                responseEmojiOn: false,
+                randomEmoji: false,
+                randomResponseEmoji: false,
+                viewMode: 'viewed',
+            },
+            uid
+        );
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (first === 'autostatuslike') {
+        if (second !== 'on' && second !== 'off') {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
+                        `${onCmd} | ${offCmd}`,
+                        `.${cmd} ${likeCmd} ${onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const targetLike = second === 'on';
+        if (targetLike && !current.enabled) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getAutostatusText(langCode, 'likesRequiredTitle'),
+                        getAutostatusText(langCode, 'likesRequiredLine'),
+                        `.${cmd} ${onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        if (current.likeOn === targetLike) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutostatusText(langCode, 'alreadySetTitle'),
+                        `${getAutostatusText(langCode, 'likes')}: ${formatBoolWithSign(current.likeOn, langCode)}`,
+                        `.${cmd} ${likeCmd} ${targetLike ? offCmd : onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutostatusConfig(
+            {
+                ...current,
+                likeOn: targetLike,
+                randomEmoji: targetLike ? current.randomEmoji : false,
+                viewMode: targetLike ? current.viewMode : 'viewed',
+            },
+            uid
+        );
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (first === 'reaction') {
+        const rawEmojiArg = restArgs.join('').trim();
+        if (!rawEmojiArg) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getAutostatusText(langCode, 'invalidEmojiTitle'),
+                        getAutostatusText(langCode, 'invalidEmojiLine'),
+                        `.${cmd} ${reactionCmd} ${emojiHint} | .${cmd} ${emojisCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        if (second === 'list') {
+            await sock.sendMessage(chatId, { text: formatAllowedEmojisCard(langCode) }, { quoted: message });
+            return;
+        }
+        if (second === 'random') {
+            const randMode = resolveAutostatusSubcommand(effectiveArgs[2], langCode);
+            if (randMode !== 'on' && randMode !== 'off') {
                 await sock.sendMessage(
                     chatId,
                     {
                         text: formatUsageCard(
                             `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
                             `${onCmd} | ${offCmd}`,
+                            `.${cmd} ${reactionCmd} ${randomCmd} ${onCmd}|${offCmd}`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+            const targetRandom = randMode === 'on';
+            if (targetRandom && (!current.enabled || !current.likeOn)) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatUsageCard(
+                            getAutostatusText(langCode, 'likesRequiredTitle'),
+                            getAutostatusText(langCode, 'likesRequiredLine'),
                             `.${cmd} ${likeCmd} ${onCmd}`,
                             langCode
                         ),
@@ -1487,30 +1642,14 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 );
                 return;
             }
-            const targetLike = second === 'on';
-            if (targetLike && !current.enabled) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatUsageCard(
-                            getAutostatusText(langCode, 'likesRequiredTitle'),
-                            getAutostatusText(langCode, 'likesRequiredLine'),
-                            `.${cmd} ${onCmd}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            if (current.likeOn === targetLike) {
+            if (current.randomEmoji === targetRandom) {
                 await sock.sendMessage(
                     chatId,
                     {
                         text: formatAlreadyCard(
                             getAutostatusText(langCode, 'alreadySetTitle'),
-                            `${getAutostatusText(langCode, 'likes')}: ${formatBoolWithSign(current.likeOn, langCode)}`,
-                            `.${cmd} ${likeCmd} ${targetLike ? offCmd : onCmd}`,
+                            `🎲 ${getAutostatusText(langCode, 'randomMode')}: ${formatBoolWithSign(current.randomEmoji, langCode)}`,
+                            `.${cmd} ${reactionCmd} ${randomCmd} ${targetRandom ? offCmd : onCmd}`,
                             langCode
                         ),
                     },
@@ -1518,133 +1657,18 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 );
                 return;
             }
-            const updated = saveAutostatusConfig(
-                {
-                    ...current,
-                    likeOn: targetLike,
-                    randomEmoji: targetLike ? current.randomEmoji : false,
-                    viewMode: targetLike ? current.viewMode : 'viewed',
-                },
-                uid
-            );
+            const updated = saveAutostatusConfig({ ...current, randomEmoji: targetRandom }, uid);
             await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
             return;
         }
-        if (first === 'reaction') {
-            const rawEmojiArg = restArgs.join('').trim();
-            if (!rawEmojiArg) {
+        if (second === 'reset') {
+            if (current.emoji === DEFAULT_STATUS_EMOJI && !current.randomEmoji) {
                 await sock.sendMessage(
                     chatId,
                     {
-                        text: formatUsageCard(
-                            getAutostatusText(langCode, 'invalidEmojiTitle'),
-                            getAutostatusText(langCode, 'invalidEmojiLine'),
-                            `.${cmd} ${reactionCmd} ${emojiHint} | .${cmd} ${emojisCmd}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            if (second === 'list') {
-                await sock.sendMessage(chatId, { text: formatAllowedEmojisCard(langCode) }, { quoted: message });
-                return;
-            }
-            if (second === 'random') {
-                const randMode = resolveAutostatusSubcommand(effectiveArgs[2], langCode);
-                if (randMode !== 'on' && randMode !== 'off') {
-                    await sock.sendMessage(
-                        chatId,
-                        {
-                            text: formatUsageCard(
-                                `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
-                                `${onCmd} | ${offCmd}`,
-                                `.${cmd} ${reactionCmd} ${randomCmd} ${onCmd}|${offCmd}`,
-                                langCode
-                            ),
-                        },
-                        { quoted: message }
-                    );
-                    return;
-                }
-                const targetRandom = randMode === 'on';
-                if (targetRandom && (!current.enabled || !current.likeOn)) {
-                    await sock.sendMessage(
-                        chatId,
-                        {
-                            text: formatUsageCard(
-                                getAutostatusText(langCode, 'likesRequiredTitle'),
-                                getAutostatusText(langCode, 'likesRequiredLine'),
-                                `.${cmd} ${likeCmd} ${onCmd}`,
-                                langCode
-                            ),
-                        },
-                        { quoted: message }
-                    );
-                    return;
-                }
-                if (current.randomEmoji === targetRandom) {
-                    await sock.sendMessage(
-                        chatId,
-                        {
-                            text: formatAlreadyCard(
-                                getAutostatusText(langCode, 'alreadySetTitle'),
-                                `🎲 ${getAutostatusText(langCode, 'randomMode')}: ${formatBoolWithSign(current.randomEmoji, langCode)}`,
-                                `.${cmd} ${reactionCmd} ${randomCmd} ${targetRandom ? offCmd : onCmd}`,
-                                langCode
-                            ),
-                        },
-                        { quoted: message }
-                    );
-                    return;
-                }
-                const updated = saveAutostatusConfig({ ...current, randomEmoji: targetRandom }, uid);
-                await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
-                return;
-            }
-            if (second === 'reset') {
-                if (current.emoji === DEFAULT_STATUS_EMOJI && !current.randomEmoji) {
-                    await sock.sendMessage(
-                        chatId,
-                        {
-                            text: formatAlreadyCard(
-                                getAutostatusText(langCode, 'alreadySetTitle'),
-                                `${getAutostatusText(langCode, 'reactionEmoji')}: ${DEFAULT_STATUS_EMOJI}`,
-                                `.${cmd} ${reactionCmd} 🔥`,
-                                langCode
-                            ),
-                        },
-                        { quoted: message }
-                    );
-                    return;
-                }
-                const updated = saveAutostatusConfig({ ...current, emoji: DEFAULT_STATUS_EMOJI, randomEmoji: false }, uid);
-                await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
-                return;
-            }
-            if (!current.enabled || !current.likeOn) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatUsageCard(
-                            getAutostatusText(langCode, 'likesRequiredTitle'),
-                            getAutostatusText(langCode, 'likesRequiredLine'),
-                            `.${cmd} ${likeCmd} ${onCmd}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            if (!isAllowedStatusEmoji(rawEmojiArg)) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatUsageCard(
-                            getAutostatusText(langCode, 'invalidEmojiTitle'),
-                            getAutostatusText(langCode, 'invalidEmojiLine'),
+                        text: formatAlreadyCard(
+                            getAutostatusText(langCode, 'alreadySetTitle'),
+                            `${getAutostatusText(langCode, 'reactionEmoji')}: ${DEFAULT_STATUS_EMOJI}`,
                             `.${cmd} ${reactionCmd} 🔥`,
                             langCode
                         ),
@@ -1653,258 +1677,224 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 );
                 return;
             }
-            const chosenEmoji = resolveStatusEmoji(rawEmojiArg);
-            if (current.emoji === chosenEmoji && !current.randomEmoji) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatAlreadyCard(
-                            getAutostatusText(langCode, 'alreadySetTitle'),
-                            `${getAutostatusText(langCode, 'reactionEmoji')}: ${chosenEmoji}`,
-                            `.${cmd} ${reactionCmd} ${resetCmd}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const updated = saveAutostatusConfig({ ...current, emoji: chosenEmoji, randomEmoji: false }, uid);
+            const updated = saveAutostatusConfig({ ...current, emoji: DEFAULT_STATUS_EMOJI, randomEmoji: false }, uid);
             await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
             return;
         }
-        if (first === 'self') {
-            if (second !== 'on' && second !== 'off') {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatUsageCard(
-                            `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
-                            `${onCmd} | ${offCmd}`,
-                            `.${cmd} ${selfCmd} ${onCmd}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const targetSelf = second === 'on';
-            if (current.selfOn === targetSelf) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatAlreadyCard(
-                            getAutostatusText(langCode, 'alreadySetTitle'),
-                            `${getAutostatusText(langCode, 'selfView')}: ${formatBoolWithSign(current.selfOn, langCode)}`,
-                            `.${cmd} ${selfCmd} ${targetSelf ? offCmd : onCmd}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const updated = saveAutostatusConfig({ ...current, selfOn: targetSelf }, uid);
-            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
-            return;
-        }
-        if (['list', 'numbers', 'nums', 'show'].includes(first)) {
+        if (!current.enabled || !current.likeOn) {
             await sock.sendMessage(
                 chatId,
-                { text: formatNumberListCard(current, resolveListTarget(second, langCode) || 'both', langCode) },
+                {
+                    text: formatUsageCard(
+                        getAutostatusText(langCode, 'likesRequiredTitle'),
+                        getAutostatusText(langCode, 'likesRequiredLine'),
+                        `.${cmd} ${likeCmd} ${onCmd}`,
+                        langCode
+                    ),
+                },
                 { quoted: message }
             );
             return;
         }
-        if (['inc', 'exc'].includes(first) && ['list', 'numbers', 'nums', 'show'].includes(second)) {
+        if (!isAllowedStatusEmoji(rawEmojiArg)) {
             await sock.sendMessage(
                 chatId,
-                { text: formatNumberListCard(current, first === 'inc' ? 'include' : 'exclude', langCode) },
+                {
+                    text: formatUsageCard(
+                        getAutostatusText(langCode, 'invalidEmojiTitle'),
+                        getAutostatusText(langCode, 'invalidEmojiLine'),
+                        `.${cmd} ${reactionCmd} 🔥`,
+                        langCode
+                    ),
+                },
                 { quoted: message }
             );
             return;
         }
-        if (['+inc', 'addinc', 'incadd'].includes(first)) {
-            const nums = parseNumberTokens(restArgs);
-            if (!nums.length) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatUsageCard(
-                            getAutostatusText(langCode, 'missingNumTitle'),
-                            getAutostatusText(langCode, 'missingNumLine'),
-                            `.${cmd} +${incCmd} ${numsHint}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const existingSet = new Set(current.includeNumbers || []);
-            const newNums = nums.filter((n) => !existingSet.has(n));
-            const alreadyNums = nums.filter((n) => existingSet.has(n));
-            if (!newNums.length) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatAlreadyCard(
-                            getAutostatusText(langCode, 'alreadyAddedTitle'),
-                            `+ ${formatNumListInline(alreadyNums)}`,
-                            getAutostatusText(langCode, 'alreadyInListTip'),
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const updated = saveAutostatusConfig(
-                { ...current, includeNumbers: [...(current.includeNumbers || []), ...newNums] },
-                uid
+        const chosenEmoji = resolveStatusEmoji(rawEmojiArg);
+        if (current.emoji === chosenEmoji && !current.randomEmoji) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutostatusText(langCode, 'alreadySetTitle'),
+                        `${getAutostatusText(langCode, 'reactionEmoji')}: ${chosenEmoji}`,
+                        `.${cmd} ${reactionCmd} ${resetCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
             );
-            const suffix = alreadyNums.length
-                ? `\n${formatAlreadyCard(getAutostatusText(langCode, 'alreadyAddedTitle'), `+ ${formatNumListInline(alreadyNums)}`, getAutostatusText(langCode, 'alreadyInListTip'), langCode)}`
-                : '';
-            await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, 'include', langCode)}${suffix}` }, { quoted: message });
             return;
         }
-        if (['+exc', 'addexc', 'excadd'].includes(first)) {
-            const nums = parseNumberTokens(restArgs);
-            if (!nums.length) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatUsageCard(
-                            getAutostatusText(langCode, 'missingNumTitle'),
-                            getAutostatusText(langCode, 'missingNumLine'),
-                            `.${cmd} -${excCmd} ${numsHint}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const existingSet = new Set(current.excludeNumbers || []);
-            const newNums = nums.filter((n) => !existingSet.has(n));
-            const alreadyNums = nums.filter((n) => existingSet.has(n));
-            if (!newNums.length) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatAlreadyCard(
-                            getAutostatusText(langCode, 'alreadyAddedTitle'),
-                            `- ${formatNumListInline(alreadyNums)}`,
-                            getAutostatusText(langCode, 'alreadyInListTip'),
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const updated = saveAutostatusConfig(
-                { ...current, excludeNumbers: [...(current.excludeNumbers || []), ...newNums] },
-                uid
+        const updated = saveAutostatusConfig({ ...current, emoji: chosenEmoji, randomEmoji: false }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (first === 'self') {
+        if (second !== 'on' && second !== 'off') {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
+                        `${onCmd} | ${offCmd}`,
+                        `.${cmd} ${selfCmd} ${onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
             );
-            const suffix = alreadyNums.length
-                ? `\n${formatAlreadyCard(getAutostatusText(langCode, 'alreadyAddedTitle'), `- ${formatNumListInline(alreadyNums)}`, getAutostatusText(langCode, 'alreadyInListTip'), langCode)}`
-                : '';
-            await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, 'exclude', langCode)}${suffix}` }, { quoted: message });
             return;
         }
-        if (first === 'include' || first === 'exclude') {
-            const listKey = first === 'include' ? 'includeNumbers' : 'excludeNumbers';
-            const label =
-                first === 'include'
-                    ? getAutostatusText(langCode, 'include')
-                    : getAutostatusText(langCode, 'exclude');
+        const targetSelf = second === 'on';
+        if (current.selfOn === targetSelf) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutostatusText(langCode, 'alreadySetTitle'),
+                        `${getAutostatusText(langCode, 'selfView')}: ${formatBoolWithSign(current.selfOn, langCode)}`,
+                        `.${cmd} ${selfCmd} ${targetSelf ? offCmd : onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutostatusConfig({ ...current, selfOn: targetSelf }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
+    }
+    if (['list', 'numbers', 'nums', 'show'].includes(first)) {
+        await sock.sendMessage(
+            chatId,
+            { text: formatNumberListCard(current, resolveListTarget(second, langCode) || 'both', langCode) },
+            { quoted: message }
+        );
+        return;
+    }
+    if (['inc', 'exc'].includes(first) && ['list', 'numbers', 'nums', 'show'].includes(second)) {
+        await sock.sendMessage(
+            chatId,
+            { text: formatNumberListCard(current, first === 'inc' ? 'include' : 'exclude', langCode) },
+            { quoted: message }
+        );
+        return;
+    }
+    if (['+inc', 'addinc', 'incadd'].includes(first)) {
+        const nums = parseNumberTokens(restArgs);
+        if (!nums.length) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getAutostatusText(langCode, 'missingNumTitle'),
+                        getAutostatusText(langCode, 'missingNumLine'),
+                        `.${cmd} +${incCmd} ${numsHint}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const existingSet = new Set(current.includeNumbers || []);
+        const newNums = nums.filter((n) => !existingSet.has(n));
+        const alreadyNums = nums.filter((n) => existingSet.has(n));
+        if (!newNums.length) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutostatusText(langCode, 'alreadyAddedTitle'),
+                        `+ ${formatNumListInline(alreadyNums)}`,
+                        getAutostatusText(langCode, 'alreadyInListTip'),
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutostatusConfig(
+            { ...current, includeNumbers: [...(current.includeNumbers || []), ...newNums] },
+            uid
+        );
+        const suffix = alreadyNums.length
+            ? `\n${formatAlreadyCard(getAutostatusText(langCode, 'alreadyAddedTitle'), `+ ${formatNumListInline(alreadyNums)}`, getAutostatusText(langCode, 'alreadyInListTip'), langCode)}`
+            : '';
+        await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, 'include', langCode)}${suffix}` }, { quoted: message });
+        return;
+    }
+    if (['+exc', 'addexc', 'excadd'].includes(first)) {
+        const nums = parseNumberTokens(restArgs);
+        if (!nums.length) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getAutostatusText(langCode, 'missingNumTitle'),
+                        getAutostatusText(langCode, 'missingNumLine'),
+                        `.${cmd} -${excCmd} ${numsHint}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const existingSet = new Set(current.excludeNumbers || []);
+        const newNums = nums.filter((n) => !existingSet.has(n));
+        const alreadyNums = nums.filter((n) => existingSet.has(n));
+        if (!newNums.length) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutostatusText(langCode, 'alreadyAddedTitle'),
+                        `- ${formatNumListInline(alreadyNums)}`,
+                        getAutostatusText(langCode, 'alreadyInListTip'),
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutostatusConfig(
+            { ...current, excludeNumbers: [...(current.excludeNumbers || []), ...newNums] },
+            uid
+        );
+        const suffix = alreadyNums.length
+            ? `\n${formatAlreadyCard(getAutostatusText(langCode, 'alreadyAddedTitle'), `- ${formatNumListInline(alreadyNums)}`, getAutostatusText(langCode, 'alreadyInListTip'), langCode)}`
+            : '';
+        await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, 'exclude', langCode)}${suffix}` }, { quoted: message });
+        return;
+    }
+    if (first === 'include' || first === 'exclude') {
+        const listKey = first === 'include' ? 'includeNumbers' : 'excludeNumbers';
+        const label =
+            first === 'include'
+                ? getAutostatusText(langCode, 'include')
+                : getAutostatusText(langCode, 'exclude');
 
-            if (second === 'add') {
-                const nums = parseNumberTokens(effectiveArgs.slice(2));
-                if (!nums.length) {
-                    await sock.sendMessage(
-                        chatId,
-                        {
-                            text: formatUsageCard(
-                                getAutostatusText(langCode, 'missingNumTitle'),
-                                getAutostatusText(langCode, 'missingNumLine'),
-                                `.${cmd} +${addCmd} ${numHint}`,
-                                langCode
-                            ),
-                        },
-                        { quoted: message }
-                    );
-                    return;
-                }
-                const existingSet = new Set(current[listKey] || []);
-                const newNums = nums.filter((n) => !existingSet.has(n));
-                const updated = saveAutostatusConfig(
-                    {
-                        ...current,
-                        filterType: first,
-                        includeMode: first === 'include',
-                        [listKey]: [...(current[listKey] || []), ...newNums],
-                    },
-                    uid
-                );
-                await sock.sendMessage(chatId, { text: formatNumberListCard(updated, first, langCode) }, { quoted: message });
-                return;
-            }
-            if (['remove', 'del', 'delete'].includes(second)) {
-                const nums = parseNumberTokens(effectiveArgs.slice(2));
-                if (!nums.length) {
-                    await sock.sendMessage(
-                        chatId,
-                        {
-                            text: formatUsageCard(
-                                getAutostatusText(langCode, 'missingNumTitle'),
-                                getAutostatusText(langCode, 'missingNumLine'),
-                                `.${cmd} -${removeCmd} ${numHint}`,
-                                langCode
-                            ),
-                        },
-                        { quoted: message }
-                    );
-                    return;
-                }
-                const rem = new Set(nums);
-                const updated = saveAutostatusConfig(
-                    {
-                        ...current,
-                        filterType: first,
-                        includeMode: first === 'include',
-                        [listKey]: (current[listKey] || []).filter((n) => !rem.has(n)),
-                    },
-                    uid
-                );
-                await sock.sendMessage(chatId, { text: formatNumberListCard(updated, first, langCode) }, { quoted: message });
-                return;
-            }
-            const nums = parseNumberTokens(restArgs);
+        if (second === 'add') {
+            const nums = parseNumberTokens(effectiveArgs.slice(2));
             if (!nums.length) {
-                if (current.filterType === first) {
-                    await sock.sendMessage(
-                        chatId,
-                        {
-                            text: formatAlreadyCard(
-                                getAutostatusText(langCode, 'alreadySetTitle'),
-                                `*${label}*`,
-                                `.${cmd} +${addCmd} ${numHint}`,
-                                langCode
-                            ),
-                        },
-                        { quoted: message }
-                    );
-                    return;
-                }
-                const updated = saveAutostatusConfig(
-                    { ...current, filterType: first, includeMode: first === 'include' },
-                    uid
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatUsageCard(
+                            getAutostatusText(langCode, 'missingNumTitle'),
+                            getAutostatusText(langCode, 'missingNumLine'),
+                            `.${cmd} +${addCmd} ${numHint}`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
                 );
-                await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
                 return;
             }
             const existingSet = new Set(current[listKey] || []);
@@ -1918,61 +1908,11 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 },
                 uid
             );
-            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+            await sock.sendMessage(chatId, { text: formatNumberListCard(updated, first, langCode) }, { quoted: message });
             return;
         }
-        if (first === 'add') {
-            const explicitTarget = resolveListTarget(second, langCode);
-            const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
-            const nums = parseNumberTokens(explicitTarget ? effectiveArgs.slice(2) : restArgs);
-            if (!nums.length) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatUsageCard(
-                            getAutostatusText(langCode, 'missingNumTitle'),
-                            getAutostatusText(langCode, 'missingNumLine'),
-                            `.${cmd} +${addCmd} ${numsHint}`,
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
-            const existingSet = new Set(current[listKey] || []);
-            const newNums = nums.filter((n) => !existingSet.has(n));
-            const alreadyNums = nums.filter((n) => existingSet.has(n));
-            if (!newNums.length) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatAlreadyCard(
-                            getAutostatusText(langCode, 'alreadyAddedTitle'),
-                            `+ ${formatNumListInline(alreadyNums)}`,
-                            getAutostatusText(langCode, 'alreadyInListTip'),
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const updated = saveAutostatusConfig(
-                { ...current, [listKey]: [...(current[listKey] || []), ...newNums] },
-                uid
-            );
-            const suffix = alreadyNums.length
-                ? `\n${formatAlreadyCard(getAutostatusText(langCode, 'alreadyAddedTitle'), `+ ${formatNumListInline(alreadyNums)}`, getAutostatusText(langCode, 'alreadyInListTip'), langCode)}`
-                : '';
-            await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, target, langCode)}${suffix}` }, { quoted: message });
-            return;
-        }
-        if (['remove', 'del', 'delete'].includes(first)) {
-            const explicitTarget = resolveListTarget(second, langCode);
-            const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
-            const nums = parseNumberTokens(explicitTarget ? effectiveArgs.slice(2) : restArgs);
+        if (['remove', 'del', 'delete'].includes(second)) {
+            const nums = parseNumberTokens(effectiveArgs.slice(2));
             if (!nums.length) {
                 await sock.sendMessage(
                     chatId,
@@ -1988,48 +1928,28 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 );
                 return;
             }
-            const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
-            const currentArr = current[listKey] || [];
-            const existingSet = new Set(currentArr);
-            const foundNums = nums.filter((n) => existingSet.has(n));
-            const missingNums = nums.filter((n) => !existingSet.has(n));
-            if (!foundNums.length) {
-                await sock.sendMessage(
-                    chatId,
-                    {
-                        text: formatAlreadyCard(
-                            getAutostatusText(langCode, 'notInListTitle'),
-                            `- ${formatNumListInline(missingNums)}`,
-                            getAutostatusText(langCode, 'nothingToRemoveTip'),
-                            langCode
-                        ),
-                    },
-                    { quoted: message }
-                );
-                return;
-            }
-            const removeSet = new Set(foundNums);
+            const rem = new Set(nums);
             const updated = saveAutostatusConfig(
-                { ...current, [listKey]: currentArr.filter((n) => !removeSet.has(n)) },
+                {
+                    ...current,
+                    filterType: first,
+                    includeMode: first === 'include',
+                    [listKey]: (current[listKey] || []).filter((n) => !rem.has(n)),
+                },
                 uid
             );
-            const suffix = missingNums.length
-                ? `\n${formatAlreadyCard(getAutostatusText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutostatusText(langCode, 'nothingToRemoveTip'), langCode)}`
-                : '';
-            await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, target, langCode)}${suffix}` }, { quoted: message });
+            await sock.sendMessage(chatId, { text: formatNumberListCard(updated, first, langCode) }, { quoted: message });
             return;
         }
-        if (first === 'clear') {
-            const explicitTarget = resolveListTarget(second, langCode);
-            const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
-            const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
-            if (!(current[listKey] || []).length) {
+        const nums = parseNumberTokens(restArgs);
+        if (!nums.length) {
+            if (current.filterType === first) {
                 await sock.sendMessage(
                     chatId,
                     {
                         text: formatAlreadyCard(
-                            getAutostatusText(langCode, 'alreadyEmptyTitle'),
-                            getAutostatusText(langCode, 'listEmptyTip'),
+                            getAutostatusText(langCode, 'alreadySetTitle'),
+                            `*${label}*`,
                             `.${cmd} +${addCmd} ${numHint}`,
                             langCode
                         ),
@@ -2038,15 +1958,153 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 );
                 return;
             }
-            const updated = saveAutostatusConfig({ ...current, [listKey]: [] }, uid);
-            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode, target) }, { quoted: message });
+            const updated = saveAutostatusConfig(
+                { ...current, filterType: first, includeMode: first === 'include' },
+                uid
+            );
+            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
             return;
         }
-
-        await sock.sendMessage(chatId, { text: buildStyledMessage([getCommandListSection(langCode)], null, null, langCode) }, { quoted: message });
-    } catch (e) {
-        process.stderr.write(`❌ Auto-Status command error: ${e.message}\n`);
+        const existingSet = new Set(current[listKey] || []);
+        const newNums = nums.filter((n) => !existingSet.has(n));
+        const updated = saveAutostatusConfig(
+            {
+                ...current,
+                filterType: first,
+                includeMode: first === 'include',
+                [listKey]: [...(current[listKey] || []), ...newNums],
+            },
+            uid
+        );
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+        return;
     }
+    if (first === 'add') {
+        const explicitTarget = resolveListTarget(second, langCode);
+        const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
+        const nums = parseNumberTokens(explicitTarget ? effectiveArgs.slice(2) : restArgs);
+        if (!nums.length) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getAutostatusText(langCode, 'missingNumTitle'),
+                        getAutostatusText(langCode, 'missingNumLine'),
+                        `.${cmd} +${addCmd} ${numsHint}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const existingSet = new Set(current[listKey] || []);
+        const newNums = nums.filter((n) => !existingSet.has(n));
+        const alreadyNums = nums.filter((n) => existingSet.has(n));
+        if (!newNums.length) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutostatusText(langCode, 'alreadyAddedTitle'),
+                        `+ ${formatNumListInline(alreadyNums)}`,
+                        getAutostatusText(langCode, 'alreadyInListTip'),
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutostatusConfig(
+            { ...current, [listKey]: [...(current[listKey] || []), ...newNums] },
+            uid
+        );
+        const suffix = alreadyNums.length
+            ? `\n${formatAlreadyCard(getAutostatusText(langCode, 'alreadyAddedTitle'), `+ ${formatNumListInline(alreadyNums)}`, getAutostatusText(langCode, 'alreadyInListTip'), langCode)}`
+            : '';
+        await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, target, langCode)}${suffix}` }, { quoted: message });
+        return;
+    }
+    if (['remove', 'del', 'delete'].includes(first)) {
+        const explicitTarget = resolveListTarget(second, langCode);
+        const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
+        const nums = parseNumberTokens(explicitTarget ? effectiveArgs.slice(2) : restArgs);
+        if (!nums.length) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getAutostatusText(langCode, 'missingNumTitle'),
+                        getAutostatusText(langCode, 'missingNumLine'),
+                        `.${cmd} -${removeCmd} ${numHint}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        const currentArr = current[listKey] || [];
+        const existingSet = new Set(currentArr);
+        const foundNums = nums.filter((n) => existingSet.has(n));
+        const missingNums = nums.filter((n) => !existingSet.has(n));
+        if (!foundNums.length) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutostatusText(langCode, 'notInListTitle'),
+                        `- ${formatNumListInline(missingNums)}`,
+                        getAutostatusText(langCode, 'nothingToRemoveTip'),
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const removeSet = new Set(foundNums);
+        const updated = saveAutostatusConfig(
+            { ...current, [listKey]: currentArr.filter((n) => !removeSet.has(n)) },
+            uid
+        );
+        const suffix = missingNums.length
+            ? `\n${formatAlreadyCard(getAutostatusText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutostatusText(langCode, 'nothingToRemoveTip'), langCode)}`
+            : '';
+        await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, target, langCode)}${suffix}` }, { quoted: message });
+        return;
+    }
+    if (first === 'clear') {
+        const explicitTarget = resolveListTarget(second, langCode);
+        const target = explicitTarget || (current.filterType === 'exclude' ? 'exclude' : 'include');
+        const listKey = target === 'exclude' ? 'excludeNumbers' : 'includeNumbers';
+        if (!(current[listKey] || []).length) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutostatusText(langCode, 'alreadyEmptyTitle'),
+                        getAutostatusText(langCode, 'listEmptyTip'),
+                        `.${cmd} +${addCmd} ${numHint}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutostatusConfig({ ...current, [listKey]: [] }, uid);
+        await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode, target) }, { quoted: message });
+        return;
+    }
+
+    await sock.sendMessage(chatId, { text: buildStyledMessage([getCommandListSection(langCode)], null, null, langCode) }, { quoted: message });
+} catch (e) {
+    process.stderr.write(`❌ Auto-Status command error: ${e.message}\n`);
+}
 }
 
 module.exports = {
