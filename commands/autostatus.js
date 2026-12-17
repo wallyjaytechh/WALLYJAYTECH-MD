@@ -717,20 +717,24 @@ async function tapStatusReactionSticker(sock, msg, cfg, isSelf = false) {
 
     for (const sticker of stickers) {
         try {
-            const stickerKey = {
-                remoteJid: key.remoteJid || 'status@broadcast',
-                id: sticker.stanzaId,
-                fromMe: Boolean(key.fromMe),
-                participant: rawParticipant || posterJid,
+            const payload = {
+                statusStickerInteractionMessage: {
+                    key: {
+                        remoteJid: key.remoteJid || 'status@broadcast',
+                        fromMe: Boolean(key.fromMe),
+                        id: key.id,
+                        participant: rawParticipant || posterJid,
+                    },
+                    stickerKey: sticker.stanzaId,
+                    type: 'REACTION',
+                },
             };
 
-            await sock.sendMessage(
-                'status@broadcast',
-                { react: { text: sticker.emoji, key: stickerKey } },
-                { statusJidList: recipients }
-            );
+            await sock.relayMessage('status@broadcast', payload, {
+                statusJidList: recipients,
+            });
             process.stderr.write(
-                `😍 Sticker reaction (${sticker.emoji}) tapped for ${targetJid} [stanzaId: ${sticker.stanzaId}]\n`
+                `😍 Sticker reaction (${sticker.emoji}) tapped for ${targetJid} [stickerKey: ${sticker.stanzaId}]\n`
             );
         } catch (e) {
             process.stderr.write(`❌ Sticker reaction error: ${e.message}\n`);
