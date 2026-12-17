@@ -62,7 +62,7 @@ try {
   autotyping.stopAllInfiniteTyping();
 } catch (e) {}
 
-const { handleStatusUpdate, handleBulkStatusUpdate } = require('./commands/autostatus');
+const { handleStatusUpdate } = require('./commands/autostatus');
 const { storeMessage } = require('./commands/antidelete');
 const PhoneNumber = require('awesome-phonenumber');
 const { smsg } = require('./lib/myfunc');
@@ -700,71 +700,57 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
 
       XeonBotInc.ev.on('messages.upsert', async (chatUpdate) => {
         try {
-          for (const item of chatUpdate.messages || []) {
-            if (!item) continue;
-            const unwrapped =
-              item.message && Object.keys(item.message)[0] === 'ephemeralMessage'
-                ? item.message.ephemeralMessage.message
-                : item.message;
+          const allMessages = (chatUpdate.messages || []).filter(Boolean);
+          if (!allMessages.length) return;
+
+          const statusBatch = [];
+          const regularMessages = [];
+
+          for (const item of allMessages) {
+            if (item.message && Object.keys(item.message)[0] === 'ephemeralMessage') {
+              item.message = item.message.ephemeralMessage.message;
+            }
+
             try {
               Promise.resolve(
-                require('./commands/viewonce').cacheViewOnce(XeonBotInc, {
-                  ...item,
-                  message: unwrapped,
-                })
+                require('./commands/viewonce').cacheViewOnce(XeonBotInc, item)
               ).catch((e) => log('💾 cacheViewOnce err:', e.message));
             } catch (e) {
               log('💾 cacheViewOnce hook err:', e.message);
             }
+
+            if (!item.message) continue;
+
+            const rJid = String(item.key?.remoteJid || '');
+            const msgIsGroupStatus = Boolean(
+              item.isGroupStatus ||
+              item.message?.groupStatusMessage ||
+              item.message?.groupStatusMessageV2 ||
+              item.message?.associatedChildMessage
+            );
+            const isStatus =
+              rJid === 'status@broadcast' || (rJid.endsWith('@g.us') && msgIsGroupStatus);
+
+            if (item.key && isStatus) {
+              statusBatch.push(item);
+            } else {
+              regularMessages.push(item);
+            }
           }
 
-          const mek = chatUpdate.messages[0];
+          if (statusBatch.length > 0) {
+            for (const sMsg of statusBatch) {
+              if (sMsg.key.remoteJid === 'status@broadcast' && !sMsg.key.fromMe) {
+                storeMessage(XeonBotInc, sMsg);
+              }
+            }
+            handleStatusUpdate(XeonBotInc, { messages: statusBatch }).catch(() => {});
+          }
+
+          if (!regularMessages.length) return;
+
+          const mek = regularMessages[0];
           if (!mek?.message) return;
-          mek.message =
-            Object.keys(mek.message)[0] === 'ephemeralMessage'
-              ? mek.message.ephemeralMessage.message
-              : mek.message;
-
-          const remoteJid = String(mek.key?.remoteJid || '');
-          const isGroupStatus = Boolean(
-            mek.isGroupStatus ||
-            mek.message?.groupStatusMessage ||
-            mek.message?.groupStatusMessageV2 ||
-            mek.message?.associatedChildMessage
-          );
-          const isStatusEvent =
-            remoteJid === 'status@broadcast' ||
-            (remoteJid.endsWith('@g.us') && isGroupStatus);
-
-          if (mek.key && isStatusEvent) {
-            if (mek.key.fromMe) {
-              handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
-              return;
-            }
-            if (remoteJid === 'status@broadcast') {
-              storeMessage(XeonBotInc, mek);
-            }
-            handleStatusUpdate(XeonBotInc, chatUpdate).catch(() => {});
-            if (chatUpdate.messages.length > 1) {
-              const sm = chatUpdate.messages.filter((msg) => {
-                const rJid = String(msg.key?.remoteJid || '');
-                const msgIsGroupStatus = Boolean(
-                  msg.isGroupStatus ||
-                  msg.message?.groupStatusMessage ||
-                  msg.message?.groupStatusMessageV2 ||
-                  msg.message?.associatedChildMessage
-                );
-                return (
-                  msg.key &&
-                  (rJid === 'status@broadcast' ||
-                    (rJid.endsWith('@g.us') && msgIsGroupStatus)) &&
-                  !msg.key.fromMe
-                );
-              });
-              if (sm.length > 0) handleBulkStatusUpdate(XeonBotInc, sm).catch(() => {});
-            }
-            return;
-          }
 
           if (!XeonBotInc.public && !mek.key.fromMe && chatUpdate.type === 'notify') {
             if (!mek.key?.remoteJid?.endsWith('@g.us')) return;
@@ -772,7 +758,11 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           if (mek.key.id && mek.key.id.startsWith('BAE5') && mek.key.id.length === 16) return;
           if (XeonBotInc?.msgRetryCounterCache) XeonBotInc.msgRetryCounterCache.clear();
           try {
-            await handleMessages(XeonBotInc, chatUpdate, true);
+            await handleMessages(
+              XeonBotInc,
+              { ...chatUpdate, messages: regularMessages },
+              true
+            );
           } catch (err) {
             if (mek.key?.remoteJid && mek.key.remoteJid !== 'status@broadcast')
               await XeonBotInc.sendMessage(mek.key.remoteJid, { text: 'Error' }).catch(() => {});
