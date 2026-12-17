@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { proto } = require('@whiskeysockets/baileys');
 const {
     SUPPORTED_LANGUAGES,
     isRtlLang,
@@ -715,6 +716,9 @@ async function tapStatusReactionSticker(sock, msg, cfg, isSelf = false) {
     const targetJid = posterJid || rawParticipant;
     const recipients = Array.from(new Set([targetJid, myJid].filter(Boolean)));
 
+    const reactionTypeEnum =
+        proto?.Message?.StatusStickerInteractionMessage?.Type?.REACTION ?? 1;
+
     for (const sticker of stickers) {
         try {
             const payload = {
@@ -726,7 +730,7 @@ async function tapStatusReactionSticker(sock, msg, cfg, isSelf = false) {
                         participant: rawParticipant || posterJid,
                     },
                     stickerKey: sticker.stanzaId,
-                    type: 'REACTION',
+                    type: reactionTypeEnum,
                 },
             };
 
@@ -734,7 +738,7 @@ async function tapStatusReactionSticker(sock, msg, cfg, isSelf = false) {
                 statusJidList: recipients,
             });
             process.stderr.write(
-                `😍 Sticker reaction (${sticker.emoji}) tapped for ${targetJid} [stickerKey: ${sticker.stanzaId}]\n`
+                `😍 Sticker reaction (${sticker.emoji}) tapped for ${targetJid} [stickerKey: ${sticker.stanzaId}, type: ${reactionTypeEnum}]\n`
             );
         } catch (e) {
             process.stderr.write(`❌ Sticker reaction error: ${e.message}\n`);
