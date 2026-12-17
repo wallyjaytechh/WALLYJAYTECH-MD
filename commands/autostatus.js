@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const { proto } = require('@whiskeysockets/baileys');
 const {
     SUPPORTED_LANGUAGES,
     isRtlLang,
@@ -46,6 +47,7 @@ let activeUserId = process.env.USER_ID || null;
 const DEFAULT_CONFIG = {
     enabled: false,
     likeOn: false,
+    stickerReactionOn: false,
     responseEmojiOn: false,
     viewMode: 'viewed',
     emoji: DEFAULT_STATUS_EMOJI,
@@ -173,6 +175,7 @@ function normalizeAutostatusConfig(raw = {}) {
 
     const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled;
     const likeOn = enabled ? Boolean(raw.likeOn) : false;
+    const stickerReactionOn = enabled ? Boolean(raw.stickerReactionOn ?? raw.autostatusStickerReactionOn) : false;
     const responseEmojiOn = enabled ? Boolean(raw.responseEmojiOn ?? raw.autostatusResponseEmojiOn) : false;
     const rawViewMode = normalizeViewMode(raw.viewMode ?? raw.autostatusViewMode);
     const viewMode = enabled && likeOn ? rawViewMode : 'viewed';
@@ -187,6 +190,7 @@ function normalizeAutostatusConfig(raw = {}) {
     return {
         enabled,
         likeOn,
+        stickerReactionOn,
         responseEmojiOn,
         viewMode,
         emoji,
@@ -246,6 +250,7 @@ async function pushAutostatusToSupabase(normalized, userIdOverride = null) {
             ...existingControls,
             autostatus: normalized.enabled,
             autostatusLikeOn: normalized.likeOn,
+            autostatusStickerReactionOn: normalized.stickerReactionOn,
             autostatusResponseEmojiOn: normalized.responseEmojiOn,
             autostatusViewMode: normalized.viewMode,
             autostatusEmoji: normalized.emoji,
@@ -318,6 +323,10 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
                 ...remoteAs,
                 enabled: typeof remoteAs.enabled === 'boolean' ? remoteAs.enabled : Boolean(remoteControls?.autostatus),
                 likeOn: typeof remoteAs.likeOn === 'boolean' ? remoteAs.likeOn : Boolean(remoteControls?.autostatusLikeOn),
+                stickerReactionOn:
+                    typeof remoteControls?.autostatusStickerReactionOn === 'boolean'
+                        ? remoteControls.autostatusStickerReactionOn
+                        : Boolean(remoteAs.stickerReactionOn),
                 responseEmojiOn:
                     typeof remoteControls?.autostatusResponseEmojiOn === 'boolean'
                         ? remoteControls.autostatusResponseEmojiOn
@@ -465,6 +474,7 @@ function getCommandListSection(langCode = 'en') {
     const viewedCmd = getAutostatusText(langCode, 'cmdViewed');
     const unopenedCmd = getAutostatusText(langCode, 'cmdUnopened');
     const likeCmd = getAutostatusText(langCode, 'cmdLike');
+    const stickerCmd = getAutostatusText(langCode, 'cmdSticker');
     const reactionCmd = getAutostatusText(langCode, 'cmdReaction');
     const responseCmd = getAutostatusText(langCode, 'cmdResponse');
     const randomCmd = getAutostatusText(langCode, 'cmdRandom');
@@ -490,6 +500,8 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} ${viewCmd} ${unopenedCmd}`,
             `• .${cmd} ${likeCmd} ${onCmd}`,
             `• .${cmd} ${likeCmd} ${offCmd}`,
+            `• .${cmd} ${stickerCmd} ${onCmd}`,
+            `• .${cmd} ${stickerCmd} ${offCmd}`,
             `• .${cmd} ${reactionCmd} ${emojiHint}`,
             `• .${cmd} ${reactionCmd} ${randomCmd} ${onCmd}`,
             `• .${cmd} ${reactionCmd} ${randomCmd} ${offCmd}`,
@@ -553,6 +565,7 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
         `⚡ ${getAutostatusText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
         `👁️ ${getAutostatusText(langCode, 'viewMode')}: ${formatViewModeLabel(cfg.viewMode, langCode)}`,
         `${cfg.randomEmoji ? '🎲' : cfg.emoji} ${getAutostatusText(langCode, 'likes')}: ${formatBoolWithSign(cfg.likeOn, langCode)}`,
+        `😍 ${getAutostatusText(langCode, 'stickerReactions')}: ${formatBoolWithSign(cfg.stickerReactionOn, langCode)}`,
         `🎯 ${getAutostatusText(langCode, 'reactionEmoji')}: ${cfg.randomEmoji ? `🎲 ${randomLabel} (${cfg.emoji})` : cfg.emoji}`,
         `💬 ${getAutostatusText(langCode, 'responseEmoji')}: ${formatBoolWithSign(cfg.responseEmojiOn, langCode)} · ${cfg.randomResponseEmoji ? `🎲 ${randomResponseLabel} (${cfg.responseEmoji})` : cfg.responseEmoji}`,
         `📋 ${getAutostatusText(langCode, 'filter')}: ${filterLabel}`,
@@ -678,6 +691,97 @@ function unwrapStatusMessageContent(rawMessage) {
     return m;
 }
 
+function extractStatusReactionStickers(msg) {
+    const unwrapped = unwrapStatusMessageContent(msg?.message);
+    const candidates = [
+        unwrapped?.imageMessage,
+        unwrapped?.videoMessage,
+        unwrapped?.extendedTextMessage,
+        unwrapped?.stickerMessage,
+        msg?.message?.imageMessage,
+        msg?.message?.videoMessage,
+        msg?.message?.extendedTextMessage,
+    ].filter(Boolean);
+
+    const results = [];
+    const seenStanzas = new Set();
+
+    for (const content of candidates) {
+        const annotations = Array.isArray(content?.annotations) ? content.annotations : [];
+        for (const rawAnn of annotations) {
+            const ann = typeof rawAnn?.toJSON === 'function' ? rawAnn.toJSON() : rawAnn;
+            const embMsg = ann?.embeddedContent?.embeddedMessage;
+            const assoc =
+                embMsg?.message?.messageContextInfo?.messageAssociation ||
+                ann?.messageContextInfo?.messageAssociation ||
+                null;
+            const assocType = String(assoc?.associationType ?? '').toUpperCase();
+            const stanzaId = embMsg?.stanzaId || assoc?.parentMessageKey?.id || '';
+            const emoji =
+                embMsg?.message?.conversation ||
+                embMsg?.message?.extendedTextMessage?.text ||
+                ann?.text ||
+                '';
+
+            const isStatusReaction =
+                assocType === 'STATUS_REACTION' ||
+                assocType === '6' ||
+                Boolean(stanzaId && emoji);
+
+            if (isStatusReaction && stanzaId && emoji && !seenStanzas.has(stanzaId)) {
+                seenStanzas.add(stanzaId);
+                results.push({ stanzaId, emoji });
+            }
+        }
+    }
+    return results;
+}
+
+async function tapStatusReactionSticker(sock, msg, cfg) {
+    if (!cfg.enabled || !cfg.stickerReactionOn) return;
+
+    const stickers = extractStatusReactionStickers(msg);
+    if (!stickers.length) return;
+
+    const key = msg?.key;
+    const myJid = getBotJid(sock);
+    if (!key?.id || !myJid) return;
+
+    const rawParticipant = key.participant || msg.participant || '';
+    const posterJid = await getPosterJid(sock, { ...key, participant: rawParticipant });
+    const targetJid = posterJid || rawParticipant;
+    const recipients = Array.from(new Set([targetJid, rawParticipant, myJid].filter(Boolean)));
+
+    const reactionTypeEnum =
+        proto?.Message?.StatusStickerInteractionMessage?.Type?.REACTION ?? 1;
+
+    for (const sticker of stickers) {
+        try {
+            const payload = {
+                statusStickerInteractionMessage: {
+                    key: {
+                        remoteJid: key.remoteJid || 'status@broadcast',
+                        fromMe: Boolean(key.fromMe),
+                        id: key.id,
+                        participant: rawParticipant || posterJid,
+                    },
+                    stickerKey: sticker.stanzaId,
+                    type: reactionTypeEnum,
+                },
+            };
+
+            await sock.relayMessage('status@broadcast', payload, {
+                statusJidList: recipients,
+            });
+            process.stderr.write(
+                `😍 Sticker reaction (${sticker.emoji}) tapped for ${targetJid} [stickerKey: ${sticker.stanzaId}]\n`
+            );
+        } catch (e) {
+            process.stderr.write(`❌ Sticker reaction error: ${e.message}\n`);
+        }
+    }
+}
+
 function buildSlimQuotedStatus(msg, posterJid, rawParticipant) {
     const unwrapped = unwrapStatusMessageContent(msg?.message) || {};
     const slimMessage = {};
@@ -775,7 +879,11 @@ async function reactToGroupOrBroadcastStatus(sock, msg, reactionEmoji, myJid) {
 async function likeStatus(sock, msg, cfg) {
     const key = msg?.key;
     const myJid = getBotJid(sock);
-    if (!cfg.enabled || !cfg.likeOn || !myJid || !key?.id) return;
+    if (!cfg.enabled || !cfg.likeOn) return;
+    if (!myJid || !key?.id) {
+        process.stderr.write(`⚠️ Like skipped: missing bot JID or status key id\n`);
+        return;
+    }
 
     const reactionEmoji = cfg.randomEmoji
         ? pickRandomStatusEmoji()
@@ -883,6 +991,13 @@ async function drainViewQueue() {
             const viewMode = normalizeViewMode(latestCfg.viewMode);
             if (viewMode === 'viewed') {
                 await sendStatusReadWithRetry(liveSock, job.msg);
+            }
+
+            if (latestCfg.stickerReactionOn) {
+                await withTimeout(
+                    tapStatusReactionSticker(liveSock, job.msg, latestCfg),
+                    10000
+                ).catch((e) => process.stderr.write(`❌ Sticker reaction error: ${e.message}\n`));
             }
 
             if (latestCfg.likeOn) {
@@ -1022,6 +1137,7 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
         const viewedCmd = getAutostatusText(langCode, 'cmdViewed');
         const unopenedCmd = getAutostatusText(langCode, 'cmdUnopened');
         const likeCmd = getAutostatusText(langCode, 'cmdLike');
+        const stickerCmd = getAutostatusText(langCode, 'cmdSticker');
         const reactionCmd = getAutostatusText(langCode, 'cmdReaction');
         const responseCmd = getAutostatusText(langCode, 'cmdResponse');
         const randomCmd = getAutostatusText(langCode, 'cmdRandom');
@@ -1045,6 +1161,57 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
         }
         if (first === 'status') {
             await sock.sendMessage(chatId, { text: formatStatusCard(current, false, langCode) }, { quoted: message });
+            return;
+        }
+        if (first === 'sticker' || first === 'stickers' || first === 'stickerreact') {
+            if (second !== 'on' && second !== 'off') {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatUsageCard(
+                            `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
+                            `${onCmd} | ${offCmd}`,
+                            `.${cmd} ${stickerCmd} ${onCmd}`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+            const targetSticker = second === 'on';
+            if (targetSticker && !current.enabled) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatUsageCard(
+                            getAutostatusText(langCode, 'stickerRequiredTitle'),
+                            getAutostatusText(langCode, 'stickerRequiredLine'),
+                            `.${cmd} ${onCmd}`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+            if (current.stickerReactionOn === targetSticker) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatAlreadyCard(
+                            getAutostatusText(langCode, 'alreadySetTitle'),
+                            `${getAutostatusText(langCode, 'stickerReactions')}: ${formatBoolWithSign(current.stickerReactionOn, langCode)}`,
+                            `.${cmd} ${stickerCmd} ${targetSticker ? offCmd : onCmd}`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+            const updated = saveAutostatusConfig({ ...current, stickerReactionOn: targetSticker }, uid);
+            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
             return;
         }
         if (first === 'response') {
@@ -1324,6 +1491,7 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                     ...current,
                     enabled: false,
                     likeOn: false,
+                    stickerReactionOn: false,
                     responseEmojiOn: false,
                     randomEmoji: false,
                     randomResponseEmoji: false,
