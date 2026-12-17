@@ -715,13 +715,24 @@ async function likeStatus(sock, msg, cfg, isSelf = false) {
     }
 }
 
-// ---- STRICT SEQUENTIAL VIEW QUEUE (NO-SKIP) ----
+// ---- STRICT SEQUENTIAL VIEW QUEUE (LONG-UPTIME SAFE) ----
 const viewQueue = [];
 const queuedOrViewedIds = new Set();
 let isDrainingViewQueue = false;
 const MAX_TRACKED_VIEW_IDS = 1500;
-const VIEW_PACE_MS = 300; // Pacing between receipts to avoid WhatsApp rate-limit drops
+const VIEW_PACE_MS = 1200; // Prevents WhatsApp multi-hour receipt throttling
+const RECEIPT_TIMEOUT_MS = 8000; // Prevents a dying socket from hanging the queue
 const MAX_VIEW_RETRIES = 3;
+
+function withTimeout(promise, ms = RECEIPT_TIMEOUT_MS) {
+    let timer;
+    return Promise.race([
+        promise,
+        new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error(`Receipt timed out after ${ms}ms`)), ms);
+        }),
+    ]).finally(() => clearTimeout(timer));
+}
 
 function trackViewedId(id) {
     if (!id) return;
@@ -739,19 +750,40 @@ async function sendStatusReadWithRetry(sock, msg) {
         : rawParticipant;
 
     for (let attempt = 1; attempt <= MAX_VIEW_RETRIES; attempt++) {
+        const liveSock = activeSockRef || sock;
         try {
-            await sock.readMessages([msg.key]);
+            // 1. Original untouched key first (marks viewed on poster's side)
+            await withTimeout(liveSock.readMessages([msg.key]));
+
+            // 2. Resolved PN key fallback if participant was @lid
             if (posterJid && posterJid !== rawParticipant && msg.key?.remoteJid === 'status@broadcast') {
-                await sock.readMessages([{ ...msg.key, participant: posterJid }]).catch(() => {});
+                await withTimeout(
+                    liveSock.readMessages([{ ...msg.key, participant: posterJid }])
+                ).catch(() => {});
             }
-            process.stderr.write(`👁️ Viewed status from ${posterJid || rawParticipant}\n`);
+
+            // 3. Explicit read-self sync to help clear the green ring on your primary phone
+            if (msg.key?.remoteJid === 'status@broadcast' && typeof liveSock.sendReceipt === 'function') {
+                await new Promise((r) => setTimeout(r, 150));
+                const participants = Array.from(new Set([rawParticipant, posterJid].filter(Boolean)));
+                for (const p of participants) {
+                    await withTimeout(
+                        liveSock.sendReceipt('status@broadcast', p, [msg.key.id], 'read-self')
+                    ).catch(() => {});
+                }
+            }
+
+            process.stderr.write(`👁️ Viewed + synced status from ${posterJid || rawParticipant}\n`);
             return true;
         } catch (e) {
             if (attempt === MAX_VIEW_RETRIES) {
-                process.stderr.write(`❌ View failed after ${MAX_VIEW_RETRIES} tries (${posterJid || rawParticipant}): ${e.message}\n`);
+                if (msg?.key?.id) queuedOrViewedIds.delete(msg.key.id);
+                process.stderr.write(
+                    `❌ View failed after ${MAX_VIEW_RETRIES} tries (${posterJid || rawParticipant}): ${e.message}\n`
+                );
                 return false;
             }
-            await new Promise((r) => setTimeout(r, 800 * attempt));
+            await new Promise((r) => setTimeout(r, 1200 * attempt));
         }
     }
     return false;
@@ -764,20 +796,24 @@ async function drainViewQueue() {
     try {
         while (viewQueue.length > 0) {
             const job = viewQueue.shift();
-            if (!job?.sock || !job?.msg) continue;
+            if (!job?.msg) continue;
+
+            const liveSock = activeSockRef || job.sock;
+            if (!liveSock) continue;
 
             const latestCfg = readAutostatusConfig();
             if (!latestCfg.enabled) continue;
 
             const viewMode = normalizeViewMode(latestCfg.viewMode);
             if (viewMode === 'viewed') {
-                await sendStatusReadWithRetry(job.sock, job.msg);
+                await sendStatusReadWithRetry(liveSock, job.msg);
             }
 
             if (latestCfg.likeOn) {
-                await likeStatus(job.sock, job.msg, latestCfg, job.isSelf).catch((e) =>
-                    process.stderr.write(`❌ Like error: ${e.message}\n`)
-                );
+                await withTimeout(
+                    likeStatus(liveSock, job.msg, latestCfg, job.isSelf),
+                    10000
+                ).catch((e) => process.stderr.write(`❌ Like error: ${e.message}\n`));
             }
 
             if (viewQueue.length > 0) {
@@ -793,6 +829,7 @@ async function drainViewQueue() {
 }
 
 async function processSingleStatusMessage(sock, msg, cfg) {
+    if (sock) activeSockRef = sock;
     const allowed = await shouldViewStatus(sock, msg, cfg);
     if (!allowed) return;
 
