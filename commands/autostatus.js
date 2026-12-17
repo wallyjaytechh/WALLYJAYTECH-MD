@@ -454,6 +454,7 @@ function getCommandListSection(langCode = 'en') {
     const viewedCmd = getAutostatusText(langCode, 'cmdViewed');
     const unopenedCmd = getAutostatusText(langCode, 'cmdUnopened');
     const likeCmd = getAutostatusText(langCode, 'cmdLike');
+    const stickerCmd = getAutostatusText(langCode, 'cmdSticker');
     const reactionCmd = getAutostatusText(langCode, 'cmdReaction');
     const randomCmd = getAutostatusText(langCode, 'cmdRandom');
     const resetCmd = getAutostatusText(langCode, 'cmdReset');
@@ -479,8 +480,8 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} ${viewCmd} ${unopenedCmd}`,
             `• .${cmd} ${likeCmd} ${onCmd}`,
             `• .${cmd} ${likeCmd} ${offCmd}`,
-            `• .${cmd} sticker ${onCmd}`,
-            `• .${cmd} sticker ${offCmd}`,
+            `• .${cmd} ${stickerCmd} ${onCmd}`,
+            `• .${cmd} ${stickerCmd} ${offCmd}`,
             `• .${cmd} ${reactionCmd} ${emojiHint}`,
             `• .${cmd} ${reactionCmd} ${randomCmd} ${onCmd}`,
             `• .${cmd} ${reactionCmd} ${randomCmd} ${offCmd}`,
@@ -539,7 +540,7 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
         `⚡ ${getAutostatusText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
         `👁️ ${getAutostatusText(langCode, 'viewMode')}: ${formatViewModeLabel(cfg.viewMode, langCode)}`,
         `${cfg.randomEmoji ? '🎲' : cfg.emoji} ${getAutostatusText(langCode, 'likes')}: ${formatBoolWithSign(cfg.likeOn, langCode)}`,
-        `😍 Sticker Reactions: ${formatBoolWithSign(cfg.stickerReactionOn, langCode)}`,
+        `😍 ${getAutostatusText(langCode, 'stickerReactions')}: ${formatBoolWithSign(cfg.stickerReactionOn, langCode)}`,
         `🎯 ${getAutostatusText(langCode, 'reactionEmoji')}: ${cfg.randomEmoji ? `🎲 ${randomLabel} (${cfg.emoji})` : cfg.emoji}`,
         `👤 ${getAutostatusText(langCode, 'selfView')}: ${formatBoolWithSign(cfg.selfOn, langCode)}`,
         `📋 ${getAutostatusText(langCode, 'filter')}: ${filterLabel}`,
@@ -678,11 +679,16 @@ function extractStatusReactionStickers(msg) {
     const annotations = Array.isArray(content?.annotations) ? content.annotations : [];
     const results = [];
 
-    for (const ann of annotations) {
+    for (const rawAnn of annotations) {
+        const ann = typeof rawAnn?.toJSON === 'function' ? rawAnn.toJSON() : rawAnn;
         const embMsg = ann?.embeddedContent?.embeddedMessage;
         const assoc = embMsg?.message?.messageContextInfo?.messageAssociation;
-        const assocType = assoc?.associationType;
-        if (assocType === 'STATUS_REACTION' || assocType === 6) {
+        const assocType = String(assoc?.associationType ?? '').toUpperCase();
+        const isStatusReaction =
+            assocType === 'STATUS_REACTION' ||
+            Boolean(assoc?.parentMessageKey?.id && embMsg?.stanzaId && embMsg?.message?.conversation);
+
+        if (isStatusReaction) {
             const stanzaId = embMsg?.stanzaId;
             const emoji = embMsg?.message?.conversation || '';
             if (stanzaId && emoji) {
@@ -1021,6 +1027,7 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
         const viewedCmd = getAutostatusText(langCode, 'cmdViewed');
         const unopenedCmd = getAutostatusText(langCode, 'cmdUnopened');
         const likeCmd = getAutostatusText(langCode, 'cmdLike');
+        const stickerCmd = getAutostatusText(langCode, 'cmdSticker');
         const reactionCmd = getAutostatusText(langCode, 'cmdReaction');
         const randomCmd = getAutostatusText(langCode, 'cmdRandom');
         const resetCmd = getAutostatusText(langCode, 'cmdReset');
@@ -1054,7 +1061,7 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                         text: formatUsageCard(
                             `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
                             `${onCmd} | ${offCmd}`,
-                            `.${cmd} sticker ${onCmd}`,
+                            `.${cmd} ${stickerCmd} ${onCmd}`,
                             langCode
                         ),
                     },
@@ -1068,8 +1075,8 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                     chatId,
                     {
                         text: formatUsageCard(
-                            getAutostatusText(langCode, 'likesRequiredTitle'),
-                            'Enable Auto-Status first before turning on Sticker Reactions.',
+                            getAutostatusText(langCode, 'stickerRequiredTitle'),
+                            getAutostatusText(langCode, 'stickerRequiredLine'),
                             `.${cmd} ${onCmd}`,
                             langCode
                         ),
@@ -1084,8 +1091,8 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                     {
                         text: formatAlreadyCard(
                             getAutostatusText(langCode, 'alreadySetTitle'),
-                            `Sticker Reactions: ${formatBoolWithSign(current.stickerReactionOn, langCode)}`,
-                            `.${cmd} sticker ${targetSticker ? offCmd : onCmd}`,
+                            `${getAutostatusText(langCode, 'stickerReactions')}: ${formatBoolWithSign(current.stickerReactionOn, langCode)}`,
+                            `.${cmd} ${stickerCmd} ${targetSticker ? offCmd : onCmd}`,
                             langCode
                         ),
                     },
