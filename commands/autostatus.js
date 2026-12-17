@@ -833,7 +833,10 @@ async function processSingleStatusMessage(sock, msg, cfg) {
 
     // Temporary debug log to inspect Reaction Sticker protobuf fields
     if (msg?.key?.remoteJid === 'status@broadcast') {
-        process.stderr.write(`🔍 STATUS KEYS: ${JSON.stringify(msg.message).slice(0, 1500)}\n`);
+        const cleanJson = JSON.stringify(msg.message, (k, v) =>
+            ['jpegThumbnail', 'scansSidecar', 'midQualityFileSha256'].includes(k) ? '[omitted]' : v
+        );
+        process.stderr.write(`🔍 STATUS KEYS: ${cleanJson.slice(0, 2000)}\n`);
     }
 
     const allowed = await shouldViewStatus(sock, msg, cfg);
