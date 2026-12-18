@@ -1143,7 +1143,7 @@ async function likeStatus(sock, msg, cfg) {
     }
 }
 
-// ---- STRICT SEQUENTIAL VIEW QUEUE (FORCE-VIEWED) ----
+// ---- STRICT SEQUENTIAL VIEW QUEUE (FORCE-VIEWED + READ-SELF SYNC) ----
 const viewQueue = [];
 const queuedOrViewedIds = new Set();
 let isDrainingViewQueue = false;
@@ -1171,12 +1171,57 @@ function trackViewedId(id) {
     }
 }
 
-function buildAltReadKey(msg, altJid) {
-    if (!msg?.key || !altJid) return null;
-    return {
-        ...msg.key,
-        participant: altJid,
-    };
+async function fireReadAndSelfSync(sock, key, participants) {
+    let ok = false;
+
+    const keysToRead = [key];
+    for (const p of participants) {
+        if (p && p !== key.participant) {
+            keysToRead.push({ ...key, participant: p });
+        }
+    }
+
+    for (const k of keysToRead) {
+        try {
+            await withTimeout(sock.readMessages([k]), 6000);
+            ok = true;
+        } catch (_) {}
+    }
+
+    if (key.remoteJid === 'status@broadcast') {
+        for (const p of participants) {
+            if (typeof sock.sendReceipt === 'function') {
+                try {
+                    await withTimeout(sock.sendReceipt('status@broadcast', p, [key.id], 'read'), 5000);
+                    ok = true;
+                } catch (_) {}
+                try {
+                    await withTimeout(sock.sendReceipt('status@broadcast', p, [key.id], 'read-self'), 5000);
+                    ok = true;
+                } catch (_) {}
+            }
+
+            if (typeof sock.sendNode === 'function') {
+                try {
+                    await withTimeout(
+                        sock.sendNode({
+                            tag: 'receipt',
+                            attrs: {
+                                id: key.id,
+                                type: 'read-self',
+                                to: 'status@broadcast',
+                                participant: p,
+                            },
+                        }),
+                        5000
+                    );
+                    ok = true;
+                } catch (_) {}
+            }
+        }
+    }
+
+    return ok;
 }
 
 async function sendStatusReadWithRetry(sock, msg) {
@@ -1189,62 +1234,37 @@ async function sendStatusReadWithRetry(sock, msg) {
         ? await getPosterJid(sock, { ...key, participant: rawParticipant })
         : '';
 
-    const candidateKeys = [];
-    const seenKeys = new Set();
-    const addKey = (k) => {
-        if (!k?.remoteJid || !k?.id) return;
-        const sig = `${k.remoteJid}|${k.id}|${k.participant || ''}`;
-        if (!seenKeys.has(sig)) {
-            seenKeys.add(sig);
-            candidateKeys.push(k);
-        }
-    };
+    const participants = Array.from(
+        new Set([rawParticipant, posterJid, altJid].map((j) => String(j || '').trim()).filter(Boolean))
+    );
 
-    addKey(key);
-    if (posterJid && posterJid !== rawParticipant) addKey(buildAltReadKey(msg, posterJid));
-    if (altJid && altJid !== rawParticipant && altJid !== posterJid) addKey(buildAltReadKey(msg, altJid));
+    // Let primary phone index the status first so read-self isn't dropped
+    await new Promise((r) => setTimeout(r, 1500));
 
     for (let attempt = 1; attempt <= MAX_VIEW_RETRIES; attempt++) {
         const liveSock = activeSockRef || sock;
-        try {
-            let primaryOk = false;
-            for (const k of candidateKeys) {
-                try {
-                    await withTimeout(liveSock.readMessages([k]));
-                    primaryOk = true;
-                } catch (innerErr) {
-                    if (k === key && attempt === MAX_VIEW_RETRIES) throw innerErr;
+        const synced = await fireReadAndSelfSync(liveSock, key, participants);
+
+        if (synced) {
+            process.stderr.write(`👁️ VIEWED + READ-SELF SYNCED ${key.id} (${participants.join(', ')})\n`);
+
+            setTimeout(() => {
+                const bgSock = activeSockRef || liveSock;
+                if (bgSock) {
+                    fireReadAndSelfSync(bgSock, key, participants).catch(() => {});
                 }
-            }
+            }, 4000);
 
-            if (!primaryOk) {
-                throw new Error('All readMessages key variants failed');
-            }
-
-            if (key.remoteJid === 'status@broadcast' && typeof liveSock.sendReceipt === 'function') {
-                const receiptTargets = Array.from(
-                    new Set([rawParticipant, posterJid, altJid].filter(Boolean))
-                );
-                for (const target of receiptTargets) {
-                    await withTimeout(
-                        liveSock.sendReceipt('status@broadcast', target, [key.id], 'read')
-                    ).catch(() => {});
-                }
-            }
-
-            process.stderr.write(`👁️ Force-viewed status ${key.id} from ${posterJid || rawParticipant || 'unknown'}\n`);
             return true;
-        } catch (e) {
-            if (attempt === MAX_VIEW_RETRIES) {
-                queuedOrViewedIds.delete(key.id);
-                process.stderr.write(
-                    `❌ Force-view failed (${key.id} / ${posterJid || rawParticipant}): ${e.message}\n`
-                );
-                return false;
-            }
+        }
+
+        if (attempt < MAX_VIEW_RETRIES) {
             await new Promise((r) => setTimeout(r, 1200 * attempt));
         }
     }
+
+    queuedOrViewedIds.delete(key.id);
+    process.stderr.write(`❌ VIEW + SYNC FAILED ${key.id} (${participants.join(', ')})\n`);
     return false;
 }
 
@@ -1263,8 +1283,9 @@ async function drainViewQueue() {
             const latestCfg = readAutostatusConfig();
             if (!latestCfg.enabled) continue;
 
-            // Force-mark all allowed statuses as viewed when autostatus is enabled
-            await sendStatusReadWithRetry(liveSock, job.msg);
+            if (normalizeViewMode(latestCfg.viewMode) === 'viewed') {
+                await sendStatusReadWithRetry(liveSock, job.msg);
+            }
 
             if (latestCfg.stickerReactionOn) {
                 await withTimeout(
