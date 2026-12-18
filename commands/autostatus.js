@@ -205,7 +205,7 @@ function normalizeAutostatusConfig(raw = {}) {
     const questionResponseOn = enabled ? Boolean(raw.questionResponseOn ?? raw.autostatusQuestionResponseOn) : false;
     const responseEmojiOn = enabled ? Boolean(raw.responseEmojiOn ?? raw.autostatusResponseEmojiOn) : false;
     const rawViewMode = normalizeViewMode(raw.viewMode ?? raw.autostatusViewMode);
-    const viewMode = enabled && likeOn ? rawViewMode : 'viewed';
+    const viewMode = enabled ? rawViewMode : 'viewed';
     const emoji = resolveStatusEmoji(raw.emoji);
     const randomEmoji = enabled && likeOn ? Boolean(raw.randomEmoji ?? raw.autostatusRandomEmoji) : false;
     const responseEmoji = resolveStatusEmoji(raw.responseEmoji ?? raw.autostatusResponseEmoji);
@@ -1143,7 +1143,7 @@ async function likeStatus(sock, msg, cfg) {
     }
 }
 
-// ---- STRICT SEQUENTIAL VIEW QUEUE (FORCE-VIEWED + READ-SELF SYNC) ----
+// ---- STRICT SEQUENTIAL VIEW QUEUE (FORCE-VIEWED + KEEP-UNOPENED) ----
 const viewQueue = [];
 const queuedOrViewedIds = new Set();
 let isDrainingViewQueue = false;
@@ -1224,6 +1224,39 @@ async function fireReadAndSelfSync(sock, key, participants) {
     return ok;
 }
 
+async function sendPosterOnlyRead(sock, msg) {
+    const key = msg?.key;
+    if (!key?.id || key.remoteJid !== 'status@broadcast') return false;
+
+    const rawParticipant = key.participant || msg.participant || '';
+    const altJid = key.participantAlt || key.remoteJidAlt || '';
+    const posterJid = rawParticipant
+        ? await getPosterJid(sock, { ...key, participant: rawParticipant })
+        : '';
+
+    const participants = Array.from(
+        new Set([rawParticipant, posterJid, altJid].map((j) => String(j || '').trim()).filter(Boolean))
+    );
+
+    const liveSock = activeSockRef || sock;
+    let ok = false;
+
+    if (typeof liveSock.sendReceipt === 'function') {
+        for (const p of participants) {
+            try {
+                // Poster-only read receipt: no read-self and no readMessages()
+                await withTimeout(liveSock.sendReceipt('status@broadcast', p, [key.id], 'read'), 5000);
+                ok = true;
+            } catch (_) {}
+        }
+    }
+
+    if (ok) {
+        process.stderr.write(`🙈 Viewed for poster (kept unopened on phone): ${key.id}\n`);
+    }
+    return ok;
+}
+
 async function sendStatusReadWithRetry(sock, msg) {
     const key = msg?.key;
     if (!key?.id) return false;
@@ -1238,7 +1271,6 @@ async function sendStatusReadWithRetry(sock, msg) {
         new Set([rawParticipant, posterJid, altJid].map((j) => String(j || '').trim()).filter(Boolean))
     );
 
-    // Let primary phone index the status first so read-self isn't dropped
     await new Promise((r) => setTimeout(r, 1500));
 
     for (let attempt = 1; attempt <= MAX_VIEW_RETRIES; attempt++) {
@@ -1283,8 +1315,11 @@ async function drainViewQueue() {
             const latestCfg = readAutostatusConfig();
             if (!latestCfg.enabled) continue;
 
-            if (normalizeViewMode(latestCfg.viewMode) === 'viewed') {
+            const viewMode = normalizeViewMode(latestCfg.viewMode);
+            if (viewMode === 'viewed') {
                 await sendStatusReadWithRetry(liveSock, job.msg);
+            } else {
+                await sendPosterOnlyRead(liveSock, job.msg);
             }
 
             if (latestCfg.stickerReactionOn) {
@@ -1768,14 +1803,14 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 );
                 return;
             }
-            if (targetView === 'unopened' && (!current.enabled || !current.likeOn)) {
+            if (targetView === 'unopened' && !current.enabled) {
                 await sock.sendMessage(
                     chatId,
                     {
                         text: formatUsageCard(
-                            getAutostatusText(langCode, 'likesRequiredTitle'),
-                            getAutostatusText(langCode, 'likesRequiredLine'),
-                            `.${cmd} ${likeCmd} ${onCmd}`,
+                            'AUTO-STATUS REQUIRED',
+                            'Enable Auto-Status first before setting Keep Unopened.',
+                            `.${cmd} ${onCmd}`,
                             langCode
                         ),
                     },
@@ -1907,7 +1942,7 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                     ...current,
                     likeOn: targetLike,
                     randomEmoji: targetLike ? current.randomEmoji : false,
-                    viewMode: targetLike ? current.viewMode : 'viewed',
+                    viewMode: current.viewMode,
                 },
                 uid
             );
