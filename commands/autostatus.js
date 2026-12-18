@@ -880,7 +880,6 @@ async function generateHumanQuestionReply(questionText) {
         'Reply in 1 short, natural, human-sounding sentence (max 15 words). ' +
         'Match the tone and language of the question. Never sound like an AI or assistant. No quotes around your reply.';
 
-    // 1. Primary: Groq (verified ~0.54s with reasoning_effort: 'low' + max_tokens: 150)
     if (GROQ_API_KEY) {
         try {
             const res = await fetchWithTimeout(
@@ -916,7 +915,6 @@ async function generateHumanQuestionReply(questionText) {
         }
     }
 
-    // 2. Secondary: Vercel proxy /v1/question-reply
     try {
         const res = await fetchWithTimeout(
             PROXY_QUESTION_URL,
@@ -941,7 +939,6 @@ async function generateHumanQuestionReply(questionText) {
         process.stderr.write(`⚠️ Proxy question reply fallback: ${e.message}\n`);
     }
 
-    // 3. Last resort: Pollinations openai-fast (50s cooldown)
     if (Date.now() - lastPollinationsQuestionTs > POLLINATIONS_COOLDOWN_MS) {
         lastPollinationsQuestionTs = Date.now();
         try {
@@ -1146,7 +1143,7 @@ async function likeStatus(sock, msg, cfg) {
     }
 }
 
-// ---- STRICT SEQUENTIAL VIEW QUEUE (LONG-UPTIME SAFE) ----
+// ---- STRICT SEQUENTIAL VIEW QUEUE (FORCE-VIEWED) ----
 const viewQueue = [];
 const queuedOrViewedIds = new Set();
 let isDrainingViewQueue = false;
@@ -1174,43 +1171,74 @@ function trackViewedId(id) {
     }
 }
 
+function buildAltReadKey(msg, altJid) {
+    if (!msg?.key || !altJid) return null;
+    return {
+        ...msg.key,
+        participant: altJid,
+    };
+}
+
 async function sendStatusReadWithRetry(sock, msg) {
-    const rawParticipant = msg.key?.participant || msg.participant || '';
+    const key = msg?.key;
+    if (!key?.id) return false;
+
+    const rawParticipant = key.participant || msg.participant || '';
+    const altJid = key.participantAlt || key.remoteJidAlt || '';
     const posterJid = rawParticipant
-        ? await getPosterJid(sock, { ...msg.key, participant: rawParticipant })
-        : rawParticipant;
+        ? await getPosterJid(sock, { ...key, participant: rawParticipant })
+        : '';
+
+    const candidateKeys = [];
+    const seenKeys = new Set();
+    const addKey = (k) => {
+        if (!k?.remoteJid || !k?.id) return;
+        const sig = `${k.remoteJid}|${k.id}|${k.participant || ''}`;
+        if (!seenKeys.has(sig)) {
+            seenKeys.add(sig);
+            candidateKeys.push(k);
+        }
+    };
+
+    addKey(key);
+    if (posterJid && posterJid !== rawParticipant) addKey(buildAltReadKey(msg, posterJid));
+    if (altJid && altJid !== rawParticipant && altJid !== posterJid) addKey(buildAltReadKey(msg, altJid));
 
     for (let attempt = 1; attempt <= MAX_VIEW_RETRIES; attempt++) {
         const liveSock = activeSockRef || sock;
         try {
-            await withTimeout(liveSock.readMessages([msg.key]));
-
-            if (posterJid && posterJid !== rawParticipant && msg.key?.remoteJid === 'status@broadcast') {
-                await withTimeout(
-                    liveSock.readMessages([{ ...msg.key, participant: posterJid }])
-                ).catch(() => {});
+            let primaryOk = false;
+            for (const k of candidateKeys) {
+                try {
+                    await withTimeout(liveSock.readMessages([k]));
+                    primaryOk = true;
+                } catch (innerErr) {
+                    if (k === key && attempt === MAX_VIEW_RETRIES) throw innerErr;
+                }
             }
 
-            if (msg.key?.remoteJid === 'status@broadcast' && typeof liveSock.sendReceipt === 'function') {
-                await new Promise((r) => setTimeout(r, 120));
-                const participants = Array.from(new Set([rawParticipant, posterJid].filter(Boolean)));
-                for (const p of participants) {
+            if (!primaryOk) {
+                throw new Error('All readMessages key variants failed');
+            }
+
+            if (key.remoteJid === 'status@broadcast' && typeof liveSock.sendReceipt === 'function') {
+                const receiptTargets = Array.from(
+                    new Set([rawParticipant, posterJid, altJid].filter(Boolean))
+                );
+                for (const target of receiptTargets) {
                     await withTimeout(
-                        liveSock.sendReceipt('status@broadcast', p, [msg.key.id], 'read')
-                    ).catch(() => {});
-                    await withTimeout(
-                        liveSock.sendReceipt('status@broadcast', p, [msg.key.id], 'read-self')
+                        liveSock.sendReceipt('status@broadcast', target, [key.id], 'read')
                     ).catch(() => {});
                 }
             }
 
-            process.stderr.write(`👁️ Viewed + synced status from ${posterJid || rawParticipant}\n`);
+            process.stderr.write(`👁️ Force-viewed status ${key.id} from ${posterJid || rawParticipant || 'unknown'}\n`);
             return true;
         } catch (e) {
             if (attempt === MAX_VIEW_RETRIES) {
-                if (msg?.key?.id) queuedOrViewedIds.delete(msg.key.id);
+                queuedOrViewedIds.delete(key.id);
                 process.stderr.write(
-                    `❌ View failed after ${MAX_VIEW_RETRIES} tries (${posterJid || rawParticipant}): ${e.message}\n`
+                    `❌ Force-view failed (${key.id} / ${posterJid || rawParticipant}): ${e.message}\n`
                 );
                 return false;
             }
@@ -1235,10 +1263,8 @@ async function drainViewQueue() {
             const latestCfg = readAutostatusConfig();
             if (!latestCfg.enabled) continue;
 
-            const viewMode = normalizeViewMode(latestCfg.viewMode);
-            if (viewMode === 'viewed') {
-                await sendStatusReadWithRetry(liveSock, job.msg);
-            }
+            // Force-mark all allowed statuses as viewed when autostatus is enabled
+            await sendStatusReadWithRetry(liveSock, job.msg);
 
             if (latestCfg.stickerReactionOn) {
                 await withTimeout(
