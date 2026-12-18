@@ -41,8 +41,8 @@ const fetchFn =
         : require('node-fetch');
 const settings = require('../settings');
 
-const DEFAULT_PROXY_BASE = 'https://gemini-proxy-26cd1amvc-wallyjaytecs-projects.vercel.app';
-const REQUEST_TIMEOUT_MS = 65000;
+const DEFAULT_PROXY_BASE = 'https://gemini-proxy-ten-gilt.vercel.app';
+const REQUEST_TIMEOUT_MS = 90000;
 
 function resolveGeminiProxyUrl() {
     const raw = String(settings.geminiProxyUrl || DEFAULT_PROXY_BASE).trim().replace(/\/+$/, '');
@@ -196,16 +196,27 @@ async function geminiCommand(sock, chatId, message) {
             ''
         );
 
-        const response = await fetchFn(proxyUrl, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'x-bot-repo': 'wallyjaytechh/WALLYJAYTECH-MD',
-                ...(userNumber ? { 'x-user-number': userNumber } : {}),
-            },
-            body: JSON.stringify({ prompt: query }),
-            ...(controller ? { signal: controller.signal } : {}),
-        });
+        console.log('DEBUG gemini ->', proxyUrl, 'user:', userNumber);
+
+        let response;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+                response = await fetchFn(proxyUrl, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'x-bot-repo': 'wallyjaytechh/WALLYJAYTECH-MD',
+                        ...(userNumber ? { 'x-user-number': userNumber } : {}),
+                    },
+                    body: JSON.stringify({ prompt: query }),
+                    ...(controller ? { signal: controller.signal } : {}),
+                });
+                if (response.status < 500 || attempt === 1) break;
+            } catch (netErr) {
+                if (attempt === 1) throw netErr;
+                await new Promise((r) => setTimeout(r, 1500));
+            }
+        }
 
         const rawBody = await response.text();
         let data = null;
@@ -264,7 +275,7 @@ async function geminiCommand(sock, chatId, message) {
         const errMsg = error?.name === 'AbortError'
             ? `TIMEOUT after ${REQUEST_TIMEOUT_MS / 1000}s`
             : error?.message || String(error);
-        console.error(`❌ Gemini error [${proxyUrl}]:`, errMsg);
+        console.log(`❌ Gemini error [${proxyUrl}]:`, errMsg);
 
         if (interval) {
             clearInterval(interval);
