@@ -1195,10 +1195,44 @@ async function fireReadAndSelfSync(sock, key, participants) {
     let ok = false;
 
     if (String(key?.remoteJid || '').endsWith('@newsletter')) {
+        const serverId = key.server_id ? String(key.server_id) : '';
         try {
-            await withTimeout(sock.readMessages([key]), 6000);
-            ok = true;
-        } catch (_) {}
+            // 1. Mark locally read
+            await withTimeout(sock.readMessages([key]), 6000).catch(() => {});
+
+            // 2. Send newsletter view receipt using server_id (what increments the eye counter)
+            if (serverId && typeof sock.sendNode === 'function') {
+                await withTimeout(
+                    sock.sendNode({
+                        tag: 'receipt',
+                        attrs: {
+                            to: key.remoteJid,
+                            type: 'view',
+                            id: serverId,
+                        },
+                    }),
+                    5000
+                ).catch(() => {});
+
+                await withTimeout(
+                    sock.sendNode({
+                        tag: 'receipt',
+                        attrs: {
+                            to: key.remoteJid,
+                            type: 'read',
+                            id: serverId,
+                        },
+                    }),
+                    5000
+                ).catch(() => {});
+
+                ok = true;
+            } else {
+                ok = true;
+            }
+        } catch (e) {
+            process.stderr.write(`❌ Channel view receipt error: ${e.message}\n`);
+        }
         return ok;
     }
 
@@ -1259,8 +1293,23 @@ async function sendPosterOnlyRead(sock, msg) {
     const liveSock = activeSockRef || sock;
 
     if (isChannelStatusEvent(msg)) {
+        const serverId = key.server_id ? String(key.server_id) : '';
         try {
-            await withTimeout(liveSock.readMessages([key]), 5000);
+            if (serverId && typeof liveSock.sendNode === 'function') {
+                await withTimeout(
+                    liveSock.sendNode({
+                        tag: 'receipt',
+                        attrs: {
+                            to: key.remoteJid,
+                            type: 'view',
+                            id: serverId,
+                        },
+                    }),
+                    5000
+                ).catch(() => {});
+            } else {
+                await withTimeout(liveSock.readMessages([key]), 5000).catch(() => {});
+            }
             process.stderr.write(`🙈 Channel status seen (kept unopened): ${key.id}\n`);
             return true;
         } catch (_) {
@@ -1323,7 +1372,7 @@ async function sendStatusReadWithRetry(sock, msg) {
 
         if (synced) {
             if (isChannel) {
-                process.stderr.write(`📺 CHANNEL STATUS VIEWED ${key.remoteJid} [${key.id}]\n`);
+                process.stderr.write(`📺 CHANNEL STATUS VIEWED ${key.remoteJid} [server_id: ${key.server_id || key.id}]\n`);
                 return true;
             }
 
