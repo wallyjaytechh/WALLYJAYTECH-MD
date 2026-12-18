@@ -1096,11 +1096,49 @@ async function reactToGroupOrBroadcastStatus(sock, msg, reactionEmoji, myJid) {
     if (!key?.id) return;
 
     if (isChannelStatusEvent(msg)) {
-        const serverId = key.server_id;
-        if (serverId && typeof sock.newsletterReactMessage === 'function') {
-            await sock.newsletterReactMessage(key.remoteJid, String(serverId), reactionEmoji);
+        const serverId = key.server_id || msg?.server_id || '';
+        if (!serverId) {
             process.stderr.write(
-                `✅ Channel status like (${reactionEmoji}) sent to ${key.remoteJid} [server_id: ${serverId}]\n`
+                `⚠️ Channel like skipped: missing server_id for ${key.remoteJid} [id: ${key.id}]\n`
+            );
+            return;
+        }
+        try {
+            if (typeof sock.newsletterReactMessage === 'function') {
+                await sock.newsletterReactMessage(key.remoteJid, String(serverId), reactionEmoji);
+                process.stderr.write(
+                    `✅ Channel status like (${reactionEmoji}) sent to ${key.remoteJid} [server_id: ${serverId}]\n`
+                );
+                return;
+            }
+            if (typeof sock.query === 'function') {
+                await sock.query({
+                    tag: 'message',
+                    attrs: {
+                        to: key.remoteJid,
+                        type: 'reaction',
+                    },
+                    content: [
+                        {
+                            tag: 'reaction',
+                            attrs: {
+                                id: String(serverId),
+                                code: reactionEmoji,
+                            },
+                        },
+                    ],
+                });
+                process.stderr.write(
+                    `✅ Channel status like (${reactionEmoji}) sent via fallback query to ${key.remoteJid} [server_id: ${serverId}]\n`
+                );
+                return;
+            }
+            process.stderr.write(
+                `⚠️ Channel like skipped: newsletterReactMessage and query are unavailable on socket\n`
+            );
+        } catch (e) {
+            process.stderr.write(
+                `❌ Channel like failed (${key.remoteJid} [${serverId}]): ${e.message}\n`
             );
         }
         return;
