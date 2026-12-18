@@ -61,7 +61,6 @@ let lastPollinationsQuestionTs = 0;
 
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
-const attachedRawDebugSocks = new WeakSet();
 
 const DEFAULT_CONFIG = {
     enabled: false,
@@ -403,71 +402,8 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
     return localCfg;
 }
 
-// Temporary Channel Status Debug Sniffer (raw wire nodes + upsert messages)
-function attachChannelStatusDebug(sock) {
-    if (!sock?.ws || typeof sock.ws.on !== 'function' || attachedRawDebugSocks.has(sock)) return;
-    attachedRawDebugSocks.add(sock);
-    sock.ws.on('CB:message', (node) => {
-        try {
-            const from = String(node?.attrs?.from || '');
-            const participant = String(node?.attrs?.participant || '');
-            if (from.includes('newsletter') || participant.includes('newsletter') || from === 'status@broadcast') {
-                process.stderr.write(
-                    `\n[RAW-CHANNEL-NODE] ${JSON.stringify(
-                        {
-                            tag: node.tag,
-                            attrs: node.attrs,
-                            contentTags: Array.isArray(node.content)
-                                ? node.content.map((c) => c?.tag)
-                                : typeof node.content,
-                        },
-                        null,
-                        2
-                    )}\n`
-                );
-            }
-        } catch (e) {}
-    });
-    process.stderr.write('🔎 [CHANNEL-STATUS-DEBUG] Raw CB:message listener attached\n');
-}
-
-function logPossibleChannelStatus(msg, upsertType = null) {
-    try {
-        const remoteJid = String(msg?.key?.remoteJid || '');
-        const participant = String(msg?.key?.participant || msg?.participant || '');
-        const msgKeys = Object.keys(msg?.message || {});
-        const isPossibleChannelStatus =
-            remoteJid.endsWith('@newsletter') ||
-            participant.endsWith('@newsletter') ||
-            msg?.statusKind === 'channel' ||
-            msg?.isChannelStatus === true ||
-            msgKeys.some((k) => /channel|newsletter|status/i.test(k));
-
-        if (isPossibleChannelStatus) {
-            process.stderr.write(
-                `\n[CHANNEL-STATUS-DEBUG] ${JSON.stringify(
-                    {
-                        upsertType,
-                        statusKind: msg.statusKind ?? null,
-                        key: msg.key,
-                        participant: msg.participant ?? null,
-                        pushName: msg.pushName ?? null,
-                        messageKeys: msgKeys,
-                        messagePreview: msg.message,
-                    },
-                    null,
-                    2
-                )}\n`
-            );
-        }
-    } catch (e) {}
-}
-
 function ensureBackgroundSync(sock) {
-    if (sock) {
-        activeSockRef = sock;
-        attachChannelStatusDebug(sock);
-    }
+    if (sock) activeSockRef = sock;
     if (bgSyncTimer) return;
     bgSyncTimer = setInterval(() => {
         if (activeSockRef) {
@@ -745,6 +681,11 @@ function isGroupStatusEvent(msg) {
     );
 }
 
+function isChannelStatusEvent(msg) {
+    const remote = String(msg?.key?.remoteJid || '');
+    return Boolean(msg?.statusKind === 'channel' || remote.endsWith('@newsletter'));
+}
+
 async function shouldViewStatus(sock, message, cfg) {
     try {
         if (!cfg.enabled) return false;
@@ -753,12 +694,15 @@ async function shouldViewStatus(sock, message, cfg) {
 
         const isBroadcastStatus = message.key.remoteJid === 'status@broadcast';
         const isGroupStatus = isGroupStatusEvent(message);
-        if (!isBroadcastStatus && !isGroupStatus) return false;
+        const isChannelStatus = isChannelStatusEvent(message);
+        if (!isBroadcastStatus && !isGroupStatus && !isChannelStatus) return false;
 
-        const rawParticipant = message.key.participant || message.participant || '';
-        const participantDigits = await resolveJidDigits(sock, rawParticipant);
-        if (participantDigits.length >= 7 && !matchesStatusFilter(participantDigits, cfg)) {
-            return false;
+        if (!isChannelStatus) {
+            const rawParticipant = message.key.participant || message.participant || '';
+            const participantDigits = await resolveJidDigits(sock, rawParticipant);
+            if (participantDigits.length >= 7 && !matchesStatusFilter(participantDigits, cfg)) {
+                return false;
+            }
         }
 
         return true;
@@ -844,7 +788,7 @@ const lastStickerTapByPoster = new Map();
 const STICKER_POSTER_COOLDOWN_MS = 4000;
 
 async function tapStatusReactionSticker(sock, msg, cfg) {
-    if (!cfg.enabled || !cfg.stickerReactionOn) return;
+    if (!cfg.enabled || !cfg.stickerReactionOn || isChannelStatusEvent(msg)) return;
 
     const stickers = extractStatusReactionStickers(msg);
     if (!stickers.length) return;
@@ -1040,7 +984,7 @@ const lastQuestionReplyByPoster = new Map();
 const QUESTION_POSTER_COOLDOWN_MS = 5000;
 
 async function answerStatusQuestion(sock, msg, cfg) {
-    if (!cfg.enabled || !cfg.questionResponseOn) return;
+    if (!cfg.enabled || !cfg.questionResponseOn || isChannelStatusEvent(msg)) return;
 
     const questions = extractStatusQuestions(msg);
     if (!questions.length) return;
@@ -1121,7 +1065,7 @@ function buildSlimQuotedStatus(msg, posterJid, rawParticipant) {
 
 async function replyStatusWithEmoji(sock, msg, cfg) {
     const key = msg?.key;
-    if (!cfg.enabled || !cfg.responseEmojiOn || !key?.id) return;
+    if (!cfg.enabled || !cfg.responseEmojiOn || !key?.id || isChannelStatusEvent(msg)) return;
 
     const rawParticipant = key.participant || msg.participant || '';
     const posterJid = await getPosterJid(sock, { ...key, participant: rawParticipant });
@@ -1150,6 +1094,17 @@ async function replyStatusWithEmoji(sock, msg, cfg) {
 async function reactToGroupOrBroadcastStatus(sock, msg, reactionEmoji, myJid) {
     const key = msg?.key;
     if (!key?.id) return;
+
+    if (isChannelStatusEvent(msg)) {
+        const serverId = key.server_id;
+        if (serverId && typeof sock.newsletterReactMessage === 'function') {
+            await sock.newsletterReactMessage(key.remoteJid, String(serverId), reactionEmoji);
+            process.stderr.write(
+                `✅ Channel status like (${reactionEmoji}) sent to ${key.remoteJid} [server_id: ${serverId}]\n`
+            );
+        }
+        return;
+    }
 
     const rawParticipant = key.participant || msg.participant || '';
     const posterJid = await getPosterJid(sock, { ...key, participant: rawParticipant });
@@ -1197,8 +1152,9 @@ async function likeStatus(sock, msg, cfg) {
         ? pickRandomStatusEmoji()
         : resolveStatusEmoji(cfg.emoji);
 
+    const isChannel = isChannelStatusEvent(msg);
     const rawParticipant = key.participant || msg.participant || '';
-    if (!rawParticipant) return;
+    if (!isChannel && !rawParticipant) return;
 
     try {
         await reactToGroupOrBroadcastStatus(sock, msg, reactionEmoji, myJid);
@@ -1237,6 +1193,14 @@ function trackViewedId(id) {
 
 async function fireReadAndSelfSync(sock, key, participants) {
     let ok = false;
+
+    if (String(key?.remoteJid || '').endsWith('@newsletter')) {
+        try {
+            await withTimeout(sock.readMessages([key]), 6000);
+            ok = true;
+        } catch (_) {}
+        return ok;
+    }
 
     const keysToRead = [key];
     for (const p of participants) {
@@ -1290,7 +1254,21 @@ async function fireReadAndSelfSync(sock, key, participants) {
 
 async function sendPosterOnlyRead(sock, msg) {
     const key = msg?.key;
-    if (!key?.id || key.remoteJid !== 'status@broadcast') return false;
+    if (!key?.id) return false;
+
+    const liveSock = activeSockRef || sock;
+
+    if (isChannelStatusEvent(msg)) {
+        try {
+            await withTimeout(liveSock.readMessages([key]), 5000);
+            process.stderr.write(`🙈 Channel status seen (kept unopened): ${key.id}\n`);
+            return true;
+        } catch (_) {
+            return false;
+        }
+    }
+
+    if (key.remoteJid !== 'status@broadcast') return false;
 
     const rawParticipant = key.participant || msg.participant || '';
     const altJid = key.participantAlt || key.remoteJidAlt || '';
@@ -1302,7 +1280,6 @@ async function sendPosterOnlyRead(sock, msg) {
         new Set([rawParticipant, posterJid, altJid].map((j) => String(j || '').trim()).filter(Boolean))
     );
 
-    const liveSock = activeSockRef || sock;
     let ok = false;
 
     if (typeof liveSock.sendReceipt === 'function') {
@@ -1325,6 +1302,7 @@ async function sendStatusReadWithRetry(sock, msg) {
     const key = msg?.key;
     if (!key?.id) return false;
 
+    const isChannel = isChannelStatusEvent(msg);
     const rawParticipant = key.participant || msg.participant || '';
     const altJid = key.participantAlt || key.remoteJidAlt || '';
     const posterJid = rawParticipant
@@ -1335,13 +1313,20 @@ async function sendStatusReadWithRetry(sock, msg) {
         new Set([rawParticipant, posterJid, altJid].map((j) => String(j || '').trim()).filter(Boolean))
     );
 
-    await new Promise((r) => setTimeout(r, 1500));
+    if (!isChannel) {
+        await new Promise((r) => setTimeout(r, 1500));
+    }
 
     for (let attempt = 1; attempt <= MAX_VIEW_RETRIES; attempt++) {
         const liveSock = activeSockRef || sock;
         const synced = await fireReadAndSelfSync(liveSock, key, participants);
 
         if (synced) {
+            if (isChannel) {
+                process.stderr.write(`📺 CHANNEL STATUS VIEWED ${key.remoteJid} [${key.id}]\n`);
+                return true;
+            }
+
             process.stderr.write(`👁️ VIEWED + READ-SELF SYNCED ${key.id} (${participants.join(', ')})\n`);
 
             setTimeout(() => {
@@ -1444,14 +1429,10 @@ async function handleStatusUpdate(sock, status) {
         ensureBackgroundSync(sock);
         const list = Array.isArray(status?.messages)
             ? status.messages
-            : status?.key?.remoteJid === 'status@broadcast' || isGroupStatusEvent(status)
+            : status?.key?.remoteJid === 'status@broadcast' || isGroupStatusEvent(status) || isChannelStatusEvent(status)
               ? [status]
               : [];
         if (!list.length) return;
-
-        for (const msg of list) {
-            logPossibleChannelStatus(msg, status?.type ?? null);
-        }
 
         const cfg = readAutostatusConfig();
         if (!cfg.enabled) return;
@@ -1468,10 +1449,6 @@ async function handleBulkStatusUpdate(sock, statusMessages) {
     try {
         ensureBackgroundSync(sock);
         if (!Array.isArray(statusMessages) || !statusMessages.length) return;
-
-        for (const msg of statusMessages) {
-            logPossibleChannelStatus(msg, 'bulk');
-        }
 
         const cfg = readAutostatusConfig();
         if (!cfg.enabled) return;
