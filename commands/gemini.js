@@ -42,7 +42,8 @@ const fetchFn =
 const settings = require('../settings');
 
 const DEFAULT_PROXY_BASE = 'https://gemini-proxy-ten-gilt.vercel.app';
-const REQUEST_TIMEOUT_MS = 90000;
+const PROXY_TIMEOUT_MS = 18000;
+const POLLINATIONS_TIMEOUT_MS = 25000;
 
 function resolveGeminiProxyUrl() {
     const raw = String(settings.geminiProxyUrl || DEFAULT_PROXY_BASE).trim().replace(/\/+$/, '');
@@ -122,10 +123,92 @@ function fixFormattingPerLine(text) {
     return fixed.join('\n');
 }
 
+function fetchWithTimeout(url, options = {}, timeoutMs = 20000) {
+    if (typeof AbortController !== 'function') {
+        return fetchFn(url, options);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return fetchFn(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
+
+async function askProxy(proxyUrl, query, userNumber) {
+    const response = await fetchWithTimeout(
+        proxyUrl,
+        {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'x-bot-repo': 'wallyjaytechh/WALLYJAYTECH-MD',
+                ...(userNumber ? { 'x-user-number': userNumber } : {}),
+            },
+            body: JSON.stringify({ prompt: query }),
+        },
+        PROXY_TIMEOUT_MS
+    );
+
+    const rawBody = await response.text();
+    let data = null;
+    try {
+        data = rawBody ? JSON.parse(rawBody) : null;
+    } catch {
+        throw new Error(`PROXY_NON_JSON_${response.status}`);
+    }
+
+    if (!response.ok) {
+        const detail = data?.error?.message || data?.error || data?.message || rawBody.slice(0, 120);
+        throw new Error(`PROXY_HTTP_${response.status}: ${detail}`);
+    }
+
+    const answer = data?.reply || data?.response || data?.text;
+    if (!answer) {
+        throw new Error('PROXY_EMPTY_REPLY');
+    }
+    return String(answer);
+}
+
+async function askPollinations(query) {
+    const response = await fetchWithTimeout(
+        'https://text.pollinations.ai/',
+        {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                messages: [
+                    {
+                        role: 'system',
+                        content: 'Reply concisely using single *bold* headings on their own line, • bullets, and no ** markdown.'
+                    },
+                    { role: 'user', content: query }
+                ],
+                private: true,
+            }),
+        },
+        POLLINATIONS_TIMEOUT_MS
+    );
+
+    const rawBody = await response.text();
+    if (!response.ok) {
+        throw new Error(`POLLINATIONS_HTTP_${response.status}`);
+    }
+
+    try {
+        const parsed = JSON.parse(rawBody);
+        const text =
+            parsed?.choices?.[0]?.message?.content ||
+            parsed?.reply ||
+            parsed?.text;
+        if (text) return String(text);
+    } catch {}
+
+    const trimmed = rawBody.trim();
+    if (!trimmed) throw new Error('POLLINATIONS_EMPTY_REPLY');
+    return trimmed;
+}
+
 async function geminiCommand(sock, chatId, message) {
     let loadingMsg;
     let interval;
-    let timeoutId;
     const proxyUrl = resolveGeminiProxyUrl();
 
     try {
@@ -183,11 +266,6 @@ async function geminiCommand(sock, chatId, message) {
             } catch (e) {}
         }, 600);
 
-        const controller = typeof AbortController === 'function' ? new AbortController() : null;
-        if (controller) {
-            timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
-        }
-
         const userNumber = extractDigits(
             message?.key?.participant ||
             message?.key?.remoteJid ||
@@ -196,44 +274,18 @@ async function geminiCommand(sock, chatId, message) {
             ''
         );
 
-        console.log('DEBUG gemini ->', proxyUrl, 'user:', userNumber);
+        const mode = String(settings.geminiProvider || 'auto').toLowerCase();
+        let answer = '';
 
-        let response;
-        for (let attempt = 0; attempt < 2; attempt++) {
+        if (mode === 'pollinations') {
+            answer = await askPollinations(query);
+        } else {
             try {
-                response = await fetchFn(proxyUrl, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/json',
-                        'x-bot-repo': 'wallyjaytechh/WALLYJAYTECH-MD',
-                        ...(userNumber ? { 'x-user-number': userNumber } : {}),
-                    },
-                    body: JSON.stringify({ prompt: query }),
-                    ...(controller ? { signal: controller.signal } : {}),
-                });
-                if (response.status < 500 || attempt === 1) break;
-            } catch (netErr) {
-                if (attempt === 1) throw netErr;
-                await new Promise((r) => setTimeout(r, 1500));
+                answer = await askProxy(proxyUrl, query, userNumber);
+            } catch (proxyErr) {
+                console.log('Gemini proxy fallback -> Pollinations:', proxyErr?.message || proxyErr);
+                answer = await askPollinations(query);
             }
-        }
-
-        const rawBody = await response.text();
-        let data = null;
-        try {
-            data = rawBody ? JSON.parse(rawBody) : null;
-        } catch {
-            throw new Error(`HTTP_${response.status}_NON_JSON: ${rawBody.slice(0, 200)}`);
-        }
-
-        if (!response.ok) {
-            const detail = data?.error?.message || data?.error || data?.message || rawBody.slice(0, 200);
-            throw new Error(`HTTP_${response.status}: ${detail}`);
-        }
-
-        let answer = data?.reply || data?.response || data?.text;
-        if (!answer) {
-            throw new Error(`NO_RESPONSE: ${rawBody.slice(0, 200)}`);
         }
 
         answer = String(answer)
@@ -273,7 +325,7 @@ async function geminiCommand(sock, chatId, message) {
 
     } catch (error) {
         const errMsg = error?.name === 'AbortError'
-            ? `TIMEOUT after ${REQUEST_TIMEOUT_MS / 1000}s`
+            ? 'TIMEOUT'
             : error?.message || String(error);
         console.log(`❌ Gemini error [${proxyUrl}]:`, errMsg);
 
@@ -300,7 +352,6 @@ async function geminiCommand(sock, chatId, message) {
         }, { quoted: message });
     } finally {
         if (interval) clearInterval(interval);
-        if (timeoutId) clearTimeout(timeoutId);
     }
 }
 
