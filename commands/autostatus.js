@@ -41,6 +41,24 @@ try { botSettings = require('../settings'); } catch (e) {}
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autostatus.json');
 const RLM = '\u200F';
 
+const GROQ_API_KEY =
+    process.env.GROQ_API_KEY ||
+    botSettings?.groqApiKey ||
+    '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';
+
+const GROQ_MODEL =
+    process.env.GROQ_MODEL ||
+    botSettings?.groqModel ||
+    'openai/gpt-oss-20b';
+
+const PROXY_QUESTION_URL =
+    String(botSettings?.geminiProxyUrl || 'https://gemini-proxy-ten-gilt.vercel.app')
+        .trim()
+        .replace(/\/+$/, '') + '/v1/question-reply';
+
+const POLLINATIONS_COOLDOWN_MS = 50000;
+let lastPollinationsQuestionTs = 0;
+
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
 
@@ -61,6 +79,13 @@ const DEFAULT_CONFIG = {
     includeNumbers: [],
     excludeNumbers: [],
 };
+
+function fetchWithTimeout(url, options = {}, timeoutMs = 6000) {
+    if (typeof AbortController !== 'function') return fetch(url, options);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    return fetch(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
+}
 
 function normalizeToken(val) {
     return String(val || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
@@ -728,7 +753,6 @@ function extractStatusReactionStickers(msg) {
                 null;
             const assocType = String(assoc?.associationType ?? '').toUpperCase();
 
-            // Never treat Question stickers as Reaction stickers
             if (assocType === 'STATUS_QUESTION') continue;
 
             const stanzaId = embMsg?.stanzaId || assoc?.parentMessageKey?.id || '';
@@ -856,23 +880,30 @@ async function generateHumanQuestionReply(questionText) {
         'Reply in 1 short, natural, human-sounding sentence (max 15 words). ' +
         'Match the tone and language of the question. Never sound like an AI or assistant. No quotes around your reply.';
 
-    try {
-        const apiKey = (process.env.POLLINATIONS_API_KEY || '').trim();
-        if (apiKey) {
-            const res = await fetch('https://gen.pollinations.ai/v1/chat/completions', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${apiKey}`,
+    // 1. Primary: Groq (verified ~0.54s with reasoning_effort: 'low' + max_tokens: 150)
+    if (GROQ_API_KEY) {
+        try {
+            const res = await fetchWithTimeout(
+                'https://api.groq.com/openai/v1/chat/completions',
+                {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        Authorization: `Bearer ${GROQ_API_KEY}`,
+                    },
+                    body: JSON.stringify({
+                        model: GROQ_MODEL,
+                        reasoning_effort: 'low',
+                        messages: [
+                            { role: 'system', content: systemPrompt },
+                            { role: 'user', content: cleanQ },
+                        ],
+                        max_tokens: 150,
+                        temperature: 0.7,
+                    }),
                 },
-                body: JSON.stringify({
-                    model: 'openai/gpt-5.4-nano',
-                    messages: [
-                        { role: 'system', content: systemPrompt },
-                        { role: 'user', content: cleanQ },
-                    ],
-                }),
-            });
+                6000
+            );
             if (res.ok) {
                 const data = await res.json();
                 const text = String(data?.choices?.[0]?.message?.content || '')
@@ -880,27 +911,68 @@ async function generateHumanQuestionReply(questionText) {
                     .replace(/^["']|["']$/g, '');
                 if (text) return text.slice(0, 200);
             }
+        } catch (e) {
+            process.stderr.write(`⚠️ Groq question reply fallback: ${e.message}\n`);
         }
-
-        const res = await fetch('https://text.pollinations.ai/', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                model: 'openai',
-                private: true,
-                messages: [
-                    { role: 'system', content: systemPrompt },
-                    { role: 'user', content: cleanQ },
-                ],
-            }),
-        });
-        if (!res.ok) return null;
-        const reply = (await res.text()).trim().replace(/^["']|["']$/g, '');
-        return reply ? reply.slice(0, 200) : null;
-    } catch (e) {
-        process.stderr.write(`❌ AI question reply error: ${e.message}\n`);
-        return null;
     }
+
+    // 2. Secondary: Vercel proxy /v1/question-reply
+    try {
+        const res = await fetchWithTimeout(
+            PROXY_QUESTION_URL,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    'x-bot-repo': 'wallyjaytechh/WALLYJAYTECH-MD',
+                },
+                body: JSON.stringify({ question: cleanQ, prompt: cleanQ }),
+            },
+            8000
+        );
+        if (res.ok) {
+            const data = await res.json();
+            const text = String(data?.reply || data?.response || data?.text || '')
+                .trim()
+                .replace(/^["']|["']$/g, '');
+            if (text) return text.slice(0, 200);
+        }
+    } catch (e) {
+        process.stderr.write(`⚠️ Proxy question reply fallback: ${e.message}\n`);
+    }
+
+    // 3. Last resort: Pollinations openai-fast (50s cooldown)
+    if (Date.now() - lastPollinationsQuestionTs > POLLINATIONS_COOLDOWN_MS) {
+        lastPollinationsQuestionTs = Date.now();
+        try {
+            const res = await fetchWithTimeout(
+                'https://text.pollinations.ai/',
+                {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        model: 'openai-fast',
+                        private: true,
+                        messages: [
+                            { role: 'system', content: systemPrompt },
+                            { role: 'user', content: cleanQ },
+                        ],
+                    }),
+                },
+                7000
+            );
+            if (res.ok) {
+                const reply = (await res.text()).trim().replace(/^["']|["']$/g, '');
+                if (reply && !reply.includes('Free limit reached')) {
+                    return reply.slice(0, 200);
+                }
+            }
+        } catch (e) {
+            process.stderr.write(`❌ AI question reply error: ${e.message}\n`);
+        }
+    }
+
+    return null;
 }
 
 const lastQuestionReplyByPoster = new Map();
@@ -1111,17 +1183,14 @@ async function sendStatusReadWithRetry(sock, msg) {
     for (let attempt = 1; attempt <= MAX_VIEW_RETRIES; attempt++) {
         const liveSock = activeSockRef || sock;
         try {
-            // 1. Original untouched key first (marks viewed on poster's side)
             await withTimeout(liveSock.readMessages([msg.key]));
 
-            // 2. Resolved PN key fallback if participant was @lid
             if (posterJid && posterJid !== rawParticipant && msg.key?.remoteJid === 'status@broadcast') {
                 await withTimeout(
                     liveSock.readMessages([{ ...msg.key, participant: posterJid }])
                 ).catch(() => {});
             }
 
-            // 3. Explicit read + read-self receipts so both poster and primary phone sync
             if (msg.key?.remoteJid === 'status@broadcast' && typeof liveSock.sendReceipt === 'function') {
                 await new Promise((r) => setTimeout(r, 120));
                 const participants = Array.from(new Set([rawParticipant, posterJid].filter(Boolean)));
