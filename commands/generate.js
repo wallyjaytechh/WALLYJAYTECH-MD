@@ -37,8 +37,7 @@
 
 /**
  * WALLYJAYTECH-MD - AI Image Generation Command (.generate)
- * Powered by FLUX AI (Pollinations) with proxy/timeout support
- * Features: Multiple styles | Background generation | Progress bar | Optional watermark
+ * Powered by FLUX AI (Pollinations) with fallback sizing & content-type checks
  */
 
 const fetchFn =
@@ -77,7 +76,7 @@ const BAR_FRAMES = [
 ];
 
 const LOGO_PATH = path.join(__dirname, '..', 'assets', 'wlt-md-watermark.png');
-const FETCH_TIMEOUT_MS = 60000;
+const FETCH_TIMEOUT_MS = 65000;
 
 function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
     if (typeof AbortController !== 'function') {
@@ -88,33 +87,52 @@ function fetchWithTimeout(url, options = {}, timeoutMs = FETCH_TIMEOUT_MS) {
     return fetchFn(url, { ...options, signal: controller.signal }).finally(() => clearTimeout(timer));
 }
 
-async function generateImage(prompt, style) {
-    const fullPrompt = style
-        ? `${prompt}, ${style} style, high quality, detailed`
-        : `${prompt}, high quality, detailed`;
-
-    const seed = Math.floor(Math.random() * 1000000);
-    const pollinationsUrl =
-        `https://image.pollinations.ai/prompt/${encodeURIComponent(fullPrompt)}` +
-        `?width=1024&height=1024&nologo=true&model=flux&seed=${seed}`;
-
+async function fetchPollinations(fullPrompt, { width, height, useFlux, seed }) {
     const headers = {};
     const apiKey = process.env.POLLINATIONS_API_KEY || settings.pollinationsApiKey || '';
     if (apiKey) {
         headers.Authorization = `Bearer ${apiKey}`;
     }
 
-    const response = await fetchWithTimeout(pollinationsUrl, { headers });
-    if (!response.ok) {
-        throw new Error(`GENERATION_FAILED_${response.status}`);
-    }
+    const params = new URLSearchParams({
+        width: String(width),
+        height: String(height),
+        nologo: 'true',
+        seed: String(seed),
+    });
+    if (useFlux) params.set('model', 'flux');
 
-    const arrayBuffer = await response.arrayBuffer();
-    const buf = Buffer.from(arrayBuffer);
-    if (!buf.length) {
-        throw new Error('EMPTY_IMAGE');
+    const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(fullPrompt)}?${params.toString()}`;
+    const response = await fetchWithTimeout(url, { headers });
+    const contentType = String(response.headers.get('content-type') || '').toLowerCase();
+    const buf = Buffer.from(await response.arrayBuffer());
+
+    console.log(`DEBUG generate -> status=${response.status} type=${contentType} bytes=${buf.length} ${width}x${height} flux=${useFlux}`);
+
+    if (!response.ok) {
+        throw new Error(`HTTP_${response.status}`);
+    }
+    if (!contentType.startsWith('image/')) {
+        throw new Error(`NON_IMAGE_TYPE_${contentType || 'none'}`);
+    }
+    if (buf.length < 1024) {
+        throw new Error(`TOO_SMALL_${buf.length}`);
     }
     return buf;
+}
+
+async function generateImage(prompt, style) {
+    const fullPrompt = style
+        ? `${prompt}, ${style} style, high quality, detailed`
+        : `${prompt}, high quality, detailed`;
+    const seed = Math.floor(Math.random() * 1000000);
+
+    try {
+        return await fetchPollinations(fullPrompt, { width: 1024, height: 1024, useFlux: true, seed });
+    } catch (firstErr) {
+        console.log('Generate primary attempt failed, retrying 768x768:', firstErr.message);
+        return await fetchPollinations(fullPrompt, { width: 768, height: 768, useFlux: false, seed });
+    }
 }
 
 async function addWatermark(imageBuffer) {
@@ -122,8 +140,8 @@ async function addWatermark(imageBuffer) {
         if (!sharp || !fs.existsSync(LOGO_PATH)) return imageBuffer;
 
         const metadata = await sharp(imageBuffer).metadata();
-        const imgWidth = metadata.width || 1024;
-        const imgHeight = metadata.height || 1024;
+        const imgWidth = metadata.width || 768;
+        const imgHeight = metadata.height || 768;
 
         const logoSize = Math.max(80, Math.min(200, Math.floor(imgWidth * 0.18)));
         const logoBuffer = await sharp(LOGO_PATH).resize(logoSize).toBuffer();
@@ -139,7 +157,7 @@ async function addWatermark(imageBuffer) {
             .jpeg()
             .toBuffer();
     } catch (err) {
-        console.error('Watermark error:', err.message);
+        console.log('Watermark error (using raw image):', err.message);
         return imageBuffer;
     }
 }
@@ -246,16 +264,14 @@ async function generateCommand(sock, chatId, message) {
             }
         }, 1200);
 
-        let imageBuffer = await imagePromise;
+        const rawBuffer = await imagePromise;
 
         if (barTimer) {
             clearInterval(barTimer);
             barTimer = null;
         }
 
-        if (!cleanMode) {
-            imageBuffer = await addWatermark(imageBuffer);
-        }
+        const finalBuffer = cleanMode ? rawBuffer : await addWatermark(rawBuffer);
 
         await sock.sendMessage(chatId, {
             edit: loadingMsg.key,
@@ -276,7 +292,7 @@ async function generateCommand(sock, chatId, message) {
 
         await sock.sendMessage(
             chatId,
-            { image: imageBuffer, caption },
+            { image: finalBuffer, caption },
             { quoted: message }
         );
     } catch (error) {
@@ -284,7 +300,7 @@ async function generateCommand(sock, chatId, message) {
             clearInterval(barTimer);
             barTimer = null;
         }
-        console.error('Generate error:', error.message);
+        console.log('Generate error:', error.message);
         if (loadingMsg) {
             await sock.sendMessage(chatId, {
                 edit: loadingMsg.key,
