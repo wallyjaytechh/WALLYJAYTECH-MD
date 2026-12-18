@@ -722,35 +722,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           const regularMessages = [];
 
           for (const item of allMessages) {
-            // 1. Capture incoming Question status annotations
-            if (item.key?.remoteJid === 'status@broadcast' && !item.key?.fromMe) {
-              const m =
-                item.message?.imageMessage ||
-                item.message?.videoMessage ||
-                item.message?.extendedTextMessage;
-              if (m?.annotations?.length) {
-                log(
-                  '❓ QUESTION RAW:',
-                  JSON.stringify(m.annotations, (k, v) =>
-                    ['jpegThumbnail', 'scansSidecar'].includes(k) ? '[omitted]' : v
-                  ).slice(0, 1800)
-                );
-              }
-            }
-
-            // 2. Capture outgoing manual answer when you tap "Respond" on your phone
-            if (
-              item.key?.fromMe &&
-              (item.key?.remoteJid === 'status@broadcast' ||
-                item.message?.statusQuestionAnswerMessage ||
-                item.message?.extendedTextMessage?.contextInfo?.quotedMessage)
-            ) {
-              log(
-                '❓ MANUAL ANSWER:',
-                JSON.stringify({ key: item.key, message: item.message }).slice(0, 1800)
-              );
-            }
-
             if (item.message && Object.keys(item.message)[0] === 'ephemeralMessage') {
               item.message = item.message.ephemeralMessage.message;
             }
