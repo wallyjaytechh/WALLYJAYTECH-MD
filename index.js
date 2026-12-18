@@ -682,6 +682,34 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       currentSock = XeonBotInc;
 
       XeonBotInc.slotMeta = { userId, tier, slotNumber };
+
+      // Temporary Channel Status Catch-All Sniffer on socket WebSocket
+      if (XeonBotInc?.ws && typeof XeonBotInc.ws.on === 'function') {
+        XeonBotInc.ws.on('CB:message', (node) => {
+          const attrs = node?.attrs || {};
+          const blob = JSON.stringify(attrs);
+          if (/newsletter|channel|status|story/i.test(blob)) {
+            log(
+              `[SLOT ${slotNumber} RAW-MSG] ${blob} | tags: ${
+                Array.isArray(node.content) ? node.content.map((x) => x?.tag).join(',') : ''
+              }`
+            );
+          }
+        });
+
+        XeonBotInc.ws.on('CB:notification', (node) => {
+          const attrs = node?.attrs || {};
+          const blob = JSON.stringify(attrs);
+          if (/newsletter|channel|status|story/i.test(blob)) {
+            log(
+              `[SLOT ${slotNumber} RAW-NOTIF] ${blob} | tags: ${
+                Array.isArray(node.content) ? node.content.map((x) => x?.tag).join(',') : ''
+              }`
+            );
+          }
+        });
+      }
+
       XeonBotInc.setDashboardStatus = async (status) => {
         if (!userId || !slotNumber) return;
         const normalized = String(status || 'offline').toLowerCase();
@@ -717,6 +745,21 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         try {
           const allMessages = (chatUpdate.messages || []).filter(Boolean);
           if (!allMessages.length) return;
+
+          for (const item of allMessages) {
+            const rJid = String(item?.key?.remoteJid || '');
+            const pJid = String(item?.key?.participant || item?.participant || '');
+            if (
+              rJid.endsWith('@newsletter') ||
+              pJid.endsWith('@newsletter') ||
+              item?.statusKind === 'channel' ||
+              item?.isChannelStatus === true
+            ) {
+              log(
+                `[SLOT ${slotNumber} UPSERT-CHANNEL] type=${chatUpdate.type} statusKind=${item.statusKind ?? null} key=${JSON.stringify(item.key)} keys=${Object.keys(item.message || {}).join(',')}`
+              );
+            }
+          }
 
           const statusBatch = [];
           const regularMessages = [];
