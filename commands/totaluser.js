@@ -37,7 +37,7 @@
 
 const fetch = require('node-fetch');
 
-const PROXY_URL = 'https://gemini-proxy-10a1.onrender.com';
+const PROXY_URL = 'https://gemini-proxy-26cd1amvc-wallyjaytecs-projects.vercel.app/';
 
 async function totalUsersCommand(sock, chatId, message) {
     try {
