@@ -48,6 +48,7 @@ const DEFAULT_CONFIG = {
     enabled: false,
     likeOn: false,
     stickerReactionOn: false,
+    questionResponseOn: false,
     responseEmojiOn: false,
     viewMode: 'viewed',
     emoji: DEFAULT_STATUS_EMOJI,
@@ -176,6 +177,7 @@ function normalizeAutostatusConfig(raw = {}) {
     const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : DEFAULT_CONFIG.enabled;
     const likeOn = enabled ? Boolean(raw.likeOn) : false;
     const stickerReactionOn = enabled ? Boolean(raw.stickerReactionOn ?? raw.autostatusStickerReactionOn) : false;
+    const questionResponseOn = enabled ? Boolean(raw.questionResponseOn ?? raw.autostatusQuestionResponseOn) : false;
     const responseEmojiOn = enabled ? Boolean(raw.responseEmojiOn ?? raw.autostatusResponseEmojiOn) : false;
     const rawViewMode = normalizeViewMode(raw.viewMode ?? raw.autostatusViewMode);
     const viewMode = enabled && likeOn ? rawViewMode : 'viewed';
@@ -191,6 +193,7 @@ function normalizeAutostatusConfig(raw = {}) {
         enabled,
         likeOn,
         stickerReactionOn,
+        questionResponseOn,
         responseEmojiOn,
         viewMode,
         emoji,
@@ -251,6 +254,7 @@ async function pushAutostatusToSupabase(normalized, userIdOverride = null) {
             autostatus: normalized.enabled,
             autostatusLikeOn: normalized.likeOn,
             autostatusStickerReactionOn: normalized.stickerReactionOn,
+            autostatusQuestionResponseOn: normalized.questionResponseOn,
             autostatusResponseEmojiOn: normalized.responseEmojiOn,
             autostatusViewMode: normalized.viewMode,
             autostatusEmoji: normalized.emoji,
@@ -327,6 +331,10 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
                     typeof remoteControls?.autostatusStickerReactionOn === 'boolean'
                         ? remoteControls.autostatusStickerReactionOn
                         : Boolean(remoteAs.stickerReactionOn),
+                questionResponseOn:
+                    typeof remoteControls?.autostatusQuestionResponseOn === 'boolean'
+                        ? remoteControls.autostatusQuestionResponseOn
+                        : Boolean(remoteAs.questionResponseOn),
                 responseEmojiOn:
                     typeof remoteControls?.autostatusResponseEmojiOn === 'boolean'
                         ? remoteControls.autostatusResponseEmojiOn
@@ -502,6 +510,8 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} ${likeCmd} ${offCmd}`,
             `• .${cmd} ${stickerCmd} ${onCmd}`,
             `• .${cmd} ${stickerCmd} ${offCmd}`,
+            `• .${cmd} question ${onCmd}`,
+            `• .${cmd} question ${offCmd}`,
             `• .${cmd} ${reactionCmd} ${emojiHint}`,
             `• .${cmd} ${reactionCmd} ${randomCmd} ${onCmd}`,
             `• .${cmd} ${reactionCmd} ${randomCmd} ${offCmd}`,
@@ -566,6 +576,7 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
         `👁️ ${getAutostatusText(langCode, 'viewMode')}: ${formatViewModeLabel(cfg.viewMode, langCode)}`,
         `${cfg.randomEmoji ? '🎲' : cfg.emoji} ${getAutostatusText(langCode, 'likes')}: ${formatBoolWithSign(cfg.likeOn, langCode)}`,
         `😍 ${getAutostatusText(langCode, 'stickerReactions')}: ${formatBoolWithSign(cfg.stickerReactionOn, langCode)}`,
+        `❓ Question Reply: ${formatBoolWithSign(cfg.questionResponseOn, langCode)}`,
         `🎯 ${getAutostatusText(langCode, 'reactionEmoji')}: ${cfg.randomEmoji ? `🎲 ${randomLabel} (${cfg.emoji})` : cfg.emoji}`,
         `💬 ${getAutostatusText(langCode, 'responseEmoji')}: ${formatBoolWithSign(cfg.responseEmojiOn, langCode)} · ${cfg.randomResponseEmoji ? `🎲 ${randomResponseLabel} (${cfg.responseEmoji})` : cfg.responseEmoji}`,
         `📋 ${getAutostatusText(langCode, 'filter')}: ${filterLabel}`,
@@ -716,6 +727,10 @@ function extractStatusReactionStickers(msg) {
                 ann?.messageContextInfo?.messageAssociation ||
                 null;
             const assocType = String(assoc?.associationType ?? '').toUpperCase();
+
+            // Never treat Question stickers as Reaction stickers
+            if (assocType === 'STATUS_QUESTION') continue;
+
             const stanzaId = embMsg?.stanzaId || assoc?.parentMessageKey?.id || '';
             const emoji =
                 embMsg?.message?.conversation ||
@@ -787,6 +802,157 @@ async function tapStatusReactionSticker(sock, msg, cfg) {
             );
         } catch (e) {
             process.stderr.write(`❌ Sticker reaction error: ${e.message}\n`);
+        }
+    }
+}
+
+function extractStatusQuestions(msg) {
+    const unwrapped = unwrapStatusMessageContent(msg?.message);
+    const candidates = [
+        unwrapped?.imageMessage,
+        unwrapped?.videoMessage,
+        unwrapped?.extendedTextMessage,
+        msg?.message?.imageMessage,
+        msg?.message?.videoMessage,
+        msg?.message?.extendedTextMessage,
+    ].filter(Boolean);
+
+    const results = [];
+    const seenStanzas = new Set();
+
+    for (const content of candidates) {
+        const annotations = Array.isArray(content?.annotations) ? content.annotations : [];
+        for (const rawAnn of annotations) {
+            const ann = typeof rawAnn?.toJSON === 'function' ? rawAnn.toJSON() : rawAnn;
+            const embMsg = ann?.embeddedContent?.embeddedMessage;
+            const assoc = embMsg?.message?.messageContextInfo?.messageAssociation;
+            const assocType = String(assoc?.associationType ?? '').toUpperCase();
+
+            if (assocType === 'STATUS_QUESTION') {
+                const stanzaId = embMsg?.stanzaId || '';
+                const questionText = (
+                    embMsg?.message?.conversation ||
+                    embMsg?.message?.extendedTextMessage?.text ||
+                    ''
+                ).trim();
+                const parentId = assoc?.parentMessageKey?.id || msg?.key?.id || '';
+
+                if (questionText && !seenStanzas.has(stanzaId || parentId)) {
+                    seenStanzas.add(stanzaId || parentId);
+                    results.push({ stanzaId, parentId, questionText });
+                }
+            }
+        }
+    }
+    return results;
+}
+
+async function generateHumanQuestionReply(questionText) {
+    const cleanQ = String(questionText || '').trim();
+    if (!cleanQ) return null;
+
+    const systemPrompt =
+        'You are replying casually to a friend’s WhatsApp Status question sticker. ' +
+        'Reply in 1 short, natural, human-sounding sentence (max 15 words). ' +
+        'Match the tone and language of the question. Never sound like an AI or assistant. No quotes around your reply.';
+
+    try {
+        const apiKey = (process.env.POLLINATIONS_API_KEY || '').trim();
+        if (apiKey) {
+            const res = await fetch('https://gen.pollinations.ai/v1/chat/completions', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    Authorization: `Bearer ${apiKey}`,
+                },
+                body: JSON.stringify({
+                    model: 'openai/gpt-5.4-nano',
+                    messages: [
+                        { role: 'system', content: systemPrompt },
+                        { role: 'user', content: cleanQ },
+                    ],
+                }),
+            });
+            if (res.ok) {
+                const data = await res.json();
+                const text = String(data?.choices?.[0]?.message?.content || '')
+                    .trim()
+                    .replace(/^["']|["']$/g, '');
+                if (text) return text.slice(0, 200);
+            }
+        }
+
+        const res = await fetch('https://text.pollinations.ai/', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                model: 'openai',
+                private: true,
+                messages: [
+                    { role: 'system', content: systemPrompt },
+                    { role: 'user', content: cleanQ },
+                ],
+            }),
+        });
+        if (!res.ok) return null;
+        const reply = (await res.text()).trim().replace(/^["']|["']$/g, '');
+        return reply ? reply.slice(0, 200) : null;
+    } catch (e) {
+        process.stderr.write(`❌ AI question reply error: ${e.message}\n`);
+        return null;
+    }
+}
+
+const lastQuestionReplyByPoster = new Map();
+const QUESTION_POSTER_COOLDOWN_MS = 5000;
+
+async function answerStatusQuestion(sock, msg, cfg) {
+    if (!cfg.enabled || !cfg.questionResponseOn) return;
+
+    const questions = extractStatusQuestions(msg);
+    if (!questions.length) return;
+
+    const key = msg?.key;
+    const myJid = getBotJid(sock);
+    if (!key?.id || !myJid) return;
+
+    const rawParticipant = key.participant || msg.participant || '';
+    const posterJid = await getPosterJid(sock, { ...key, participant: rawParticipant });
+    const targetJid = posterJid || rawParticipant;
+    if (!targetJid) return;
+
+    const lastReply = lastQuestionReplyByPoster.get(targetJid) || 0;
+    const waitMs = Math.max(1500, QUESTION_POSTER_COOLDOWN_MS - (Date.now() - lastReply));
+    await new Promise((r) => setTimeout(r, waitMs));
+
+    const recipients = Array.from(new Set([targetJid, myJid].filter(Boolean)));
+
+    for (const q of questions) {
+        try {
+            const answerText = await generateHumanQuestionReply(q.questionText);
+            if (!answerText) continue;
+
+            const payload = {
+                statusQuestionAnswerMessage: {
+                    key: {
+                        remoteJid: 'status@broadcast',
+                        fromMe: false,
+                        id: q.parentId || key.id,
+                        participant: rawParticipant || posterJid,
+                    },
+                    text: answerText,
+                },
+            };
+
+            await sock.relayMessage('status@broadcast', payload, {
+                statusJidList: recipients,
+            });
+            lastQuestionReplyByPoster.set(targetJid, Date.now());
+            process.stderr.write(
+                `❓ Question ("${q.questionText}") answered for ${targetJid}: "${answerText}"\n`
+            );
+        } catch (e) {
+            process.stderr.write(`❌ Question answer error: ${e.message}\n`);
         }
     }
 }
@@ -1012,6 +1178,13 @@ async function drainViewQueue() {
                 ).catch((e) => process.stderr.write(`❌ Sticker reaction error: ${e.message}\n`));
             }
 
+            if (latestCfg.questionResponseOn) {
+                await withTimeout(
+                    answerStatusQuestion(liveSock, job.msg, latestCfg),
+                    20000
+                ).catch((e) => process.stderr.write(`❌ Question answer error: ${e.message}\n`));
+            }
+
             if (latestCfg.likeOn) {
                 await withTimeout(
                     likeStatus(liveSock, job.msg, latestCfg),
@@ -1223,6 +1396,57 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                 return;
             }
             const updated = saveAutostatusConfig({ ...current, stickerReactionOn: targetSticker }, uid);
+            await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
+            return;
+        }
+        if (first === 'question' || first === 'questions' || first === 'questionreply' || first === 'qreply') {
+            if (second !== 'on' && second !== 'off') {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatUsageCard(
+                            `${onCmd.toUpperCase()} / ${offCmd.toUpperCase()}`,
+                            `${onCmd} | ${offCmd}`,
+                            `.${cmd} question ${onCmd}`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+            const targetQuestion = second === 'on';
+            if (targetQuestion && !current.enabled) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatUsageCard(
+                            'AUTO-STATUS REQUIRED',
+                            'Enable Auto-Status first before turning on Question Reply.',
+                            `.${cmd} ${onCmd}`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+            if (current.questionResponseOn === targetQuestion) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatAlreadyCard(
+                            getAutostatusText(langCode, 'alreadySetTitle'),
+                            `Question Reply: ${formatBoolWithSign(current.questionResponseOn, langCode)}`,
+                            `.${cmd} question ${targetQuestion ? offCmd : onCmd}`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+                return;
+            }
+            const updated = saveAutostatusConfig({ ...current, questionResponseOn: targetQuestion }, uid);
             await sock.sendMessage(chatId, { text: formatStatusCard(updated, false, langCode) }, { quoted: message });
             return;
         }
@@ -1504,6 +1728,7 @@ async function autoStatusCommand(sock, chatId, message, args = [], userArgs = []
                     enabled: false,
                     likeOn: false,
                     stickerReactionOn: false,
+                    questionResponseOn: false,
                     responseEmojiOn: false,
                     randomEmoji: false,
                     randomResponseEmoji: false,
