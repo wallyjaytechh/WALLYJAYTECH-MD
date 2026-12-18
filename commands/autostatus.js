@@ -61,6 +61,7 @@ let lastPollinationsQuestionTs = 0;
 
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
+const attachedRawDebugSocks = new WeakSet();
 
 const DEFAULT_CONFIG = {
     enabled: false,
@@ -402,8 +403,71 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
     return localCfg;
 }
 
+// Temporary Channel Status Debug Sniffer (raw wire nodes + upsert messages)
+function attachChannelStatusDebug(sock) {
+    if (!sock?.ws || typeof sock.ws.on !== 'function' || attachedRawDebugSocks.has(sock)) return;
+    attachedRawDebugSocks.add(sock);
+    sock.ws.on('CB:message', (node) => {
+        try {
+            const from = String(node?.attrs?.from || '');
+            const participant = String(node?.attrs?.participant || '');
+            if (from.includes('newsletter') || participant.includes('newsletter') || from === 'status@broadcast') {
+                process.stderr.write(
+                    `\n[RAW-CHANNEL-NODE] ${JSON.stringify(
+                        {
+                            tag: node.tag,
+                            attrs: node.attrs,
+                            contentTags: Array.isArray(node.content)
+                                ? node.content.map((c) => c?.tag)
+                                : typeof node.content,
+                        },
+                        null,
+                        2
+                    )}\n`
+                );
+            }
+        } catch (e) {}
+    });
+    process.stderr.write('🔎 [CHANNEL-STATUS-DEBUG] Raw CB:message listener attached\n');
+}
+
+function logPossibleChannelStatus(msg, upsertType = null) {
+    try {
+        const remoteJid = String(msg?.key?.remoteJid || '');
+        const participant = String(msg?.key?.participant || msg?.participant || '');
+        const msgKeys = Object.keys(msg?.message || {});
+        const isPossibleChannelStatus =
+            remoteJid.endsWith('@newsletter') ||
+            participant.endsWith('@newsletter') ||
+            msg?.statusKind === 'channel' ||
+            msg?.isChannelStatus === true ||
+            msgKeys.some((k) => /channel|newsletter|status/i.test(k));
+
+        if (isPossibleChannelStatus) {
+            process.stderr.write(
+                `\n[CHANNEL-STATUS-DEBUG] ${JSON.stringify(
+                    {
+                        upsertType,
+                        statusKind: msg.statusKind ?? null,
+                        key: msg.key,
+                        participant: msg.participant ?? null,
+                        pushName: msg.pushName ?? null,
+                        messageKeys: msgKeys,
+                        messagePreview: msg.message,
+                    },
+                    null,
+                    2
+                )}\n`
+            );
+        }
+    } catch (e) {}
+}
+
 function ensureBackgroundSync(sock) {
-    if (sock) activeSockRef = sock;
+    if (sock) {
+        activeSockRef = sock;
+        attachChannelStatusDebug(sock);
+    }
     if (bgSyncTimer) return;
     bgSyncTimer = setInterval(() => {
         if (activeSockRef) {
@@ -1385,6 +1449,10 @@ async function handleStatusUpdate(sock, status) {
               : [];
         if (!list.length) return;
 
+        for (const msg of list) {
+            logPossibleChannelStatus(msg, status?.type ?? null);
+        }
+
         const cfg = readAutostatusConfig();
         if (!cfg.enabled) return;
 
@@ -1400,6 +1468,10 @@ async function handleBulkStatusUpdate(sock, statusMessages) {
     try {
         ensureBackgroundSync(sock);
         if (!Array.isArray(statusMessages) || !statusMessages.length) return;
+
+        for (const msg of statusMessages) {
+            logPossibleChannelStatus(msg, 'bulk');
+        }
 
         const cfg = readAutostatusConfig();
         if (!cfg.enabled) return;
