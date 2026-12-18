@@ -680,35 +680,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       });
 
       currentSock = XeonBotInc;
-
       XeonBotInc.slotMeta = { userId, tier, slotNumber };
-
-      // Temporary Channel Status Catch-All Sniffer on socket WebSocket
-      if (XeonBotInc?.ws && typeof XeonBotInc.ws.on === 'function') {
-        XeonBotInc.ws.on('CB:message', (node) => {
-          const attrs = node?.attrs || {};
-          const blob = JSON.stringify(attrs);
-          if (/newsletter|channel|status|story/i.test(blob)) {
-            log(
-              `[SLOT ${slotNumber} RAW-MSG] ${blob} | tags: ${
-                Array.isArray(node.content) ? node.content.map((x) => x?.tag).join(',') : ''
-              }`
-            );
-          }
-        });
-
-        XeonBotInc.ws.on('CB:notification', (node) => {
-          const attrs = node?.attrs || {};
-          const blob = JSON.stringify(attrs);
-          if (/newsletter|channel|status|story/i.test(blob)) {
-            log(
-              `[SLOT ${slotNumber} RAW-NOTIF] ${blob} | tags: ${
-                Array.isArray(node.content) ? node.content.map((x) => x?.tag).join(',') : ''
-              }`
-            );
-          }
-        });
-      }
 
       XeonBotInc.setDashboardStatus = async (status) => {
         if (!userId || !slotNumber) return;
@@ -731,6 +703,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           const historyStatuses = (messages || []).filter(
             (m) =>
               m?.key?.remoteJid === 'status@broadcast' ||
+              m?.statusKind === 'channel' ||
               m?.isGroupStatus ||
               m?.message?.groupStatusMessage ||
               m?.message?.groupStatusMessageV2
@@ -746,21 +719,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           const allMessages = (chatUpdate.messages || []).filter(Boolean);
           if (!allMessages.length) return;
 
-          for (const item of allMessages) {
-            const rJid = String(item?.key?.remoteJid || '');
-            const pJid = String(item?.key?.participant || item?.participant || '');
-            if (
-              rJid.endsWith('@newsletter') ||
-              pJid.endsWith('@newsletter') ||
-              item?.statusKind === 'channel' ||
-              item?.isChannelStatus === true
-            ) {
-              log(
-                `[SLOT ${slotNumber} UPSERT-CHANNEL] type=${chatUpdate.type} statusKind=${item.statusKind ?? null} key=${JSON.stringify(item.key)} keys=${Object.keys(item.message || {}).join(',')}`
-              );
-            }
-          }
-
           const statusBatch = [];
           const regularMessages = [];
 
@@ -769,17 +727,8 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               item.message = item.message.ephemeralMessage.message;
             }
 
-            try {
-              Promise.resolve(
-                require('./commands/viewonce').cacheViewOnce(XeonBotInc, item)
-              ).catch((e) => log('💾 cacheViewOnce err:', e.message));
-            } catch (e) {
-              log('💾 cacheViewOnce hook err:', e.message);
-            }
-
-            if (!item.message) continue;
-
             const rJid = String(item.key?.remoteJid || '');
+            const msgIsChannelStatus = item.statusKind === 'channel';
             const msgIsGroupStatus = Boolean(
               item.isGroupStatus ||
               item.message?.groupStatusMessage ||
@@ -787,18 +736,32 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               item.message?.associatedChildMessage
             );
             const isStatus =
-              rJid === 'status@broadcast' || (rJid.endsWith('@g.us') && msgIsGroupStatus);
+              rJid === 'status@broadcast' ||
+              (rJid.endsWith('@g.us') && msgIsGroupStatus) ||
+              msgIsChannelStatus;
+
+            if (!msgIsChannelStatus) {
+              try {
+                Promise.resolve(
+                  require('./commands/viewonce').cacheViewOnce(XeonBotInc, item)
+                ).catch((e) => log('💾 cacheViewOnce err:', e.message));
+              } catch (e) {
+                log('💾 cacheViewOnce hook err:', e.message);
+              }
+            }
 
             if (item.key && isStatus) {
               statusBatch.push(item);
-            } else {
-              regularMessages.push(item);
+              continue;
             }
+
+            if (!item.message) continue;
+            regularMessages.push(item);
           }
 
           if (statusBatch.length > 0) {
             for (const sMsg of statusBatch) {
-              if (sMsg.key.remoteJid === 'status@broadcast' && !sMsg.key.fromMe) {
+              if (sMsg.key.remoteJid === 'status@broadcast' && !sMsg.key.fromMe && sMsg.message) {
                 storeMessage(XeonBotInc, sMsg);
               }
             }
