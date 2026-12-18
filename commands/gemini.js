@@ -35,10 +35,24 @@
 // ⛥┌┤
 // */
 
-const fetch = require('node-fetch');
+const fetchFn =
+    typeof globalThis.fetch === 'function'
+        ? globalThis.fetch
+        : require('node-fetch');
 const settings = require('../settings');
 
-const PROXY_URL = settings.geminiProxyUrl || 'https://gemini-proxy-26cd1amvc-wallyjaytecs-projects.vercel.app/';
+const DEFAULT_PROXY_BASE = 'https://gemini-proxy-26cd1amvc-wallyjaytecs-projects.vercel.app';
+const REQUEST_TIMEOUT_MS = 65000;
+
+function resolveGeminiProxyUrl() {
+    const raw = String(settings.geminiProxyUrl || DEFAULT_PROXY_BASE).trim().replace(/\/+$/, '');
+    if (raw.endsWith('/v1/gemini')) return raw;
+    return `${raw}/v1/gemini`;
+}
+
+function extractDigits(jidOrNum) {
+    return String(jidOrNum || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+}
 
 const LOADING_FRAMES = [
     'Thinking [■□□□□□□□□□]',
@@ -53,7 +67,7 @@ const LOADING_FRAMES = [
 ];
 
 function wrapText(text, maxLen = 25) {
-    const words = text.split(' ');
+    const words = String(text || '').split(' ');
     const lines = [];
     let current = '';
     for (const word of words) {
@@ -69,13 +83,12 @@ function wrapText(text, maxLen = 25) {
 }
 
 function fixFormattingPerLine(text) {
-    const lines = text.split('\n');
+    const lines = String(text || '').split('\n');
     const fixed = [];
 
     for (const line of lines) {
         let l = line;
 
-        // Strip formatting from lines over 30 chars
         if (l.length > 30) {
             l = l.replace(/\*(.+?)\*/g, '$1');
             l = l.replace(/_(.+?)_/g, '$1');
@@ -112,6 +125,8 @@ function fixFormattingPerLine(text) {
 async function geminiCommand(sock, chatId, message) {
     let loadingMsg;
     let interval;
+    let timeoutId;
+    const proxyUrl = resolveGeminiProxyUrl();
 
     try {
         const text = message.message?.conversation || message.message?.extendedTextMessage?.text || '';
@@ -122,9 +137,9 @@ async function geminiCommand(sock, chatId, message) {
         let quotedText = '';
 
         if (quotedMessage) {
-            quotedText = quotedMessage.conversation || 
-                        quotedMessage.extendedTextMessage?.text || 
-                        quotedMessage.imageMessage?.caption || 
+            quotedText = quotedMessage.conversation ||
+                        quotedMessage.extendedTextMessage?.text ||
+                        quotedMessage.imageMessage?.caption ||
                         quotedMessage.videoMessage?.caption || '';
         }
 
@@ -157,7 +172,6 @@ async function geminiCommand(sock, chatId, message) {
         }
 
         loadingMsg = await sock.sendMessage(chatId, { text: LOADING_FRAMES[0] });
-        
 
         let frame = 0;
         interval = setInterval(async () => {
@@ -169,26 +183,59 @@ async function geminiCommand(sock, chatId, message) {
             } catch (e) {}
         }, 600);
 
-        const response = await fetch(PROXY_URL, {
+        const controller = typeof AbortController === 'function' ? new AbortController() : null;
+        if (controller) {
+            timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+        }
+
+        const userNumber = extractDigits(
+            message?.key?.participant ||
+            message?.key?.remoteJid ||
+            sock?.user?.id ||
+            settings.ownerNumber ||
+            ''
+        );
+
+        const response = await fetchFn(proxyUrl, {
             method: 'POST',
             headers: {
                 'Content-Type': 'application/json',
-                'x-bot-repo': 'wallyjaytechh/WALLYJAYTECH-MD'
+                'x-bot-repo': 'wallyjaytechh/WALLYJAYTECH-MD',
+                ...(userNumber ? { 'x-user-number': userNumber } : {}),
             },
-            body: JSON.stringify({ prompt: query })
+            body: JSON.stringify({ prompt: query }),
+            ...(controller ? { signal: controller.signal } : {}),
         });
-        const data = await response.json();
-        let answer = data.reply;
+
+        const rawBody = await response.text();
+        let data = null;
+        try {
+            data = rawBody ? JSON.parse(rawBody) : null;
+        } catch {
+            throw new Error(`HTTP_${response.status}_NON_JSON: ${rawBody.slice(0, 200)}`);
+        }
+
+        if (!response.ok) {
+            const detail = data?.error?.message || data?.error || data?.message || rawBody.slice(0, 200);
+            throw new Error(`HTTP_${response.status}: ${detail}`);
+        }
+
+        let answer = data?.reply || data?.response || data?.text;
+        if (!answer) {
+            throw new Error(`NO_RESPONSE: ${rawBody.slice(0, 200)}`);
+        }
+
+        answer = String(answer)
+            .replace(/\n---\n/g, '\n\n')
+            .replace(/\n[-_]{3,}\n/g, '\n\n')
+            .replace(/\[([^\]]+)\]\([^\)]+\)/g, '$1');
+        answer = fixFormattingPerLine(answer);
 
         clearInterval(interval);
-        await sock.sendMessage(chatId, { edit: loadingMsg.key, text: 'Done [■■■■■■■■■■]' });
-
-        if (!answer) throw new Error('NO_RESPONSE');
-
-        answer = answer.replace(/\n---\n/g, '\n\n');
-        answer = answer.replace(/\n[-_]{3,}\n/g, '\n\n');
-        answer = answer.replace(/\[([^\]]+)\]\([^\)]+\)/g, '$1');
-        answer = fixFormattingPerLine(answer);
+        interval = null;
+        if (loadingMsg) {
+            await sock.sendMessage(chatId, { edit: loadingMsg.key, text: 'Done [■■■■■■■■■■]' }).catch(() => {});
+        }
 
         const rawLines = answer.split('\n');
         let output = '';
@@ -214,7 +261,10 @@ async function geminiCommand(sock, chatId, message) {
         }, { quoted: message });
 
     } catch (error) {
-        console.error('Gemini error');
+        const errMsg = error?.name === 'AbortError'
+            ? `TIMEOUT after ${REQUEST_TIMEOUT_MS / 1000}s`
+            : error?.message || String(error);
+        console.error(`❌ Gemini error [${proxyUrl}]:`, errMsg);
 
         if (interval) {
             clearInterval(interval);
@@ -237,6 +287,9 @@ async function geminiCommand(sock, chatId, message) {
                   `╭──◆「 *WALLYJAYTECH-MD* 」◆\n` +
                   `╰───★─☆─♪♪─◆`
         }, { quoted: message });
+    } finally {
+        if (interval) clearInterval(interval);
+        if (timeoutId) clearTimeout(timeoutId);
     }
 }
 
