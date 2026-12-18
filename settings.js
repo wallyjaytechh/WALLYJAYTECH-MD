@@ -104,6 +104,7 @@ const settings = {
   
   // ========== API KEYS ==========
   giphyApiKey: 'qnl7ssQChTdPjsKta2Ax2LMaGXz303tq',
+  geminiProxyUrl: 'https://gemini-proxy-ten-gilt.vercel.app/v1/gemini',
   
   // ========== STORAGE SETTINGS ==========
   maxStoreMessages: 20,
