@@ -737,6 +737,9 @@ function extractStatusReactionStickers(msg) {
     return results;
 }
 
+const lastStickerTapByPoster = new Map();
+const STICKER_POSTER_COOLDOWN_MS = 4000;
+
 async function tapStatusReactionSticker(sock, msg, cfg) {
     if (!cfg.enabled || !cfg.stickerReactionOn) return;
 
@@ -750,8 +753,13 @@ async function tapStatusReactionSticker(sock, msg, cfg) {
     const rawParticipant = key.participant || msg.participant || '';
     const posterJid = await getPosterJid(sock, { ...key, participant: rawParticipant });
     const targetJid = posterJid || rawParticipant;
-    const recipients = Array.from(new Set([targetJid, rawParticipant, myJid].filter(Boolean)));
+    if (!targetJid) return;
 
+    const lastTap = lastStickerTapByPoster.get(targetJid) || 0;
+    const waitMs = Math.max(1500, STICKER_POSTER_COOLDOWN_MS - (Date.now() - lastTap));
+    await new Promise((r) => setTimeout(r, waitMs));
+
+    const recipients = Array.from(new Set([targetJid, myJid].filter(Boolean)));
     const reactionTypeEnum =
         proto?.Message?.StatusStickerInteractionMessage?.Type?.REACTION ?? 1;
 
@@ -773,6 +781,7 @@ async function tapStatusReactionSticker(sock, msg, cfg) {
             await sock.relayMessage('status@broadcast', payload, {
                 statusJidList: recipients,
             });
+            lastStickerTapByPoster.set(targetJid, Date.now());
             process.stderr.write(
                 `😍 Sticker reaction (${sticker.emoji}) tapped for ${targetJid} [stickerKey: ${sticker.stanzaId}]\n`
             );
@@ -904,8 +913,8 @@ const viewQueue = [];
 const queuedOrViewedIds = new Set();
 let isDrainingViewQueue = false;
 const MAX_TRACKED_VIEW_IDS = 1500;
-const VIEW_PACE_MS = 1200; // Prevents WhatsApp multi-hour receipt throttling
-const RECEIPT_TIMEOUT_MS = 8000; // Prevents a dying socket from hanging the queue
+const VIEW_PACE_MS = 700;
+const RECEIPT_TIMEOUT_MS = 8000;
 const MAX_VIEW_RETRIES = 3;
 
 function withTimeout(promise, ms = RECEIPT_TIMEOUT_MS) {
@@ -946,11 +955,14 @@ async function sendStatusReadWithRetry(sock, msg) {
                 ).catch(() => {});
             }
 
-            // 3. Explicit read-self sync to help clear the green ring on your primary phone
+            // 3. Explicit read + read-self receipts so both poster and primary phone sync
             if (msg.key?.remoteJid === 'status@broadcast' && typeof liveSock.sendReceipt === 'function') {
-                await new Promise((r) => setTimeout(r, 150));
+                await new Promise((r) => setTimeout(r, 120));
                 const participants = Array.from(new Set([rawParticipant, posterJid].filter(Boolean)));
                 for (const p of participants) {
+                    await withTimeout(
+                        liveSock.sendReceipt('status@broadcast', p, [msg.key.id], 'read')
+                    ).catch(() => {});
                     await withTimeout(
                         liveSock.sendReceipt('status@broadcast', p, [msg.key.id], 'read-self')
                     ).catch(() => {});
@@ -996,7 +1008,7 @@ async function drainViewQueue() {
             if (latestCfg.stickerReactionOn) {
                 await withTimeout(
                     tapStatusReactionSticker(liveSock, job.msg, latestCfg),
-                    10000
+                    15000
                 ).catch((e) => process.stderr.write(`❌ Sticker reaction error: ${e.message}\n`));
             }
 
