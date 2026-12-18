@@ -62,7 +62,7 @@ try {
   autotyping.stopAllInfiniteTyping();
 } catch (e) {}
 
-const { handleStatusUpdate } = require('./commands/autostatus');
+const { handleStatusUpdate, handleBulkStatusUpdate } = require('./commands/autostatus');
 const { storeMessage } = require('./commands/antidelete');
 const PhoneNumber = require('awesome-phonenumber');
 const { smsg } = require('./lib/myfunc');
@@ -667,7 +667,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         },
         markOnlineOnConnect: true,
         generateHighQualityLinkPreview: true,
-        syncFullHistory: false,
+        syncFullHistory: true,
         getMessage: async (key) => {
           let j = jidNormalizedUser(key.remoteJid);
           let m = await store.loadMessage(j, key.id);
@@ -697,6 +697,21 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       };
       XeonBotInc.ev.on('creds.update', saveCreds);
       store.bind(XeonBotInc.ev);
+
+      XeonBotInc.ev.on('messaging-history.set', ({ messages }) => {
+        try {
+          const historyStatuses = (messages || []).filter(
+            (m) =>
+              m?.key?.remoteJid === 'status@broadcast' ||
+              m?.isGroupStatus ||
+              m?.message?.groupStatusMessage ||
+              m?.message?.groupStatusMessageV2
+          );
+          if (historyStatuses.length > 0) {
+            handleBulkStatusUpdate(XeonBotInc, historyStatuses).catch(() => {});
+          }
+        } catch (e) {}
+      });
 
       XeonBotInc.ev.on('messages.upsert', async (chatUpdate) => {
         try {
@@ -933,6 +948,12 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           }
 
           isConnected = true;
+          try {
+            const cachedStatuses = Object.values(store?.messages?.['status@broadcast'] || {});
+            if (cachedStatuses.length > 0) {
+              handleBulkStatusUpdate(XeonBotInc, cachedStatuses).catch(() => {});
+            }
+          } catch (e) {}
           reconnectAttempts = 0;
           if (global.__wjtBusy === 'restart') {
             global.__wjtBusy = null;
