@@ -761,7 +761,9 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
         if (!sock || !msg?.key || msg.key.fromMe) return false;
 
         const remoteJid = msg.key.remoteJid || '';
-        if (!remoteJid || remoteJid === 'status@broadcast') return false;
+        if (!remoteJid || remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter')) {
+            return false;
+        }
 
         const cfg = overrideConfig
             ? normalizeAutoreadConfig(overrideConfig)
@@ -1496,7 +1498,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
         }
 
         const removeSet = new Set(foundNums);
-        const updated = saveAutorecordConfig({
+        const updated = saveAutoreadConfig({
             ...current,
             [listKey]: currentArr.filter((n) => !removeSet.has(n)),
         }, uid);
@@ -1528,7 +1530,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
                 {
                     text: formatAlreadyCard(
                         getAutoreadText(langCode, 'alreadyEmptyTitle'),
-                        getAutorecordText(langCode, 'listEmptyTip'),
+                        getAutoreadText(langCode, 'listEmptyTip'),
                         `.${cmd} +${addCmd} ${numHint}`,
                         langCode
                     ),
@@ -1538,7 +1540,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             return;
         }
 
-        const updated = saveAutorecordConfig({
+        const updated = saveAutoreadConfig({
             ...current,
             [listKey]: [],
         }, uid);
