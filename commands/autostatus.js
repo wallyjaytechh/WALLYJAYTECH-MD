@@ -44,7 +44,7 @@ const RLM = '\u200F';
 const GROQ_API_KEY =
     process.env.GROQ_API_KEY ||
     botSettings?.groqApiKey ||
-    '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';
+    '';
 
 const GROQ_MODEL =
     process.env.GROQ_MODEL ||
@@ -1233,8 +1233,6 @@ async function fireReadAndSelfSync(sock, key, participants) {
     let ok = false;
 
     if (String(key?.remoteJid || '').endsWith('@newsletter')) {
-        // Do NOT call sock.readMessages([key]) or sendNode receipts on channels:
-        // it marks the post opened on your phone without incrementing the channel view counter.
         return true;
     }
 
@@ -1315,7 +1313,6 @@ async function sendPosterOnlyRead(sock, msg) {
     if (typeof liveSock.sendReceipt === 'function') {
         for (const p of participants) {
             try {
-                // Poster-only read receipt: no read-self and no readMessages()
                 await withTimeout(liveSock.sendReceipt('status@broadcast', p, [key.id], 'read'), 5000);
                 ok = true;
             } catch (_) {}
