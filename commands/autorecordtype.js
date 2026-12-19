@@ -40,14 +40,6 @@ const groupLockCache = new Map();
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
 
-function logRecordtypeDebug(stage, payload = {}) {
-    try {
-        process.stderr.write(`[AUTORECORDTYPE_DEBUG] ${stage} ${JSON.stringify(payload)}\n`);
-    } catch (_) {
-        process.stderr.write(`[AUTORECORDTYPE_DEBUG] ${stage}\n`);
-    }
-}
-
 const DEFAULT_CONFIG = {
     enabled: false,
     mode: 'all',
@@ -538,10 +530,8 @@ async function isGroupLockedChat(sock, chatId) {
         const rawAnnounce = meta?.announce ?? meta?.data?.announce;
         const locked = rawAnnounce === true || rawAnnounce === 1 || String(rawAnnounce).toLowerCase() === 'true';
         groupLockCache.set(jid, { locked, fetchedAt: Date.now() });
-        logRecordtypeDebug('lock_meta', { jid, rawAnnounce, locked });
         return locked;
     } catch (e) {
-        logRecordtypeDebug('lock_meta_err', { jid, error: e?.message || String(e) });
         return cached ? cached.locked : false;
     }
 }
@@ -571,16 +561,10 @@ function getPresenceTargets(targetChatId, message) {
 async function sendPresenceToTargets(sock, jids, state) {
     const activeSock = sock || activeSockRef;
     if (!activeSock || typeof activeSock.sendPresenceUpdate !== 'function') return;
-    const wsReadyState = activeSock.ws?.readyState ?? null;
-    const wsOpen = Boolean(activeSock.ws?.isOpen || wsReadyState === 1);
     for (const jid of jids) {
-        logRecordtypeDebug('presence_try', { state, jid, wsReadyState, wsOpen });
         try {
-            const res = await activeSock.sendPresenceUpdate(state, jid);
-            console.log('[AUTORECORDTYPE PRESENCE OK]', state, jid, 'res=', res, 'wsOpen=', wsOpen);
-        } catch (e) {
-            console.error('[AUTORECORDTYPE PRESENCE ERR]', state, jid, 'wsOpen=', wsOpen, e?.message || e);
-        }
+            await activeSock.sendPresenceUpdate(state, jid);
+        } catch (e) {}
     }
 }
 
@@ -717,9 +701,7 @@ async function matchesChatTarget(sock, remoteJid, cfg) {
     }
 
     const locked = await isGroupLockedChat(sock, jid);
-    const allowed = locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.unlockedGroups);
-    logRecordtypeDebug('target_eval', { jid, locked, allowed, lockedGroups: cfg.lockedGroups, unlockedGroups: cfg.unlockedGroups });
-    return allowed;
+    return locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.unlockedGroups);
 }
 
 function numberMatchesList(senderNumber, list) {
@@ -1037,12 +1019,12 @@ async function autorecordtypeCommand(sock, chatId, message, args = [], userArgs 
         const foundNums = nums.filter((n) => existingSet.has(n));
         const missingNums = nums.filter((n) => !existingSet.has(n));
         if (!foundNums.length) {
-            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordText(langCode, 'nothingToRemoveTip'), langCode) }, { quoted: message });
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordtypeText(langCode, 'nothingToRemoveTip'), langCode) }, { quoted: message });
             return;
         }
         const removeSet = new Set(foundNums);
         const updated = saveAutorecordtypeConfig({ ...current, [listKey]: currentArr.filter((n) => !removeSet.has(n)) }, uid);
-        const suffix = missingNums.length ? `\n${formatAlreadyCard(getAutorecordtypeText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordText(langCode, 'nothingToRemoveTip'), langCode)}` : '';
+        const suffix = missingNums.length ? `\n${formatAlreadyCard(getAutorecordtypeText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordtypeText(langCode, 'nothingToRemoveTip'), langCode)}` : '';
         await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, target, langCode)}${suffix}` }, { quoted: message });
         return;
     }
