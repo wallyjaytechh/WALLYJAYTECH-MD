@@ -36,14 +36,6 @@ const groupLockCache = new Map();
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
 
-function logTypingDebug(stage, payload = {}) {
-    try {
-        process.stderr.write(`[AUTOTYPING_DEBUG] ${stage} ${JSON.stringify(payload)}\n`);
-    } catch (_) {
-        process.stderr.write(`[AUTOTYPING_DEBUG] ${stage}\n`);
-    }
-}
-
 const DEFAULT_CONFIG = {
     enabled: false,
     mode: 'all',
@@ -511,13 +503,11 @@ async function isGroupLockedChat(sock, chatId) {
 
     const cached = groupLockCache.get(jid);
     if (cached && Date.now() - cached.fetchedAt < GROUP_LOCK_CACHE_TTL_MS) {
-        logTypingDebug('lock_cache_hit', { jid, locked: cached.locked, ageMs: Date.now() - cached.fetchedAt });
         return cached.locked;
     }
 
     const activeSock = sock || activeSockRef;
     if (!activeSock || typeof activeSock.groupMetadata !== 'function') {
-        logTypingDebug('lock_no_sock_metadata', { jid, hasSock: Boolean(activeSock) });
         return false;
     }
 
@@ -526,10 +516,8 @@ async function isGroupLockedChat(sock, chatId) {
         const rawAnnounce = meta?.announce ?? meta?.data?.announce;
         const locked = rawAnnounce === true || rawAnnounce === 1 || String(rawAnnounce).toLowerCase() === 'true';
         groupLockCache.set(jid, { locked, fetchedAt: Date.now() });
-        logTypingDebug('lock_fetched', { jid, rawAnnounce, locked, participantsCount: meta?.participants?.length ?? null });
         return locked;
     } catch (e) {
-        logTypingDebug('lock_fetch_error', { jid, error: e?.message || String(e), fallbackLocked: cached ? cached.locked : false });
         return cached ? cached.locked : false;
     }
 }
@@ -562,10 +550,7 @@ async function sendPresenceToTargets(sock, jids, state) {
     for (const jid of jids) {
         try {
             await activeSock.sendPresenceUpdate(state, jid);
-            console.log('[AUTOTYPING PRESENCE OK]', state, jid);
-        } catch (e) {
-            console.error('[AUTOTYPING PRESENCE ERR]', state, jid, e?.message || e);
-        }
+        } catch (e) {}
     }
 }
 
@@ -633,20 +618,15 @@ async function matchesChatTarget(sock, remoteJid, cfg) {
     const isGroup = jid.endsWith('@g.us');
 
     if (!isGroup) {
-        const allowed = Boolean(cfg.allChats || cfg.dms);
-        logTypingDebug('target_dm', { jid, allowed, allChats: cfg.allChats, dms: cfg.dms });
-        return allowed;
+        return Boolean(cfg.allChats || cfg.dms);
     }
 
     if (!cfg.allChats && !cfg.groups) {
-        logTypingDebug('target_group_disabled', { jid, allChats: cfg.allChats, groups: cfg.groups });
         return false;
     }
 
     const locked = await isGroupLockedChat(sock, jid);
-    const allowed = locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.unlockedGroups);
-    logTypingDebug('target_group_eval', { jid, locked, allowed, lockedGroups: cfg.lockedGroups, unlockedGroups: cfg.unlockedGroups });
-    return allowed;
+    return locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.unlockedGroups);
 }
 
 function numberMatchesList(senderNumber, list) {
@@ -680,17 +660,6 @@ async function handleAutotypingForMessage(sock, chatId, userMessage, message) {
         if (!cfg.enabled) { stopAllInfiniteTyping(true, sock); return false; }
 
         const targetChatId = await resolveTargetChatJid(sock, chatId, message);
-        logTypingDebug('entry', {
-            chatId,
-            targetChatId,
-            fromMe: Boolean(message?.key?.fromMe),
-            enabled: cfg.enabled,
-            infinite: cfg.infinite,
-            duration: cfg.duration,
-            lockedGroups: cfg.lockedGroups,
-            unlockedGroups: cfg.unlockedGroups,
-        });
-
         if (!targetChatId || targetChatId === 'status@broadcast' || !(await matchesChatTarget(sock, targetChatId, cfg))) return false;
 
         if (message) {
@@ -724,10 +693,7 @@ async function handleAutotypingForMessage(sock, chatId, userMessage, message) {
         await delay(1000);
         await sendPresenceToTargets(sock, targets, 'paused');
         return true;
-    } catch (e) {
-        logTypingDebug('handler_error', { chatId, error: e?.message || String(e) });
-        return false;
-    }
+    } catch (e) { return false; }
 }
 
 const handleAutotypingForCommand = (sock, chatId, message) => handleAutotypingForMessage(sock, chatId, '', message);
