@@ -379,7 +379,9 @@ async function handleSingleMessage(sock, message, type, printLog) {
 
         if (!isCommand) {
             if (chatId !== 'status@broadcast' && !message.key.fromMe) {
+                log('[MAIN_TYPING_CHECK]', { chatId, isGroup, fromMe: Boolean(message.key.fromMe), rawMessageText: rawMessageText.slice(0, 30) });
                 const artActive = await handleAutorecordtypeForMessage(sock, chatId, rawMessageText, message);
+                log('[MAIN_TYPING_ART]', { chatId, artActive });
                 if (!artActive) {
                     await handleAutorecordForMessage(sock, chatId, rawMessageText, message);
                     await handleAutotypingForMessage(sock, chatId, rawMessageText, message);
