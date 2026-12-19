@@ -572,13 +572,14 @@ async function sendPresenceToTargets(sock, jids, state) {
     const activeSock = sock || activeSockRef;
     if (!activeSock || typeof activeSock.sendPresenceUpdate !== 'function') return;
     const wsReadyState = activeSock.ws?.readyState ?? null;
+    const wsOpen = Boolean(activeSock.ws?.isOpen || wsReadyState === 1);
     for (const jid of jids) {
-        logRecordtypeDebug('presence_try', { state, jid, wsReadyState });
+        logRecordtypeDebug('presence_try', { state, jid, wsReadyState, wsOpen });
         try {
-            await activeSock.sendPresenceUpdate(state, jid);
-            console.log('[AUTORECORDTYPE PRESENCE OK]', state, jid);
+            const res = await activeSock.sendPresenceUpdate(state, jid);
+            console.log('[AUTORECORDTYPE PRESENCE OK]', state, jid, 'res=', res, 'wsOpen=', wsOpen);
         } catch (e) {
-            console.error('[AUTORECORDTYPE PRESENCE ERR]', state, jid, e?.message || e);
+            console.error('[AUTORECORDTYPE PRESENCE ERR]', state, jid, 'wsOpen=', wsOpen, e?.message || e);
         }
     }
 }
@@ -1041,7 +1042,7 @@ async function autorecordtypeCommand(sock, chatId, message, args = [], userArgs 
         }
         const removeSet = new Set(foundNums);
         const updated = saveAutorecordtypeConfig({ ...current, [listKey]: currentArr.filter((n) => !removeSet.has(n)) }, uid);
-        const suffix = missingNums.length ? `\n${formatAlreadyCard(getAutorecordText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordText(langCode, 'nothingToRemoveTip'), langCode)}` : '';
+        const suffix = missingNums.length ? `\n${formatAlreadyCard(getAutorecordtypeText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordText(langCode, 'nothingToRemoveTip'), langCode)}` : '';
         await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, target, langCode)}${suffix}` }, { quoted: message });
         return;
     }
