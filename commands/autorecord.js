@@ -36,14 +36,6 @@ const groupLockCache = new Map();
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
 
-function logRecordDebug(stage, payload = {}) {
-    try {
-        process.stderr.write(`[AUTORECORD_DEBUG] ${stage} ${JSON.stringify(payload)}\n`);
-    } catch (_) {
-        process.stderr.write(`[AUTORECORD_DEBUG] ${stage}\n`);
-    }
-}
-
 const DEFAULT_CONFIG = {
     enabled: false,
     mode: 'all',
@@ -521,10 +513,8 @@ async function isGroupLockedChat(sock, chatId) {
         const rawAnnounce = meta?.announce ?? meta?.data?.announce;
         const locked = rawAnnounce === true || rawAnnounce === 1 || String(rawAnnounce).toLowerCase() === 'true';
         groupLockCache.set(jid, { locked, fetchedAt: Date.now() });
-        logRecordDebug('lock_meta', { jid, rawAnnounce, locked });
         return locked;
     } catch (e) {
-        logRecordDebug('lock_meta_err', { jid, error: e?.message || String(e) });
         return cached ? cached.locked : false;
     }
 }
@@ -557,10 +547,7 @@ async function sendPresenceToTargets(sock, jids, state) {
     for (const jid of jids) {
         try {
             await activeSock.sendPresenceUpdate(state, jid);
-            console.log('[AUTORECORD PRESENCE OK]', state, jid);
-        } catch (e) {
-            console.error('[AUTORECORD PRESENCE ERR]', state, jid, e?.message || e);
-        }
+        } catch (e) {}
     }
 }
 
@@ -636,9 +623,7 @@ async function matchesChatTarget(sock, remoteJid, cfg) {
     }
 
     const locked = await isGroupLockedChat(sock, jid);
-    const allowed = locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.unlockedGroups);
-    logRecordDebug('target_eval', { jid, locked, allowed, lockedGroups: cfg.lockedGroups, unlockedGroups: cfg.unlockedGroups });
-    return allowed;
+    return locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.unlockedGroups);
 }
 
 function numberMatchesList(senderNumber, list) {
@@ -815,7 +800,7 @@ async function autorecordCommand(sock, chatId, message, args = [], userArgs = []
     if (['lockedgroups', 'locked'].includes(first)) {
         const nextLocked = second === 'off' ? false : second === 'on' ? true : !current.lockedGroups;
         const nextGroups = Boolean(current.unlockedGroups || nextLocked);
-        const updated = saveAutorecordConfig({
+        const updated = saveAutorecordtypeConfig({
             ...current,
             allChats: false,
             groups: nextGroups,
