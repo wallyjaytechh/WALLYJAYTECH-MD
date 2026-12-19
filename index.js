@@ -139,7 +139,7 @@ async function appendSlotLog(slotNumber, message, tier = null) {
 
 async function patchSlotRow(userId, tier, slotNumber, patchBody) {
   if (!userId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return false;
-  const normalizedTier = String(tier || process.env.BOT_TIER || 'free').totoLowerCase();
+  const normalizedTier = String(tier || process.env.BOT_TIER || 'free').toLowerCase();
   try {
     const res = await fetch(
       `${process.env.SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(userId)}&tier=eq.${encodeURIComponent(normalizedTier)}&slot_number=eq.${slotNumber}`,
@@ -284,8 +284,8 @@ const useMobile = process.argv.includes('--mobile');
 function getCommandCount() {
   try {
     const helpPath = path.join(__dirname, 'commands', 'help.js');
-    const c = fs.readFileSync(helpPath, 'utf8');
-    const match = c.match(/const allCommandsRaw = \{([\s\S]*?)\};/);
+    const helpSrc = fs.readFileSync(helpPath, 'utf8');
+    const match = helpSrc.match(/const allCommandsRaw = \{([\s\S]*?)\};/);
     if (!match) return 200;
     const commands = match[1].match(/\.\w+/g);
     return commands ? new Set(commands).size : 200;
