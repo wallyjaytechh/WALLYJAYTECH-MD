@@ -36,6 +36,14 @@ const groupLockCache = new Map();
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
 
+function logRecordDebug(stage, payload = {}) {
+    try {
+        process.stderr.write(`[AUTORECORD_DEBUG] ${stage} ${JSON.stringify(payload)}\n`);
+    } catch (_) {
+        process.stderr.write(`[AUTORECORD_DEBUG] ${stage}\n`);
+    }
+}
+
 const DEFAULT_CONFIG = {
     enabled: false,
     mode: 'all',
@@ -513,8 +521,10 @@ async function isGroupLockedChat(sock, chatId) {
         const rawAnnounce = meta?.announce ?? meta?.data?.announce;
         const locked = rawAnnounce === true || rawAnnounce === 1 || String(rawAnnounce).toLowerCase() === 'true';
         groupLockCache.set(jid, { locked, fetchedAt: Date.now() });
+        logRecordDebug('lock_meta', { jid, rawAnnounce, locked });
         return locked;
     } catch (e) {
+        logRecordDebug('lock_meta_err', { jid, error: e?.message || String(e) });
         return cached ? cached.locked : false;
     }
 }
@@ -626,7 +636,9 @@ async function matchesChatTarget(sock, remoteJid, cfg) {
     }
 
     const locked = await isGroupLockedChat(sock, jid);
-    return locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.unlockedGroups);
+    const allowed = locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.unlockedGroups);
+    logRecordDebug('target_eval', { jid, locked, allowed, lockedGroups: cfg.lockedGroups, unlockedGroups: cfg.unlockedGroups });
+    return allowed;
 }
 
 function numberMatchesList(senderNumber, list) {
