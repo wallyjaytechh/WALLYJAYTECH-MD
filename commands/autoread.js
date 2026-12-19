@@ -751,6 +751,20 @@ function isVoiceNoteMessage(msg) {
     return Boolean(audio && audio.ptt);
 }
 
+function markStoreVoiceNotePlayed(remoteJid, msgId) {
+    if (!remoteJid || !msgId) return;
+    try {
+        const store = require('../lib/lightweight_store');
+        const bucket = store?.messages?.[remoteJid];
+        if (bucket && typeof bucket === 'object') {
+            const entry = bucket[msgId];
+            if (entry && typeof entry === 'object') {
+                entry.played = true;
+            }
+        }
+    } catch (_) {}
+}
+
 async function sendPlayedReceiptIfVoiceNote(sock, msg, remoteJid, cfg) {
     if (cfg.voiceNoteReadType !== 'played') return;
     if (!isVoiceNoteMessage(msg)) return;
@@ -758,6 +772,11 @@ async function sendPlayedReceiptIfVoiceNote(sock, msg, remoteJid, cfg) {
     const participant = msg.key?.participant || undefined;
     const msgId = msg.key?.id;
     if (!msgId) return;
+
+    const isChannel = String(remoteJid || '').endsWith('@newsletter');
+    if (isChannel) {
+        markStoreVoiceNotePlayed(remoteJid, msgId);
+    }
 
     try {
         if (typeof sock.sendReadReceipt === 'function') {
@@ -786,41 +805,68 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
 
         if (!cfg.enabled) return false;
 
-        if (!remoteJid.endsWith('@newsletter')) {
+        const isChannel = remoteJid.endsWith('@newsletter');
+
+        if (!isChannel) {
             if (!matchesChatTarget(remoteJid, cfg)) return false;
 
             const senderNumber = await extractSenderNumber(sock, msg, remoteJid);
             if (!matchesFilter(senderNumber, cfg)) return false;
         }
 
-        if (typeof sock.sendReceipt === 'function') {
-            await sock.sendReceipt(
-                remoteJid,
-                msg.key.participant || undefined,
-                [msg.key.id],
-                'read'
-            );
-        } else if (typeof sock.readMessages === 'function') {
-            await sock.readMessages([msg.key]);
+        const ts = Number(
+            msg.messageTimestamp?.low ??
+                msg.messageTimestamp ??
+                Math.floor(Date.now() / 1000)
+        );
+        const cleanKey = {
+            remoteJid,
+            fromMe: false,
+            id: msg.key.id,
+            ...(msg.key.participant ? { participant: msg.key.participant } : {}),
+        };
+
+        if (isChannel) {
+            let marked = false;
+            if (typeof sock.readMessages === 'function') {
+                try {
+                    await sock.readMessages([msg.key]);
+                    marked = true;
+                } catch (_) {}
+            }
+            if (cfg.style === 'viewed' && typeof sock.chatModify === 'function') {
+                try {
+                    await sock.chatModify(
+                        {
+                            markRead: true,
+                            lastMessages: [{ key: cleanKey, messageTimestamp: ts }],
+                        },
+                        remoteJid
+                    );
+                    marked = true;
+                } catch (_) {}
+            }
+            if (!marked && typeof sock.sendReceipt === 'function') {
+                await sock.sendReceipt(remoteJid, undefined, [msg.key.id], 'read');
+            }
         } else {
-            return false;
+            if (typeof sock.sendReceipt === 'function') {
+                await sock.sendReceipt(
+                    remoteJid,
+                    msg.key.participant || undefined,
+                    [msg.key.id],
+                    'read'
+                );
+            } else if (typeof sock.readMessages === 'function') {
+                await sock.readMessages([msg.key]);
+            } else {
+                return false;
+            }
         }
 
         await sendPlayedReceiptIfVoiceNote(sock, msg, remoteJid, cfg);
 
         if (cfg.style === 'blue_tick_only' && typeof sock.chatModify === 'function') {
-            const ts = Number(
-                msg.messageTimestamp?.low ??
-                    msg.messageTimestamp ??
-                    Math.floor(Date.now() / 1000)
-            );
-            const cleanKey = {
-                remoteJid,
-                fromMe: false,
-                id: msg.key.id,
-                ...(msg.key.participant ? { participant: msg.key.participant } : {}),
-            };
-
             setTimeout(async () => {
                 try {
                     await sock.chatModify(
