@@ -139,7 +139,7 @@ async function appendSlotLog(slotNumber, message, tier = null) {
 
 async function patchSlotRow(userId, tier, slotNumber, patchBody) {
   if (!userId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return false;
-  const normalizedTier = String(tier || process.env.BOT_TIER || 'free').toLowerCase();
+  const normalizedTier = String(tier || process.env.BOT_TIER || 'free').totoLowerCase();
   try {
     const res = await fetch(
       `${process.env.SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(userId)}&tier=eq.${encodeURIComponent(normalizedTier)}&slot_number=eq.${slotNumber}`,
@@ -1199,10 +1199,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: false });
           }
         }
-      });
-
-      XeonBotInc.ev.on('presence.update', (update) => {
-        log('[RAW_PRESENCE_UPDATE]', JSON.stringify(update));
       });
 
       const { handleAnticall } = require('./commands/anticall');
