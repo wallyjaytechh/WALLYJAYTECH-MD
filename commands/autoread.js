@@ -776,6 +776,27 @@ async function sendPlayedReceiptIfVoiceNote(sock, msg, remoteJid, cfg) {
     const isChannel = String(remoteJid || '').endsWith('@newsletter');
     if (isChannel) {
         markStoreVoiceNotePlayed(remoteJid, msgId);
+        const serverId = msg.key?.server_id;
+        process.stderr.write(`🎙️ channel VN | server_id: ${serverId}\n`);
+        if (serverId && typeof sock.sendNode === 'function') {
+            try {
+                await sock.sendNode({
+                    tag: 'receipt',
+                    attrs: {
+                        to: remoteJid,
+                        type: 'view',
+                        id: sock.generateMessageTag ? sock.generateMessageTag() : String(Date.now()),
+                    },
+                    content: [{ tag: 'list', attrs: {}, content: [
+                        { tag: 'item', attrs: { server_id: String(serverId) } },
+                    ] }],
+                });
+                process.stderr.write('🎙️ channel view receipt sent\n');
+            } catch (e) {
+                process.stderr.write(`🎙️ channel view receipt failed: ${e.message}\n`);
+            }
+        }
+        return;
     }
 
     try {
