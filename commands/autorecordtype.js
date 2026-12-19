@@ -40,6 +40,14 @@ const groupLockCache = new Map();
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
 
+function logRecordtypeDebug(stage, payload = {}) {
+    try {
+        process.stderr.write(`[AUTORECORDTYPE_DEBUG] ${stage} ${JSON.stringify(payload)}\n`);
+    } catch (_) {
+        process.stderr.write(`[AUTORECORDTYPE_DEBUG] ${stage}\n`);
+    }
+}
+
 const DEFAULT_CONFIG = {
     enabled: false,
     mode: 'all',
@@ -530,8 +538,10 @@ async function isGroupLockedChat(sock, chatId) {
         const rawAnnounce = meta?.announce ?? meta?.data?.announce;
         const locked = rawAnnounce === true || rawAnnounce === 1 || String(rawAnnounce).toLowerCase() === 'true';
         groupLockCache.set(jid, { locked, fetchedAt: Date.now() });
+        logRecordtypeDebug('lock_meta', { jid, rawAnnounce, locked });
         return locked;
     } catch (e) {
+        logRecordtypeDebug('lock_meta_err', { jid, error: e?.message || String(e) });
         return cached ? cached.locked : false;
     }
 }
@@ -704,7 +714,9 @@ async function matchesChatTarget(sock, remoteJid, cfg) {
     }
 
     const locked = await isGroupLockedChat(sock, jid);
-    return locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.unlockedGroups);
+    const allowed = locked ? Boolean(cfg.lockedGroups) : Boolean(cfg.unlockedGroups);
+    logRecordtypeDebug('target_eval', { jid, locked, allowed, lockedGroups: cfg.lockedGroups, unlockedGroups: cfg.unlockedGroups });
+    return allowed;
 }
 
 function numberMatchesList(senderNumber, list) {
@@ -1022,12 +1034,12 @@ async function autorecordtypeCommand(sock, chatId, message, args = [], userArgs 
         const foundNums = nums.filter((n) => existingSet.has(n));
         const missingNums = nums.filter((n) => !existingSet.has(n));
         if (!foundNums.length) {
-            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordText(langCode, 'nothingToRemoveTip'), langCode) }, { quoted: message });
+            await sock.sendMessage(chatId, { text: formatAlreadyCard(getAutorecordtypeText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordText(langCode, 'nothingToRemoveTip'), langCode) }, { quoted: message });
             return;
         }
         const removeSet = new Set(foundNums);
         const updated = saveAutorecordtypeConfig({ ...current, [listKey]: currentArr.filter((n) => !removeSet.has(n)) }, uid);
-        const suffix = missingNums.length ? `\n${formatAlreadyCard(getAutorecordText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordText(langCode, 'nothingToRemoveTip'), langCode)}` : '';
+        const suffix = missingNums.length ? `\n${formatAlreadyCard(getAutorecordtypeText(langCode, 'notInListTitle'), `- ${formatNumListInline(missingNums)}`, getAutorecordText(langCode, 'nothingToRemoveTip'), langCode)}` : '';
         await sock.sendMessage(chatId, { text: `${formatNumberListCard(updated, target, langCode)}${suffix}` }, { quoted: message });
         return;
     }
