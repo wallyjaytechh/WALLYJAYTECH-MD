@@ -1201,6 +1201,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         }
       });
 
+      XeonBotInc.ev.on('presence.update', (update) => {
+        log('[RAW_PRESENCE_UPDATE]', JSON.stringify(update));
+      });
+
       const { handleAnticall } = require('./commands/anticall');
       XeonBotInc.ev.on('call', async (calls) => {
         await handleAnticall(XeonBotInc, calls);
