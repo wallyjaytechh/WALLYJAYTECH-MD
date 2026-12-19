@@ -305,14 +305,11 @@ const readPublicFlag = () => {
     catch { return true; }
 };
 
-async function handleMessages(sock, messageUpdate, printLog) {
+async function handleSingleMessage(sock, message, type, printLog) {
+    let chatId = message.key?.remoteJid;
     try {
-        const { messages, type } = messageUpdate;
-        if (type !== 'notify') return;
-        const message = messages[0];
         if (!message?.message) return;
 
-        let chatId = message.key.remoteJid;
         const isGroup = chatId ? chatId.endsWith('@g.us') : false;
         const isStatus = chatId === 'status@broadcast';
 
@@ -856,6 +853,20 @@ async function handleMessages(sock, messageUpdate, printLog) {
     } catch (error) {
         log('*❌ Error in message handler:*', error.message);
         if (chatId) await sock.sendMessage(chatId, { text: '*❌ Failed to process command!*', ...channelInfo });
+    }
+}
+
+async function handleMessages(sock, messageUpdate, printLog) {
+    try {
+        const { messages, type } = messageUpdate;
+        if (type !== 'notify' || !Array.isArray(messages) || !messages.length) return;
+
+        for (const message of messages) {
+            if (!message?.message) continue;
+            await handleSingleMessage(sock, message, type, printLog);
+        }
+    } catch (error) {
+        log('*❌ Error in message batch handler:*', error.message);
     }
 }
 
