@@ -29,6 +29,7 @@ const AUTORECORDTYPE_CONFIG_PATH = path.join(__dirname, '..', 'data', 'autorecor
 const VALID_DURATIONS = [5, 10, 20, 30];
 const DEFAULT_DURATION = 5;
 const GROUP_LOCK_CACHE_TTL_MS = 30000;
+const REMOTE_SYNC_INTERVAL_MS = 600000; // 10 minutes
 const RLM = '\u200F';
 
 const activeInfiniteRecordSessions = new Map();
@@ -37,6 +38,7 @@ let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
 let lastCountPushAt = 0;
 let countPushTimer = null;
+let lastRemoteSyncAt = 0;
 
 const DEFAULT_CONFIG = {
     enabled: false,
@@ -244,20 +246,6 @@ async function pushAutorecordToSupabase(normalized, userIdOverride = null, disar
     } catch (e) { console.error('autorecord push error:', e.message); }
 }
 
-function syncSessionCountToSupabase(userIdOverride = null) {
-    const elapsed = Date.now() - lastCountPushAt;
-    if (elapsed >= 30000) {
-        return pushAutorecordToSupabase(readAutorecordConfig(), userIdOverride, false);
-    }
-    if (!countPushTimer) {
-        countPushTimer = setTimeout(() => {
-            countPushTimer = null;
-            pushAutorecordToSupabase(readAutorecordConfig(), userIdOverride, false).catch(() => {});
-        }, 30000 - elapsed);
-    }
-    return Promise.resolve();
-}
-
 function writeConfigDiskOnly(normalized) {
     try {
         const dir = path.dirname(CONFIG_PATH);
@@ -270,13 +258,11 @@ function saveAutorecordConfig(nextConfig, userIdOverride = null) {
     const normalized = normalizeAutorecordConfig(nextConfig);
     writeConfigDiskOnly(normalized);
     disarmAutorecordtypeDisk();
+    lastRemoteSyncAt = Date.now();
     if (!normalized.enabled || !normalized.infinite) stopAllInfiniteRecordings(true, activeSockRef);
     pushAutorecordToSupabase(normalized, userIdOverride, true).catch(() => {});
     return normalized;
 }
-
-let lastRemoteSyncAt = 0;
-const REMOTE_SYNC_INTERVAL_MS = 60000;
 
 async function syncAutorecordFromSupabaseIfAvailable(sock = null, force = false) {
     if (sock) activeSockRef = sock;
@@ -567,17 +553,13 @@ async function sendPresenceToTargets(sock, jids, state) {
 function stopInfiniteRecording(chatId, force = false, sock = null) {
     if (!force) return false;
     activeInfiniteRecordSessions.delete(chatId);
-    const stopped = infinitePresence.stopMode(chatId, 'recording', sock || activeSockRef);
-    if (stopped) syncSessionCountToSupabase().catch(() => {});
-    return stopped;
+    return infinitePresence.stopMode(chatId, 'recording', sock || activeSockRef);
 }
 
 function stopAllInfiniteRecordings(force = false, sock = null) {
     if (!force) return 0;
     activeInfiniteRecordSessions.clear();
-    const count = infinitePresence.stopAllForMode('recording', sock || activeSockRef);
-    if (count > 0) syncSessionCountToSupabase().catch(() => {});
-    return count;
+    return infinitePresence.stopAllForMode('recording', sock || activeSockRef);
 }
 
 async function startInfiniteRecording(sock, chatId, message = null) {
@@ -597,7 +579,6 @@ async function startInfiniteRecording(sock, chatId, message = null) {
 
     activeInfiniteRecordSessions.set(chatId, { chatId, targets, startTime: Date.now() });
     await infinitePresence.startMode(sock || activeSockRef, chatId, targets, 'recording', isStillActive);
-    await syncSessionCountToSupabase(sock?.slotMeta?.userId || null).catch(() => {});
     return true;
 }
 
@@ -666,7 +647,7 @@ async function shouldShowRecording(chatId, message, sock = null) {
 async function handleAutorecordForMessage(sock, chatId, userMessage, message) {
     try {
         if (sock) activeSockRef = sock;
-        const cfg = await syncAutorecordFromSupabaseIfAvailable(sock, true);
+        const cfg = await syncAutorecordFromSupabaseIfAvailable(sock, false);
         if (!cfg.enabled) { stopAllInfiniteRecordings(true, sock); return false; }
 
         const targetChatId = await resolveTargetChatJid(sock, chatId, message);
