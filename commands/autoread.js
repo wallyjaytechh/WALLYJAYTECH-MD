@@ -116,6 +116,8 @@ const DEFAULT_CONFIG = {
 };
 
 let activeUserId = process.env.USER_ID || null;
+let lastRemoteSyncAt = 0;
+const REMOTE_SYNC_INTERVAL_MS = 600000; // 10 minutes
 
 function getSupabaseCredentials() {
     const url = (
@@ -361,12 +363,10 @@ function writeConfigDiskOnly(normalized) {
 function saveAutoreadConfig(nextConfig, userIdOverride = null) {
     const normalized = normalizeAutoreadConfig(nextConfig);
     writeConfigDiskOnly(normalized);
+    lastRemoteSyncAt = Date.now();
     pushAutoreadToSupabase(normalized, userIdOverride).catch(() => {});
     return normalized;
 }
-
-let lastRemoteSyncAt = 0;
-const REMOTE_SYNC_INTERVAL_MS = 60000;
 
 async function syncAutoreadFromSupabaseIfAvailable(sock = null, force = false) {
     if (sock?.slotMeta?.userId) {
