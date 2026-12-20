@@ -290,30 +290,60 @@ async function syncAutotypingFromSupabaseIfAvailable(sock = null, force = false)
         if (!res.ok) return localCfg;
         const rows = await res.json();
         const remoteControls = rows?.[0]?.bot_controls;
-        const remoteAt = remoteControls?.autotypingConfig;
-        if (remoteAt && typeof remoteAt === 'object') {
-            const normalizedRemote = normalizeAutotypingConfig({
-                ...remoteAt,
-                enabled: typeof remoteAt.enabled === 'boolean' ? remoteAt.enabled : Boolean(remoteControls?.autotyping),
-                mode: remoteAt.mode || remoteControls?.autotypingMode || 'all',
-                duration: remoteAt.duration ?? remoteControls?.autotypingDuration ?? DEFAULT_DURATION,
-                infinite: typeof remoteAt.infinite === 'boolean' ? remoteAt.infinite : Boolean(remoteControls?.autotypingInfinite),
-                unlockedGroups: typeof remoteAt.unlockedGroups === 'boolean'
-                    ? remoteAt.unlockedGroups
-                    : typeof remoteAt.openGroups === 'boolean'
-                        ? remoteAt.openGroups
-                        : remoteControls?.autotypingUnlockedGroups ?? remoteControls?.autotypingOpenGroups,
-                lockedGroups: typeof remoteAt.lockedGroups === 'boolean' ? remoteAt.lockedGroups : remoteControls?.autotypingLockedGroups,
-                includeMode: typeof remoteAt.includeMode === 'boolean' ? remoteAt.includeMode : Boolean(remoteControls?.autotypingIncludeMode),
-                numberList: Array.isArray(remoteAt.numberList) ? remoteAt.numberList : remoteControls?.autotypingNumberList || [],
-            });
-            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) writeConfigDiskOnly(normalizedRemote);
-            if (!normalizedRemote.enabled || !normalizedRemote.infinite) stopAllInfiniteTyping(true, sock || activeSockRef);
-            return normalizedRemote;
+        if (!remoteControls || typeof remoteControls !== 'object') {
+            return localCfg;
         }
+        const remoteAt =
+            remoteControls.autotypingConfig && typeof remoteControls.autotypingConfig === 'object'
+                ? remoteControls.autotypingConfig
+                : {};
+        const normalizedRemote = normalizeAutotypingConfig({
+            ...remoteAt,
+            enabled: typeof remoteControls.autotyping === 'boolean'
+                ? remoteControls.autotyping
+                : typeof remoteAt.enabled === 'boolean'
+                    ? remoteAt.enabled
+                    : localCfg.enabled,
+            mode: remoteControls.autotypingMode || remoteAt.mode || localCfg.mode || 'all',
+            duration: remoteControls.autotypingDuration ?? remoteAt.duration ?? localCfg.duration ?? DEFAULT_DURATION,
+            infinite: typeof remoteControls.autotypingInfinite === 'boolean'
+                ? remoteControls.autotypingInfinite
+                : typeof remoteAt.infinite === 'boolean'
+                    ? remoteAt.infinite
+                    : localCfg.infinite,
+            unlockedGroups: typeof remoteControls.autotypingUnlockedGroups === 'boolean'
+                ? remoteControls.autotypingUnlockedGroups
+                : typeof remoteControls.autotypingOpenGroups === 'boolean'
+                    ? remoteControls.autotypingOpenGroups
+                    : typeof remoteAt.unlockedGroups === 'boolean'
+                        ? remoteAt.unlockedGroups
+                        : remoteAt.openGroups,
+            lockedGroups: typeof remoteControls.autotypingLockedGroups === 'boolean'
+                ? remoteControls.autotypingLockedGroups
+                : remoteAt.lockedGroups,
+            includeMode: typeof remoteControls.autotypingIncludeMode === 'boolean'
+                ? remoteControls.autotypingIncludeMode
+                : typeof remoteAt.includeMode === 'boolean'
+                    ? remoteAt.includeMode
+                    : localCfg.includeMode,
+            numberList: Array.isArray(remoteControls.autotypingNumberList)
+                ? remoteControls.autotypingNumberList
+                : Array.isArray(remoteAt.numberList)
+                    ? remoteAt.numberList
+                    : localCfg.numberList,
+        });
+        if (force || JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
+            writeConfigDiskOnly(normalizedRemote);
+        }
+        if (!normalizedRemote.enabled || !normalizedRemote.infinite) stopAllInfiniteTyping(true, sock || activeSockRef);
+        return normalizedRemote;
     } catch (e) { console.error('autotyping sync error:', e.message); }
     if (!localCfg.enabled || !localCfg.infinite) stopAllInfiniteTyping(true, sock || activeSockRef);
     return localCfg;
+}
+
+async function syncAutotypingNow(sock = null) {
+    return syncAutotypingFromSupabaseIfAvailable(sock, true);
 }
 
 function applyRtlDirection(text, rtl = false) {
@@ -993,6 +1023,8 @@ module.exports = {
     readAutotypingConfig,
     isAutotypingEnabled,
     saveAutotypingConfig,
+    syncAutotypingFromSupabaseIfAvailable,
+    syncAutotypingNow,
     buildStyledMessage,
     formatStatusCard,
     formatNumberListCard,
