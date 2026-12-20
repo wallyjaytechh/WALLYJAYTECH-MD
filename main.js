@@ -226,6 +226,7 @@ const summariseCommand = require('./commands/summarise');
 const subscribeCommand = require('./commands/subscribe');
 const { setpremiumCommand, rmpremiumCommand, listpremiumCommand, checkplanCommand } = require('./commands/premium');
 const languageCommand = require('./commands/language');
+const lightweightStore = require('./lib/lightweight_store');
 
 const commandAliases = {
     code: ['code', 'código', 'codice', 'код', 'كود', '代码', '코드', 'コード', 'कोड', 'کوڈ', 'কোড', 'koodu', 'kóòdù', 'kode', 'kod', 'mã', 'குறியீடு'],
@@ -330,9 +331,8 @@ async function handleSingleMessage(sock, message, type, printLog) {
 
         if (!isGroup && message.key.remoteJid?.endsWith('@lid')) {
             try {
-                const store = require('./lib/lightweight_store');
                 const realJid = message.key.participant || message.participant || message.verifiedBizAcc || null;
-                if (realJid?.includes('@s.whatsapp.net')) { store.contacts[message.key.remoteJid] = { id: realJid }; }
+                if (realJid?.includes('@s.whatsapp.net')) { lightweightStore.contacts[message.key.remoteJid] = { id: realJid }; }
             } catch {}
         }
 
@@ -368,8 +368,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
             ''
         );
 
-        delete require.cache[require.resolve('./settings')];
-        const curSettings = require('./settings');
+        const curSettings = settings;
         const currentPrefix = curSettings.prefix || '.';
 
         let isCommand = false, commandWithoutPrefix = '';
@@ -660,7 +659,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
                 const mem = process.memoryUsage();
                 const memUsage = Math.round(mem.heapUsed / 1048576), totalMem = Math.round(mem.heapTotal / 1048576);
                 const updateStatus = require('./commands/checkupdate').getUpdateStatus();
-                const s = require('./settings');
+                const s = settings;
                 let commandCount = 150;
                 try { commandCount = new Set([...fs.readFileSync(__filename, 'utf8').matchAll(/case\s+userMessage\s*(===|\.startsWith\()\s*['"`]\.([^'"`]+)['"`]/g)].map((m) => m[2])).size; } catch {}
                 const botMode = readPublicFlag() ? 'Public' : 'Private';
