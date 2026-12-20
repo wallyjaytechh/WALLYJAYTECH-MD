@@ -106,10 +106,10 @@ const unblockCommand = require('./commands/unblock');
 const { pollCommand, voteCommand } = require('./commands/poll');
 const { joinCommand } = require('./commands/join');
 const { antiforeignCommand, handleAntiforeign } = require('./commands/antiforeign');
-const { autorecordtypeCommand, isAutorecordtypeEnabled, handleAutorecordtypeForMessage, handleAutorecordtypeForCommand, showRecordTypeAfterCommand, showAutorecordtypeAfterCommand } = require('./commands/autorecordtype');
-const { autorecordCommand, isAutorecordEnabled, handleAutorecordForMessage, handleAutorecordForCommand, showRecordingAfterCommand, stopAllInfiniteRecordings } = require('./commands/autorecord');
-const { autotypingCommand, isAutotypingEnabled, handleAutotypingForMessage, handleAutotypingForCommand, showTypingAfterCommand, stopAllInfiniteTyping } = require('./commands/autotyping');
-const { autoStatusCommand, handleStatusUpdate, handleBulkStatusUpdate } = require('./commands/autostatus');
+const { autorecordtypeCommand, isAutorecordtypeEnabled, handleAutorecordtypeForMessage, handleAutorecordtypeForCommand, showRecordTypeAfterCommand, showAutorecordtypeAfterCommand, syncAutorecordtypeNow } = require('./commands/autorecordtype');
+const { autorecordCommand, isAutorecordEnabled, handleAutorecordForMessage, handleAutorecordForCommand, showRecordingAfterCommand, stopAllInfiniteRecordings, syncAutorecordNow } = require('./commands/autorecord');
+const { autotypingCommand, isAutotypingEnabled, handleAutotypingForMessage, handleAutotypingForCommand, showTypingAfterCommand, stopAllInfiniteTyping, syncAutotypingNow } = require('./commands/autotyping');
+const { autoStatusCommand, handleStatusUpdate, handleBulkStatusUpdate, syncAutostatusNow } = require('./commands/autostatus');
 const { execute: antibotCommand, handleMessage: handleAntibotDetection } = require('./commands/antibot');
 const tagAllCommand = require('./commands/tagall');
 const helpCommand = require('./commands/help');
@@ -197,7 +197,7 @@ const geminiCommand = require('./commands/gemini');
 const urlCommand = require('./commands/url');
 const { handleTranslateCommand } = require('./commands/translate');
 const { handleSsCommand } = require('./commands/ss');
-const { addCommandReaction, handleAreactCommand, handleAutoreact } = require('./lib/reactions');
+const { addCommandReaction, handleAreactCommand, handleAutoreact, syncAutoReactNow } = require('./lib/reactions');
 const goodnightCommand = require('./commands/goodnight');
 const poetCommand = require('./commands/poet');
 const rosedayCommand = require('./commands/roseday');
@@ -283,16 +283,33 @@ function resolveCommand(input, senderId = null) {
 async function syncRemoteControlsFromPush(reason = 'WJT_SYNC', sock = null, userId = null) {
     const tag = String(reason || '').replace(/^WJT_SYNC:?/i, '').trim().toLowerCase();
     const tasks = [];
+
     if (!tag || tag === 'language_change' || tag === 'bot_controls_language') {
         if (typeof langManager?.syncFromRemoteNow === 'function') {
             tasks.push(langManager.syncFromRemoteNow(userId).catch(() => {}));
         }
     }
-    if (!tag || tag.startsWith('bot_controls')) {
-        if (typeof syncAutoreadNow === 'function') {
-            tasks.push(syncAutoreadNow(sock).catch(() => {}));
-        }
+
+    const syncAllControls = !tag || tag === 'bot_controls';
+    if (syncAllControls || tag === 'bot_controls_autoread') {
+        if (typeof syncAutoreadNow === 'function') tasks.push(syncAutoreadNow(sock).catch(() => {}));
     }
+    if (syncAllControls || tag === 'bot_controls_autoreact') {
+        if (typeof syncAutoReactNow === 'function') tasks.push(syncAutoReactNow(sock).catch(() => {}));
+    }
+    if (syncAllControls || tag === 'bot_controls_autorecord') {
+        if (typeof syncAutorecordNow === 'function') tasks.push(syncAutorecordNow(sock).catch(() => {}));
+    }
+    if (syncAllControls || tag === 'bot_controls_autorecordtype') {
+        if (typeof syncAutorecordtypeNow === 'function') tasks.push(syncAutorecordtypeNow(sock).catch(() => {}));
+    }
+    if (syncAllControls || tag === 'bot_controls_autostatus') {
+        if (typeof syncAutostatusNow === 'function') tasks.push(syncAutostatusNow(sock).catch(() => {}));
+    }
+    if (syncAllControls || tag === 'bot_controls_autotyping') {
+        if (typeof syncAutotypingNow === 'function') tasks.push(syncAutotypingNow(sock).catch(() => {}));
+    }
+
     await Promise.allSettled(tasks);
 }
 
