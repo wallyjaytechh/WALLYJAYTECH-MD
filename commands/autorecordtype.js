@@ -33,6 +33,7 @@ const DEFAULT_DURATION = 5;
 const SWITCH_INTERVAL_MS = 5000;
 const SHORT_FIVE_STEP_MS = 2500;
 const GROUP_LOCK_CACHE_TTL_MS = 30000;
+const REMOTE_SYNC_INTERVAL_MS = 600000;
 const RLM = '\u200F';
 
 const activeAlternatingSessions = new Map();
@@ -41,6 +42,7 @@ let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
 let lastCountPushAt = 0;
 let countPushTimer = null;
+let lastRemoteSyncAt = 0;
 
 const DEFAULT_CONFIG = {
     enabled: false,
@@ -285,9 +287,6 @@ function saveAutorecordtypeConfig(nextConfig, userIdOverride = null) {
     pushAutorecordtypeToSupabase(normalized, userIdOverride).catch(() => {});
     return normalized;
 }
-
-let lastRemoteSyncAt = 0;
-const REMOTE_SYNC_INTERVAL_MS = 60000;
 
 function extractRemoteSubConfig(controls = {}, prefix) {
     const cfgObj = controls[`${prefix}Config`] || {};
@@ -588,7 +587,6 @@ function stopAlternatingSession(chatId, force = false, sock = null) {
     activeAlternatingSessions.delete(chatId);
     infinitePresence.stopMode(chatId, 'recording', sock || activeSockRef);
     infinitePresence.stopMode(chatId, 'composing', sock || activeSockRef);
-    if (session) syncSessionCountToSupabase().catch(() => {});
     return Boolean(session);
 }
 
@@ -602,7 +600,6 @@ function stopAllAlternatingSessions(force = false, sock = null) {
     }
     infinitePresence.stopAllForMode('recording', sock || activeSockRef);
     infinitePresence.stopAllForMode('composing', sock || activeSockRef);
-    if (count > 0) syncSessionCountToSupabase().catch(() => {});
     return count;
 }
 
@@ -631,7 +628,6 @@ async function startAlternatingSession(sock, chatId, message = null) {
 
     const session = { chatId, targets, startTime: Date.now(), infinite: isInfinite, timerId: null };
     activeAlternatingSessions.set(chatId, session);
-    await syncSessionCountToSupabase(sock?.slotMeta?.userId || null).catch(() => {});
 
     for (const jid of targets) { try { await (sock || activeSockRef)?.presenceSubscribe?.(jid); } catch (e) {} }
     await delay(200);
@@ -744,7 +740,7 @@ async function shouldShowAutorecordtype(chatId, message, sock = null) {
 async function handleAutorecordtypeForMessage(sock, chatId, userMessage, message) {
     try {
         if (sock) activeSockRef = sock;
-        const cfg = await syncAutorecordtypeFromSupabaseIfAvailable(sock, true);
+        const cfg = await syncAutorecordtypeFromSupabaseIfAvailable(sock, false);
         if (!cfg.enabled) { stopAllAlternatingSessions(true, sock); return false; }
 
         const targetChatId = await resolveTargetChatJid(sock, chatId, message);
@@ -789,7 +785,6 @@ async function autorecordtypeCommand(sock, chatId, message, args = [], userArgs 
     const cmd = getAutorecordtypeText(langCode, 'cmdName');
     const onCmd = getAutorecordtypeText(langCode, 'cmdOn');
     const offCmd = getAutorecordtypeText(langCode, 'cmdOff');
-    const dmsCmd = getAutorecordtypeText(langCode, 'cmdDms');
     const allCmd = getAutorecordtypeText(langCode, 'cmdAll');
     const incCmd = getAutorecordtypeText(langCode, 'cmdInc');
     const excCmd = getAutorecordtypeText(langCode, 'cmdExc');
