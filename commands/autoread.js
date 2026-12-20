@@ -117,7 +117,7 @@ const DEFAULT_CONFIG = {
 
 let activeUserId = process.env.USER_ID || null;
 let lastRemoteSyncAt = 0;
-const REMOTE_SYNC_INTERVAL_MS = 600000; // 10 minutes
+const REMOTE_SYNC_INTERVAL_MS = 600000;
 
 function getSupabaseCredentials() {
     const url = (
@@ -403,34 +403,49 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null, force = false) {
         }
         const rows = await res.json();
         const remoteControls = rows?.[0]?.bot_controls;
-        const remoteAr = remoteControls?.autoreadConfig;
-        if (remoteAr && typeof remoteAr === 'object') {
-            const normalizedRemote = normalizeAutoreadConfig({
-                ...remoteAr,
-                enabled:
-                    typeof remoteAr.enabled === 'boolean'
-                        ? remoteAr.enabled
-                        : Boolean(remoteControls?.autoread),
-                style:
-                    remoteAr.style ||
-                    remoteControls?.autoreadStyle ||
-                    'viewed',
-                voiceNoteReadType:
-                    remoteAr.voiceNoteReadType ??
-                    remoteAr.voiceNoteMode ??
-                    remoteControls?.autoreadVoiceNoteMode ??
-                    'played',
-            });
-            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
-                writeConfigDiskOnly(normalizedRemote);
-            }
-            return normalizedRemote;
+        if (!remoteControls || typeof remoteControls !== 'object') {
+            return localCfg;
         }
+
+        const remoteAr =
+            remoteControls.autoreadConfig && typeof remoteControls.autoreadConfig === 'object'
+                ? remoteControls.autoreadConfig
+                : {};
+
+        const normalizedRemote = normalizeAutoreadConfig({
+            ...remoteAr,
+            enabled:
+                typeof remoteControls.autoread === 'boolean'
+                    ? remoteControls.autoread
+                    : typeof remoteAr.enabled === 'boolean'
+                        ? remoteAr.enabled
+                        : localCfg.enabled,
+            style:
+                remoteControls.autoreadStyle ||
+                remoteAr.style ||
+                localCfg.style ||
+                'viewed',
+            voiceNoteReadType:
+                remoteControls.autoreadVoiceNoteMode ??
+                remoteAr.voiceNoteReadType ??
+                remoteAr.voiceNoteMode ??
+                localCfg.voiceNoteReadType ??
+                'played',
+        });
+
+        if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
+            writeConfigDiskOnly(normalizedRemote);
+        }
+        return normalizedRemote;
     } catch (e) {
         console.error('autoread sync error:', e.message);
     }
 
     return localCfg;
+}
+
+async function syncAutoreadNow(sock = null) {
+    return syncAutoreadFromSupabaseIfAvailable(sock, true);
 }
 
 function applyRtlDirection(text, rtl = false) {
@@ -937,7 +952,7 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
     }
     const uid = await resolveTargetUserId(sock?.slotMeta?.userId || null);
     if (langManager && typeof langManager.syncFromSupabase === 'function') {
-        await langManager.syncFromSupabase(uid).catch(() => {});
+        await langManager.syncFromSupabase(uid, true).catch(() => {});
     }
     const langCode = resolveActiveLang(sock, message);
 
@@ -1647,6 +1662,8 @@ module.exports = {
     readAutoreadConfig,
     isAutoreadEnabled,
     saveAutoreadConfig,
+    syncAutoreadFromSupabaseIfAvailable,
+    syncAutoreadNow,
     buildStyledMessage,
     formatStatusCard,
     formatNumberListCard,
