@@ -42,7 +42,7 @@ const ffmpeg = require('fluent-ffmpeg');
 const { isSudo } = require('./lib/index');
 const isOwnerOrSudo = require('./lib/isOwner');
 const { sendOwnerOnlyNotice } = require('./lib/ownerAccessNotice');
-const { autoreadCommand, isAutoreadEnabled, handleAutoread } = require('./commands/autoread');
+const { autoreadCommand, isAutoreadEnabled, handleAutoread, syncAutoreadNow } = require('./commands/autoread');
 const { getAutoreadText } = require('./language/autoread_lang');
 const langManager = require('./language/manager');
 
@@ -280,6 +280,22 @@ function resolveCommand(input, senderId = null) {
     return cmd;
 }
 
+async function syncRemoteControlsFromPush(reason = 'WJT_SYNC', sock = null, userId = null) {
+    const tag = String(reason || '').replace(/^WJT_SYNC:?/i, '').trim().toLowerCase();
+    const tasks = [];
+    if (!tag || tag === 'language_change' || tag === 'bot_controls_language') {
+        if (typeof langManager?.syncFromRemoteNow === 'function') {
+            tasks.push(langManager.syncFromRemoteNow(userId).catch(() => {}));
+        }
+    }
+    if (!tag || tag.startsWith('bot_controls')) {
+        if (typeof syncAutoreadNow === 'function') {
+            tasks.push(syncAutoreadNow(sock).catch(() => {}));
+        }
+    }
+    await Promise.allSettled(tasks);
+}
+
 global.packname = settings.packname;
 global.author = settings.author;
 global.channelLink = 'https://whatsapp.com/channel/0029Vb64CFeHFxP6SQN1VY0I';
@@ -399,19 +415,6 @@ async function handleSingleMessage(sock, message, type, printLog) {
         const isAutorecordtypeAlias = isAutorecordtypeCommandForActiveLang(rawFirstToken, senderId);
         const isAutostatusAlias = isAutostatusCommandForActiveLang(rawFirstToken, senderId);
         const isAutoreactAlias = isAutoreactCommandForActiveLang(rawFirstToken, senderId);
-
-        const isForeignLocalizedAlias =
-            !isAutoreadAlias &&
-            !isAutotypingAlias &&
-            !isAutorecordAlias &&
-            !isAutorecordtypeAlias &&
-            !isAutostatusAlias &&
-            !isAutoreactAlias &&
-            Object.entries(commandAliases).some(([canonical, aliases]) =>
-                ['autoread', 'autotyping', 'autorecord', 'autorecordtype', 'autostatus', 'autoreact'].includes(canonical) &&
-                aliases.some((a) => normTok(a) === rawFirstToken)
-            );
-        if (isForeignLocalizedAlias) return;
 
         const resolvedCommand = isAutoreadAlias
             ? 'autoread'
@@ -891,4 +894,5 @@ module.exports = {
     handleMessages,
     handleGroupParticipantUpdate,
     handleStatus: (sock, status) => handleStatusUpdate(sock, status),
+    syncRemoteControlsFromPush,
 };
