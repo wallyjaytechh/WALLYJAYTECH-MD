@@ -287,30 +287,60 @@ async function syncAutorecordFromSupabaseIfAvailable(sock = null, force = false)
         if (!res.ok) return localCfg;
         const rows = await res.json();
         const remoteControls = rows?.[0]?.bot_controls;
-        const remoteAr = remoteControls?.autorecordConfig;
-        if (remoteAr && typeof remoteAr === 'object') {
-            const normalizedRemote = normalizeAutorecordConfig({
-                ...remoteAr,
-                enabled: typeof remoteAr.enabled === 'boolean' ? remoteAr.enabled : Boolean(remoteControls?.autorecord),
-                mode: remoteAr.mode || remoteControls?.autorecordMode || 'all',
-                duration: remoteAr.duration ?? remoteControls?.autorecordDuration ?? DEFAULT_DURATION,
-                infinite: typeof remoteAr.infinite === 'boolean' ? remoteAr.infinite : Boolean(remoteControls?.autorecordInfinite),
-                unlockedGroups: typeof remoteAr.unlockedGroups === 'boolean'
-                    ? remoteAr.unlockedGroups
-                    : typeof remoteAr.openGroups === 'boolean'
-                        ? remoteAr.openGroups
-                        : remoteControls?.autorecordUnlockedGroups ?? remoteControls?.autorecordOpenGroups,
-                lockedGroups: typeof remoteAr.lockedGroups === 'boolean' ? remoteAr.lockedGroups : remoteControls?.autorecordLockedGroups,
-                includeMode: typeof remoteAr.includeMode === 'boolean' ? remoteAr.includeMode : Boolean(remoteControls?.autorecordIncludeMode),
-                numberList: Array.isArray(remoteAr.numberList) ? remoteAr.numberList : remoteControls?.autorecordNumberList || [],
-            });
-            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) writeConfigDiskOnly(normalizedRemote);
-            if (!normalizedRemote.enabled || !normalizedRemote.infinite) stopAllInfiniteRecordings(true, sock || activeSockRef);
-            return normalizedRemote;
+        if (!remoteControls || typeof remoteControls !== 'object') {
+            return localCfg;
         }
+        const remoteAr =
+            remoteControls.autorecordConfig && typeof remoteControls.autorecordConfig === 'object'
+                ? remoteControls.autorecordConfig
+                : {};
+        const normalizedRemote = normalizeAutorecordConfig({
+            ...remoteAr,
+            enabled: typeof remoteControls.autorecord === 'boolean'
+                ? remoteControls.autorecord
+                : typeof remoteAr.enabled === 'boolean'
+                    ? remoteAr.enabled
+                    : localCfg.enabled,
+            mode: remoteControls.autorecordMode || remoteAr.mode || localCfg.mode || 'all',
+            duration: remoteControls.autorecordDuration ?? remoteAr.duration ?? localCfg.duration ?? DEFAULT_DURATION,
+            infinite: typeof remoteControls.autorecordInfinite === 'boolean'
+                ? remoteControls.autorecordInfinite
+                : typeof remoteAr.infinite === 'boolean'
+                    ? remoteAr.infinite
+                    : localCfg.infinite,
+            unlockedGroups: typeof remoteControls.autorecordUnlockedGroups === 'boolean'
+                ? remoteControls.autorecordUnlockedGroups
+                : typeof remoteControls.autorecordOpenGroups === 'boolean'
+                    ? remoteControls.autorecordOpenGroups
+                    : typeof remoteAr.unlockedGroups === 'boolean'
+                        ? remoteAr.unlockedGroups
+                        : remoteAr.openGroups,
+            lockedGroups: typeof remoteControls.autorecordLockedGroups === 'boolean'
+                ? remoteControls.autorecordLockedGroups
+                : remoteAr.lockedGroups,
+            includeMode: typeof remoteControls.autorecordIncludeMode === 'boolean'
+                ? remoteControls.autorecordIncludeMode
+                : typeof remoteAr.includeMode === 'boolean'
+                    ? remoteAr.includeMode
+                    : localCfg.includeMode,
+            numberList: Array.isArray(remoteControls.autorecordNumberList)
+                ? remoteControls.autorecordNumberList
+                : Array.isArray(remoteAr.numberList)
+                    ? remoteAr.numberList
+                    : localCfg.numberList,
+        });
+        if (force || JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
+            writeConfigDiskOnly(normalizedRemote);
+        }
+        if (!normalizedRemote.enabled || !normalizedRemote.infinite) stopAllInfiniteRecordings(true, sock || activeSockRef);
+        return normalizedRemote;
     } catch (e) { console.error('autorecord sync error:', e.message); }
     if (!localCfg.enabled || !localCfg.infinite) stopAllInfiniteRecordings(true, sock || activeSockRef);
     return localCfg;
+}
+
+async function syncAutorecordNow(sock = null) {
+    return syncAutorecordFromSupabaseIfAvailable(sock, true);
 }
 
 function applyRtlDirection(text, rtl = false) {
@@ -990,6 +1020,8 @@ module.exports = {
     readAutorecordConfig,
     isAutorecordEnabled,
     saveAutorecordConfig,
+    syncAutorecordFromSupabaseIfAvailable,
+    syncAutorecordNow,
     buildStyledMessage,
     formatStatusCard,
     formatNumberListCard,
