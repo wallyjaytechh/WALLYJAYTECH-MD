@@ -27,13 +27,14 @@ class LanguageManager {
         this.ownerNumber = String(settings.ownerNumber || '2348144317152').replace(/\D/g, '');
         this.resolvedUserId = process.env.USER_ID || null;
         this.lastSyncAt = 0;
-        this.syncIntervalMs = 120000; // 2 minutes instead of 4 seconds
+        this.syncIntervalMs = 120000;
         this.ensureFiles();
         this.syncFromSupabase(null, true).catch(() => {});
 
-        setInterval(() => {
+        const timer = setInterval(() => {
             this.syncFromSupabase(null, false).catch(() => {});
         }, this.syncIntervalMs);
+        if (typeof timer.unref === 'function') timer.unref();
     }
 
     ensureFiles() {
@@ -191,7 +192,7 @@ class LanguageManager {
             if (remoteLang && typeof remoteLang === 'string') {
                 const cleanCode = remoteLang.toLowerCase().trim();
                 const currentLocal = this.readLastSelectedFile();
-                if (cleanCode !== currentLocal) {
+                if (cleanCode !== currentLocal || force) {
                     this.writeLocalLanguage(this.ownerNumber || userId, cleanCode, true);
                 }
                 return cleanCode;
@@ -200,6 +201,10 @@ class LanguageManager {
             console.error('LanguageManager syncFromSupabase error:', e.message);
         }
         return null;
+    }
+
+    async syncFromRemoteNow(userIdOverride = null) {
+        return this.syncFromSupabase(userIdOverride, true);
     }
 
     async pushToSupabase(langCode, userIdOverride = null) {
@@ -226,6 +231,10 @@ class LanguageManager {
                 rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
                     ? rows[0].bot_controls
                     : {};
+
+            if (String(existingControls.language || '').toLowerCase().trim() === langCode) {
+                return;
+            }
 
             const patchRes = await fetch(
                 `${url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`,
@@ -254,25 +263,17 @@ class LanguageManager {
 
     getLastSelectedLanguage(userId = null) {
         try {
-            const lastLang = this.readLastSelectedFile();
-            if (lastLang) return lastLang;
-
             const digits = String(userId || '').replace(/\D/g, '');
             if (userId && fs.existsSync(this.userLangFile)) {
                 const userMap = JSON.parse(fs.readFileSync(this.userLangFile, 'utf8'));
-                if (userMap[userId]) return userMap[userId];
-                if (digits && userMap[digits]) return userMap[digits];
+                if (userMap[userId]) return String(userMap[userId]).toLowerCase().trim();
+                if (digits && userMap[digits]) return String(userMap[digits]).toLowerCase().trim();
             }
+
+            const lastLang = this.readLastSelectedFile();
+            if (lastLang) return lastLang;
 
             const ownerLang = this.readOwnerLangFile();
-            if (ownerLang && ownerLang !== 'en') return ownerLang;
-
-            if (fs.existsSync(this.userLangFile)) {
-                const userMap = JSON.parse(fs.readFileSync(this.userLangFile, 'utf8'));
-                const values = Object.values(userMap || {});
-                if (values.length > 0) return values[values.length - 1];
-            }
-
             if (ownerLang) return ownerLang;
         } catch (e) {}
         return this.defaultLanguage;
