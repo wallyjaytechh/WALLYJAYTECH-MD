@@ -39,6 +39,8 @@ const activeAlternatingSessions = new Map();
 const groupLockCache = new Map();
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
+let lastCountPushAt = 0;
+let countPushTimer = null;
 
 const DEFAULT_CONFIG = {
     enabled: false,
@@ -247,11 +249,22 @@ async function pushAutorecordtypeToSupabase(normalized, userIdOverride = null) {
             headers: { 'Content-Type': 'application/json', apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
             body: JSON.stringify({ bot_controls: nextControls }),
         });
+        lastCountPushAt = Date.now();
     } catch (e) { console.error('autorecordtype push error:', e.message); }
 }
 
-async function syncSessionCountToSupabase(userIdOverride = null) {
-    await pushAutorecordtypeToSupabase(readAutorecordtypeConfig(), userIdOverride);
+function syncSessionCountToSupabase(userIdOverride = null) {
+    const elapsed = Date.now() - lastCountPushAt;
+    if (elapsed >= 30000) {
+        return pushAutorecordtypeToSupabase(readAutorecordtypeConfig(), userIdOverride);
+    }
+    if (!countPushTimer) {
+        countPushTimer = setTimeout(() => {
+            countPushTimer = null;
+            pushAutorecordtypeToSupabase(readAutorecordtypeConfig(), userIdOverride).catch(() => {});
+        }, 30000 - elapsed);
+    }
+    return Promise.resolve();
 }
 
 function saveAutorecordtypeConfig(nextConfig, userIdOverride = null) {
@@ -274,7 +287,7 @@ function saveAutorecordtypeConfig(nextConfig, userIdOverride = null) {
 }
 
 let lastRemoteSyncAt = 0;
-const REMOTE_SYNC_INTERVAL_MS = 3000;
+const REMOTE_SYNC_INTERVAL_MS = 60000;
 
 function extractRemoteSubConfig(controls = {}, prefix) {
     const cfgObj = controls[`${prefix}Config`] || {};
