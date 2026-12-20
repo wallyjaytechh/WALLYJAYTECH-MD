@@ -27,12 +27,12 @@ class LanguageManager {
         this.ownerNumber = String(settings.ownerNumber || '2348144317152').replace(/\D/g, '');
         this.resolvedUserId = process.env.USER_ID || null;
         this.lastSyncAt = 0;
-        this.syncIntervalMs = 4000;
+        this.syncIntervalMs = 120000; // 2 minutes instead of 4 seconds
         this.ensureFiles();
         this.syncFromSupabase(null, true).catch(() => {});
 
         setInterval(() => {
-            this.syncFromSupabase(null, true).catch(() => {});
+            this.syncFromSupabase(null, false).catch(() => {});
         }, this.syncIntervalMs);
     }
 
@@ -163,7 +163,7 @@ class LanguageManager {
 
     async syncFromSupabase(userIdOverride = null, force = false) {
         const now = Date.now();
-        if (!force && now - this.lastSyncAt < 2000) {
+        if (!force && now - this.lastSyncAt < 30000) {
             return this.readLastSelectedFile() || this.readOwnerLangFile() || null;
         }
         this.lastSyncAt = now;
