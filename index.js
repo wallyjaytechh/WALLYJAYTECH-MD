@@ -26,7 +26,7 @@ const c = {
 };
 
 const CUSTOM_PAIR_CODE = 'WALLYBOT';
-const SLOT_SYNC_INTERVAL_MS = 600000; // 10-minute safety fallback; push sync handles instant updates
+const SLOT_SYNC_INTERVAL_MS = 600000;
 const BAN_CACHE_MS = 60000;
 const PUSH_SYNC_DEBOUNCE_MS = 500;
 
@@ -51,7 +51,13 @@ global.File = class File {};
 require('./settings');
 require('dotenv').config();
 const { Boom } = require('@hapi/boom');
-const { handleMessages, handleGroupParticipantUpdate } = require('./main');
+const mainMod = require('./main');
+const { handleMessages, handleGroupParticipantUpdate } = mainMod;
+
+let langManager = null;
+try {
+  langManager = require('./language/manager');
+} catch (e) {}
 
 const { getCurrentStyle } = require('./commands/menustyle');
 const { getCurrentFont, applyFont } = require('./commands/menufont');
@@ -1242,6 +1248,8 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
   }
 
   return {
+    userId,
+    getSocket: () => currentSock,
     start: startSocket,
     stop: async ({ markOffline = true } = {}) => {
       shouldMarkOfflineOnClose = markOffline;
@@ -1465,12 +1473,22 @@ async function syncBotSlots() {
 }
 
 function schedulePushSync(reason = 'WJT_SYNC') {
-  banStatusCache.expiresAt = 0; // force fresh ban/status check on push
+  banStatusCache.expiresAt = 0;
   if (pushSyncTimer) clearTimeout(pushSyncTimer);
   pushSyncTimer = setTimeout(() => {
     pushSyncTimer = null;
-    log(c.cyan + `⚡ Push signal received (${reason}) — syncing slots...` + c.reset);
+    log(c.cyan + `⚡ Push signal received (${reason}) — syncing...` + c.reset);
     syncBotSlots().catch((e) => log(c.red + 'Push sync error: ' + e.message + c.reset));
+
+    const firstEntry = Array.from(activeRunners.values())[0];
+    const primaryUserId = firstEntry?.runner?.userId || process.env.USER_ID || null;
+    const primarySock = firstEntry?.runner?.getSocket?.() || null;
+
+    if (typeof mainMod.syncRemoteControlsFromPush === 'function') {
+      mainMod.syncRemoteControlsFromPush(reason, primarySock, primaryUserId).catch(() => {});
+    } else if (langManager && typeof langManager.syncFromRemoteNow === 'function') {
+      langManager.syncFromRemoteNow(primaryUserId).catch(() => {});
+    }
   }, PUSH_SYNC_DEBOUNCE_MS);
   if (typeof pushSyncTimer.unref === 'function') pushSyncTimer.unref();
 }
