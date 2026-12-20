@@ -35,6 +35,8 @@ const activeInfiniteRecordSessions = new Map();
 const groupLockCache = new Map();
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
+let lastCountPushAt = 0;
+let countPushTimer = null;
 
 const DEFAULT_CONFIG = {
     enabled: false,
@@ -238,11 +240,22 @@ async function pushAutorecordToSupabase(normalized, userIdOverride = null, disar
             headers: { 'Content-Type': 'application/json', apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
             body: JSON.stringify({ bot_controls: nextControls }),
         });
+        lastCountPushAt = Date.now();
     } catch (e) { console.error('autorecord push error:', e.message); }
 }
 
-async function syncSessionCountToSupabase(userIdOverride = null) {
-    await pushAutorecordToSupabase(readAutorecordConfig(), userIdOverride, false);
+function syncSessionCountToSupabase(userIdOverride = null) {
+    const elapsed = Date.now() - lastCountPushAt;
+    if (elapsed >= 30000) {
+        return pushAutorecordToSupabase(readAutorecordConfig(), userIdOverride, false);
+    }
+    if (!countPushTimer) {
+        countPushTimer = setTimeout(() => {
+            countPushTimer = null;
+            pushAutorecordToSupabase(readAutorecordConfig(), userIdOverride, false).catch(() => {});
+        }, 30000 - elapsed);
+    }
+    return Promise.resolve();
 }
 
 function writeConfigDiskOnly(normalized) {
@@ -263,7 +276,7 @@ function saveAutorecordConfig(nextConfig, userIdOverride = null) {
 }
 
 let lastRemoteSyncAt = 0;
-const REMOTE_SYNC_INTERVAL_MS = 3000;
+const REMOTE_SYNC_INTERVAL_MS = 60000;
 
 async function syncAutorecordFromSupabaseIfAvailable(sock = null, force = false) {
     if (sock) activeSockRef = sock;
@@ -800,7 +813,7 @@ async function autorecordCommand(sock, chatId, message, args = [], userArgs = []
     if (['lockedgroups', 'locked'].includes(first)) {
         const nextLocked = second === 'off' ? false : second === 'on' ? true : !current.lockedGroups;
         const nextGroups = Boolean(current.unlockedGroups || nextLocked);
-        const updated = saveAutorecordtypeConfig({
+        const updated = saveAutorecordConfig({
             ...current,
             allChats: false,
             groups: nextGroups,
