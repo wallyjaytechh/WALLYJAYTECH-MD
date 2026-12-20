@@ -26,6 +26,8 @@ const c = {
 };
 
 const CUSTOM_PAIR_CODE = 'WALLYBOT';
+const SLOT_SYNC_INTERVAL_MS = 120000; // 2 minutes (was 6000ms)
+const BAN_CACHE_MS = 60000;
 
 const fs = require('fs');
 const path = require('path');
@@ -84,11 +86,12 @@ const store = require('./lib/lightweight_store');
 store.readFromFile();
 const settings = require('./settings');
 
-setInterval(() => {
+const storeTimer = setInterval(() => {
   try {
     store.writeToFile();
   } catch (e) {}
 }, settings.storeWriteInterval || 10000);
+if (typeof storeTimer.unref === 'function') storeTimer.unref();
 
 function getServerId() {
   if (process.env.SERVER_ID) return process.env.SERVER_ID;
@@ -269,12 +272,13 @@ function getBotMode() {
   }
 }
 
-setInterval(() => {
+const gcTimer = setInterval(() => {
   const memMB = process.memoryUsage().rss / 1024 / 1024;
   if (memMB > 500 && global.gc) {
     global.gc();
   }
 }, 60 * 1000);
+if (typeof gcTimer.unref === 'function') gcTimer.unref();
 
 let owner = JSON.parse(fs.readFileSync('./data/owner.json'));
 global.botname = 'WALLYJAYTECH-MD';
@@ -435,6 +439,19 @@ async function fetchUserBanStatus(userId) {
   }
 }
 
+let banStatusCache = { status: 'active', userId: null, expiresAt: 0 };
+
+async function fetchUserBanStatusCached(userId) {
+  if (!userId) return 'active';
+  const now = Date.now();
+  if (banStatusCache.userId === userId && now < banStatusCache.expiresAt) {
+    return banStatusCache.status;
+  }
+  const status = await fetchUserBanStatus(userId);
+  banStatusCache = { status, userId, expiresAt: now + BAN_CACHE_MS };
+  return status;
+}
+
 const activeRunners = new Map();
 let isSyncing = false;
 let isInitialBoot = true;
@@ -474,7 +491,7 @@ async function sendCodeToSupabase(code, method, userId, tier, slotNumber) {
         c.green + `✅ ${method} code saved (attempt ${attempt})` + c.reset,
         tier
       );
-      const banStatus = await fetchUserBanStatus(userId);
+      const banStatus = await fetchUserBanStatusCached(userId);
       if (banStatus === 'banned' || banStatus === 'permanently_banned') {
         const key = `${String(tier || 'free').toLowerCase()}:${Number(slotNumber)}`;
         const runnerEntry = activeRunners.get(key);
@@ -995,6 +1012,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 fs.cpSync(sessionDir, backupDir, { recursive: true });
               } catch (e) {}
             }, 60 * 60 * 1000);
+            if (typeof backupTimer.unref === 'function') backupTimer.unref();
           }
 
           try {
@@ -1272,7 +1290,7 @@ async function syncBotSlots() {
     if (!Array.isArray(rows) || rows.length === 0) return;
 
     const ownerUserId = rows[0]?.user_id || process.env.USER_ID;
-    const accountStatus = await fetchUserBanStatus(ownerUserId);
+    const accountStatus = await fetchUserBanStatusCached(ownerUserId);
     if (accountStatus === 'banned' || accountStatus === 'permanently_banned') {
       isInitialBoot = false;
       for (const slot of rows) {
@@ -1441,12 +1459,18 @@ syncBotSlots().catch((error) => {
   log(c.red + 'Fatal error: ' + error.message + c.reset);
   process.exit(1);
 });
-setInterval(syncBotSlots, 6000);
+const slotSyncTimer = setInterval(() => {
+  syncBotSlots().catch((e) => log(c.red + 'Sync error: ' + e.message + c.reset));
+}, SLOT_SYNC_INTERVAL_MS);
+if (typeof slotSyncTimer.unref === 'function') slotSyncTimer.unref();
 
 let isShuttingDown = false;
 async function handleShutdownSignal() {
   if (isShuttingDown) return;
   isShuttingDown = true;
+  clearInterval(slotSyncTimer);
+  clearInterval(storeTimer);
+  clearInterval(gcTimer);
   for (const [, entry] of activeRunners.entries()) {
     await entry.runner.stop({ markOffline: true });
   }
