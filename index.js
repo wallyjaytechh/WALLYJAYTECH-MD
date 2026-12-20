@@ -26,8 +26,9 @@ const c = {
 };
 
 const CUSTOM_PAIR_CODE = 'WALLYBOT';
-const SLOT_SYNC_INTERVAL_MS = 120000; // 2 minutes (was 6000ms)
+const SLOT_SYNC_INTERVAL_MS = 600000; // 10-minute safety fallback; push sync handles instant updates
 const BAN_CACHE_MS = 60000;
+const PUSH_SYNC_DEBOUNCE_MS = 500;
 
 const fs = require('fs');
 const path = require('path');
@@ -454,7 +455,9 @@ async function fetchUserBanStatusCached(userId) {
 
 const activeRunners = new Map();
 let isSyncing = false;
+let pendingSyncAfterCurrent = false;
 let isInitialBoot = true;
+let pushSyncTimer = null;
 
 async function sendCodeToSupabase(code, method, userId, tier, slotNumber) {
   if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
@@ -1282,7 +1285,10 @@ async function fetchServerSlotsFromSupabase() {
 }
 
 async function syncBotSlots() {
-  if (isSyncing) return;
+  if (isSyncing) {
+    pendingSyncAfterCurrent = true;
+    return;
+  }
   if (global.__wjtBusy === 'update') return;
   isSyncing = true;
   try {
@@ -1451,7 +1457,39 @@ async function syncBotSlots() {
     }
   } finally {
     isSyncing = false;
+    if (pendingSyncAfterCurrent) {
+      pendingSyncAfterCurrent = false;
+      syncBotSlots().catch((e) => log(c.red + 'Queued push sync error: ' + e.message + c.reset));
+    }
   }
+}
+
+function schedulePushSync(reason = 'WJT_SYNC') {
+  banStatusCache.expiresAt = 0; // force fresh ban/status check on push
+  if (pushSyncTimer) clearTimeout(pushSyncTimer);
+  pushSyncTimer = setTimeout(() => {
+    pushSyncTimer = null;
+    log(c.cyan + `⚡ Push signal received (${reason}) — syncing slots...` + c.reset);
+    syncBotSlots().catch((e) => log(c.red + 'Push sync error: ' + e.message + c.reset));
+  }, PUSH_SYNC_DEBOUNCE_MS);
+  if (typeof pushSyncTimer.unref === 'function') pushSyncTimer.unref();
+}
+
+let stdinBuffer = '';
+if (process.stdin && typeof process.stdin.on === 'function') {
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => {
+    stdinBuffer += String(chunk || '');
+    const lines = stdinBuffer.split(/\r?\n/);
+    stdinBuffer = lines.pop() || '';
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line === 'WJT_SYNC' || line.startsWith('WJT_SYNC:')) {
+        schedulePushSync(line);
+      }
+    }
+  });
 }
 
 log(c.cyan + 'Starting WALLYJAYTECH-MD Bot Manager...' + c.reset);
@@ -1468,6 +1506,7 @@ let isShuttingDown = false;
 async function handleShutdownSignal() {
   if (isShuttingDown) return;
   isShuttingDown = true;
+  if (pushSyncTimer) clearTimeout(pushSyncTimer);
   clearInterval(slotSyncTimer);
   clearInterval(storeTimer);
   clearInterval(gcTimer);
