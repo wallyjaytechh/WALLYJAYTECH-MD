@@ -366,7 +366,7 @@ function saveAutoreadConfig(nextConfig, userIdOverride = null) {
 }
 
 let lastRemoteSyncAt = 0;
-const REMOTE_SYNC_INTERVAL_MS = 5000;
+const REMOTE_SYNC_INTERVAL_MS = 60000;
 
 async function syncAutoreadFromSupabaseIfAvailable(sock = null, force = false) {
     if (sock?.slotMeta?.userId) {
