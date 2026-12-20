@@ -61,6 +61,9 @@ let lastPollinationsQuestionTs = 0;
 
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
+let lastRemoteSyncAt = 0;
+const REMOTE_SYNC_INTERVAL_MS = 600000; // 10 minutes
+let bgSyncTimer = null;
 
 const DEFAULT_CONFIG = {
     enabled: false,
@@ -312,13 +315,10 @@ function writeConfigDiskOnly(normalized) {
 function saveAutostatusConfig(nextConfig, userIdOverride = null) {
     const normalized = normalizeAutostatusConfig(nextConfig);
     writeConfigDiskOnly(normalized);
+    lastRemoteSyncAt = Date.now();
     pushAutostatusToSupabase(normalized, userIdOverride).catch(() => {});
     return normalized;
 }
-
-let lastRemoteSyncAt = 0;
-const REMOTE_SYNC_INTERVAL_MS = 60000;
-let bgSyncTimer = null;
 
 async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false) {
     if (sock) activeSockRef = sock;
@@ -406,7 +406,8 @@ function ensureBackgroundSync(sock) {
         if (activeSockRef) {
             syncAutostatusFromSupabaseIfAvailable(activeSockRef, false).catch(() => {});
         }
-    }, 60000);
+    }, REMOTE_SYNC_INTERVAL_MS);
+    if (typeof bgSyncTimer.unref === 'function') bgSyncTimer.unref();
 }
 
 function applyRtlDirection(text, rtl = false) {
