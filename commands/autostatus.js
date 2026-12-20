@@ -317,7 +317,7 @@ function saveAutostatusConfig(nextConfig, userIdOverride = null) {
 }
 
 let lastRemoteSyncAt = 0;
-const REMOTE_SYNC_INTERVAL_MS = 2000;
+const REMOTE_SYNC_INTERVAL_MS = 60000;
 let bgSyncTimer = null;
 
 async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false) {
@@ -393,9 +393,6 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
             if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
                 writeConfigDiskOnly(normalizedRemote);
             }
-            if (JSON.stringify(remoteAs) !== JSON.stringify(normalizedRemote)) {
-                pushAutostatusToSupabase(normalizedRemote, userId).catch(() => {});
-            }
             return normalizedRemote;
         }
     } catch (e) { process.stderr.write(`autostatus sync error: ${e.message}\n`); }
@@ -407,9 +404,9 @@ function ensureBackgroundSync(sock) {
     if (bgSyncTimer) return;
     bgSyncTimer = setInterval(() => {
         if (activeSockRef) {
-            syncAutostatusFromSupabaseIfAvailable(activeSockRef, true).catch(() => {});
+            syncAutostatusFromSupabaseIfAvailable(activeSockRef, false).catch(() => {});
         }
-    }, 2000);
+    }, 60000);
 }
 
 function applyRtlDirection(text, rtl = false) {
