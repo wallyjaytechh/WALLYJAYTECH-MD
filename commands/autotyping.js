@@ -35,6 +35,8 @@ const activeInfiniteTypingSessions = new Map();
 const groupLockCache = new Map();
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
+let lastCountPushAt = 0;
+let countPushTimer = null;
 
 const DEFAULT_CONFIG = {
     enabled: false,
@@ -241,11 +243,22 @@ async function pushAutotypingToSupabase(normalized, userIdOverride = null, disar
             headers: { 'Content-Type': 'application/json', apikey: supabaseKey, Authorization: `Bearer ${supabaseKey}` },
             body: JSON.stringify({ bot_controls: nextControls }),
         });
+        lastCountPushAt = Date.now();
     } catch (e) { console.error('autotyping push error:', e.message); }
 }
 
-async function syncSessionCountToSupabase(userIdOverride = null) {
-    await pushAutotypingToSupabase(readAutotypingConfig(), userIdOverride, false);
+function syncSessionCountToSupabase(userIdOverride = null) {
+    const elapsed = Date.now() - lastCountPushAt;
+    if (elapsed >= 30000) {
+        return pushAutotypingToSupabase(readAutotypingConfig(), userIdOverride, false);
+    }
+    if (!countPushTimer) {
+        countPushTimer = setTimeout(() => {
+            countPushTimer = null;
+            pushAutotypingToSupabase(readAutotypingConfig(), userIdOverride, false).catch(() => {});
+        }, 30000 - elapsed);
+    }
+    return Promise.resolve();
 }
 
 function writeConfigDiskOnly(normalized) {
@@ -266,7 +279,7 @@ function saveAutotypingConfig(nextConfig, userIdOverride = null) {
 }
 
 let lastRemoteSyncAt = 0;
-const REMOTE_SYNC_INTERVAL_MS = 3000;
+const REMOTE_SYNC_INTERVAL_MS = 60000;
 
 async function syncAutotypingFromSupabaseIfAvailable(sock = null, force = false) {
     if (sock) activeSockRef = sock;
