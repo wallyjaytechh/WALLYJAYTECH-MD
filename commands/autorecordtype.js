@@ -289,21 +289,39 @@ function saveAutorecordtypeConfig(nextConfig, userIdOverride = null) {
 }
 
 function extractRemoteSubConfig(controls = {}, prefix) {
-    const cfgObj = controls[`${prefix}Config`] || {};
+    const cfgObj = controls[`${prefix}Config`] && typeof controls[`${prefix}Config`] === 'object'
+        ? controls[`${prefix}Config`]
+        : {};
     return normalizeAutorecordtypeConfig({
         ...cfgObj,
-        enabled: typeof cfgObj.enabled === 'boolean' ? cfgObj.enabled : Boolean(controls[prefix]),
-        mode: cfgObj.mode || controls[`${prefix}Mode`] || 'all',
-        duration: cfgObj.duration ?? controls[`${prefix}Duration`] ?? DEFAULT_DURATION,
-        infinite: typeof cfgObj.infinite === 'boolean' ? cfgObj.infinite : Boolean(controls[`${prefix}Infinite`]),
-        unlockedGroups: typeof cfgObj.unlockedGroups === 'boolean'
-            ? cfgObj.unlockedGroups
-            : typeof cfgObj.openGroups === 'boolean'
-                ? cfgObj.openGroups
-                : controls[`${prefix}UnlockedGroups`] ?? controls[`${prefix}OpenGroups`],
-        lockedGroups: typeof cfgObj.lockedGroups === 'boolean' ? cfgObj.lockedGroups : controls[`${prefix}LockedGroups`],
-        includeMode: typeof cfgObj.includeMode === 'boolean' ? cfgObj.includeMode : Boolean(controls[`${prefix}IncludeMode`]),
-        numberList: Array.isArray(cfgObj.numberList) ? cfgObj.numberList : controls[`${prefix}NumberList`] || [],
+        enabled: typeof controls[prefix] === 'boolean'
+            ? controls[prefix]
+            : typeof cfgObj.enabled === 'boolean'
+                ? cfgObj.enabled
+                : DEFAULT_CONFIG.enabled,
+        mode: controls[`${prefix}Mode`] || cfgObj.mode || 'all',
+        duration: controls[`${prefix}Duration`] ?? cfgObj.duration ?? DEFAULT_DURATION,
+        infinite: typeof controls[`${prefix}Infinite`] === 'boolean'
+            ? controls[`${prefix}Infinite`]
+            : Boolean(cfgObj.infinite),
+        unlockedGroups: typeof controls[`${prefix}UnlockedGroups`] === 'boolean'
+            ? controls[`${prefix}UnlockedGroups`]
+            : typeof controls[`${prefix}OpenGroups`] === 'boolean'
+                ? controls[`${prefix}OpenGroups`]
+                : typeof cfgObj.unlockedGroups === 'boolean'
+                    ? cfgObj.unlockedGroups
+                    : cfgObj.openGroups,
+        lockedGroups: typeof controls[`${prefix}LockedGroups`] === 'boolean'
+            ? controls[`${prefix}LockedGroups`]
+            : cfgObj.lockedGroups,
+        includeMode: typeof controls[`${prefix}IncludeMode`] === 'boolean'
+            ? controls[`${prefix}IncludeMode`]
+            : Boolean(cfgObj.includeMode),
+        numberList: Array.isArray(controls[`${prefix}NumberList`])
+            ? controls[`${prefix}NumberList`]
+            : Array.isArray(cfgObj.numberList)
+                ? cfgObj.numberList
+                : [],
     });
 }
 
@@ -332,7 +350,7 @@ async function syncAutorecordtypeFromSupabaseIfAvailable(sock = null, force = fa
         const remoteControls = rows?.[0]?.bot_controls;
         if (remoteControls && typeof remoteControls === 'object') {
             const normalizedRemote = extractRemoteSubConfig(remoteControls, 'autorecordtype');
-            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
+            if (force || JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
                 writeJsonFileDiskOnly(CONFIG_PATH, normalizedRemote);
             }
             if (!normalizedRemote.enabled) stopAllAlternatingSessions(true, sock || activeSockRef);
@@ -341,6 +359,10 @@ async function syncAutorecordtypeFromSupabaseIfAvailable(sock = null, force = fa
     } catch (e) { console.error('autorecordtype sync error:', e.message); }
     if (!localCfg.enabled) stopAllAlternatingSessions(true, sock || activeSockRef);
     return localCfg;
+}
+
+async function syncAutorecordtypeNow(sock = null) {
+    return syncAutorecordtypeFromSupabaseIfAvailable(sock, true);
 }
 
 function applyRtlDirection(text, rtl = false) {
@@ -1059,6 +1081,7 @@ module.exports = {
     isAutorecordtypeEnabled,
     saveAutorecordtypeConfig,
     syncAutorecordtypeFromSupabaseIfAvailable,
+    syncAutorecordtypeNow,
     buildStyledMessage,
     formatStatusCard,
     formatNumberListCard,
