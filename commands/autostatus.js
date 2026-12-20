@@ -339,64 +339,86 @@ async function syncAutostatusFromSupabaseIfAvailable(sock = null, force = false)
         if (!res.ok) return localCfg;
         const rows = await res.json();
         const remoteControls = rows?.[0]?.bot_controls;
-        const remoteAs = remoteControls?.autostatusConfig;
-        if (remoteAs && typeof remoteAs === 'object') {
-            const resolvedIncludeMode =
-                typeof remoteControls?.autostatusIncludeMode === 'boolean'
-                    ? remoteControls.autostatusIncludeMode
-                    : typeof remoteAs.includeMode === 'boolean'
-                      ? remoteAs.includeMode
-                      : remoteAs.filterType === 'include';
+        if (!remoteControls || typeof remoteControls !== 'object') return localCfg;
 
-            const normalizedRemote = normalizeAutostatusConfig({
-                ...remoteAs,
-                enabled: typeof remoteAs.enabled === 'boolean' ? remoteAs.enabled : Boolean(remoteControls?.autostatus),
-                likeOn: typeof remoteAs.likeOn === 'boolean' ? remoteAs.likeOn : Boolean(remoteControls?.autostatusLikeOn),
-                stickerReactionOn:
-                    typeof remoteControls?.autostatusStickerReactionOn === 'boolean'
-                        ? remoteControls.autostatusStickerReactionOn
-                        : Boolean(remoteAs.stickerReactionOn),
-                questionResponseOn:
-                    typeof remoteControls?.autostatusQuestionResponseOn === 'boolean'
-                        ? remoteControls.autostatusQuestionResponseOn
-                        : Boolean(remoteAs.questionResponseOn),
-                responseEmojiOn:
-                    typeof remoteControls?.autostatusResponseEmojiOn === 'boolean'
-                        ? remoteControls.autostatusResponseEmojiOn
-                        : Boolean(remoteAs.responseEmojiOn),
-                viewMode: remoteControls?.autostatusViewMode ?? remoteAs.viewMode ?? 'viewed',
-                emoji: remoteControls?.autostatusEmoji ?? remoteAs.emoji ?? DEFAULT_STATUS_EMOJI,
-                randomEmoji: remoteControls?.autostatusRandomEmoji ?? remoteAs.randomEmoji ?? false,
-                responseEmoji: remoteControls?.autostatusResponseEmoji ?? remoteAs.responseEmoji ?? DEFAULT_STATUS_EMOJI,
-                randomResponseEmoji:
-                    typeof remoteControls?.autostatusRandomResponseEmoji === 'boolean'
-                        ? remoteControls.autostatusRandomResponseEmoji
-                        : Boolean(remoteAs.randomResponseEmoji),
-                includeMode: resolvedIncludeMode,
-                filterType: resolvedIncludeMode ? 'include' : 'exclude',
-                numberList: Array.isArray(remoteControls?.autostatusNumberList)
-                    ? remoteControls.autostatusNumberList
-                    : Array.isArray(remoteAs.numberList)
-                      ? remoteAs.numberList
-                      : [],
-                includeNumbers: Array.isArray(remoteControls?.autostatusIncludeNumbers)
-                    ? remoteControls.autostatusIncludeNumbers
-                    : Array.isArray(remoteAs.includeNumbers)
-                      ? remoteAs.includeNumbers
-                      : [],
-                excludeNumbers: Array.isArray(remoteControls?.autostatusExcludeNumbers)
-                    ? remoteControls.autostatusExcludeNumbers
-                    : Array.isArray(remoteAs.excludeNumbers)
-                      ? remoteAs.excludeNumbers
-                      : [],
-            });
-            if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
-                writeConfigDiskOnly(normalizedRemote);
-            }
-            return normalizedRemote;
+        const remoteAs =
+            remoteControls.autostatusConfig && typeof remoteControls.autostatusConfig === 'object'
+                ? remoteControls.autostatusConfig
+                : {};
+
+        const resolvedIncludeMode =
+            typeof remoteControls.autostatusIncludeMode === 'boolean'
+                ? remoteControls.autostatusIncludeMode
+                : typeof remoteAs.includeMode === 'boolean'
+                  ? remoteAs.includeMode
+                  : remoteAs.filterType === 'include';
+
+        const normalizedRemote = normalizeAutostatusConfig({
+            ...remoteAs,
+            enabled:
+                typeof remoteControls.autostatus === 'boolean'
+                    ? remoteControls.autostatus
+                    : typeof remoteAs.enabled === 'boolean'
+                      ? remoteAs.enabled
+                      : localCfg.enabled,
+            likeOn:
+                typeof remoteControls.autostatusLikeOn === 'boolean'
+                    ? remoteControls.autostatusLikeOn
+                    : typeof remoteAs.likeOn === 'boolean'
+                      ? remoteAs.likeOn
+                      : localCfg.likeOn,
+            stickerReactionOn:
+                typeof remoteControls.autostatusStickerReactionOn === 'boolean'
+                    ? remoteControls.autostatusStickerReactionOn
+                    : Boolean(remoteAs.stickerReactionOn),
+            questionResponseOn:
+                typeof remoteControls.autostatusQuestionResponseOn === 'boolean'
+                    ? remoteControls.autostatusQuestionResponseOn
+                    : Boolean(remoteAs.questionResponseOn),
+            responseEmojiOn:
+                typeof remoteControls.autostatusResponseEmojiOn === 'boolean'
+                    ? remoteControls.autostatusResponseEmojiOn
+                    : Boolean(remoteAs.responseEmojiOn),
+            viewMode: remoteControls.autostatusViewMode ?? remoteAs.viewMode ?? localCfg.viewMode ?? 'viewed',
+            emoji: remoteControls.autostatusEmoji ?? remoteAs.emoji ?? localCfg.emoji ?? DEFAULT_STATUS_EMOJI,
+            randomEmoji:
+                typeof remoteControls.autostatusRandomEmoji === 'boolean'
+                    ? remoteControls.autostatusRandomEmoji
+                    : Boolean(remoteAs.randomEmoji),
+            responseEmoji: remoteControls.autostatusResponseEmoji ?? remoteAs.responseEmoji ?? localCfg.responseEmoji ?? DEFAULT_STATUS_EMOJI,
+            randomResponseEmoji:
+                typeof remoteControls.autostatusRandomResponseEmoji === 'boolean'
+                    ? remoteControls.autostatusRandomResponseEmoji
+                    : Boolean(remoteAs.randomResponseEmoji),
+            includeMode: resolvedIncludeMode,
+            filterType: resolvedIncludeMode ? 'include' : 'exclude',
+            numberList: Array.isArray(remoteControls.autostatusNumberList)
+                ? remoteControls.autostatusNumberList
+                : Array.isArray(remoteAs.numberList)
+                  ? remoteAs.numberList
+                  : localCfg.numberList,
+            includeNumbers: Array.isArray(remoteControls.autostatusIncludeNumbers)
+                ? remoteControls.autostatusIncludeNumbers
+                : Array.isArray(remoteAs.includeNumbers)
+                  ? remoteAs.includeNumbers
+                  : localCfg.includeNumbers,
+            excludeNumbers: Array.isArray(remoteControls.autostatusExcludeNumbers)
+                ? remoteControls.autostatusExcludeNumbers
+                : Array.isArray(remoteAs.excludeNumbers)
+                  ? remoteAs.excludeNumbers
+                  : localCfg.excludeNumbers,
+        });
+
+        if (force || JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
+            writeConfigDiskOnly(normalizedRemote);
         }
+        return normalizedRemote;
     } catch (e) { process.stderr.write(`autostatus sync error: ${e.message}\n`); }
     return localCfg;
+}
+
+async function syncAutostatusNow(sock = null) {
+    return syncAutostatusFromSupabaseIfAvailable(sock, true);
 }
 
 function ensureBackgroundSync(sock) {
@@ -2513,6 +2535,8 @@ module.exports = {
     isAutoStatusEnabled,
     isStatusLikeEnabled,
     saveAutostatusConfig,
+    syncAutostatusFromSupabaseIfAvailable,
+    syncAutostatusNow,
     buildStyledMessage,
     formatStatusCard,
     formatNumberListCard,
