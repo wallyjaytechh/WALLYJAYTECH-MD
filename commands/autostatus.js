@@ -51,10 +51,15 @@ const GROQ_MODEL =
     botSettings?.groqModel ||
     'openai/gpt-oss-20b';
 
-const PROXY_QUESTION_URL =
-    String(botSettings?.geminiProxyUrl || 'https://gemini-proxy-ten-gilt.vercel.app')
-        .trim()
-        .replace(/\/+$/, '') + '/v1/question-reply';
+const rawProxyBase = String(
+    botSettings?.geminiProxyUrl || 'https://gemini-proxy-ten-gilt.vercel.app'
+)
+    .trim()
+    .replace(/\/+$/, '')
+    .replace(/\/v1\/gemini$/i, '')
+    .replace(/\/v1$/i, '');
+
+const PROXY_QUESTION_URL = `${rawProxyBase || 'https://gemini-proxy-ten-gilt.vercel.app'}/v1/question-reply`;
 
 const POLLINATIONS_COOLDOWN_MS = 50000;
 let lastPollinationsQuestionTs = 0;
