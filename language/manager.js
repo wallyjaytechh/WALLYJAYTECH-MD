@@ -39,11 +39,7 @@ function normalizeLangCode(val) {
 }
 
 function getSupabaseCreds() {
-    const url = (
-        process.env.SUPABASE_URL ||
-        process.env.NEXT_PUBLIC_SUPABASE_URL ||
-        ''
-    ).trim();
+    const url = (process.env.SUPABASE_URL || process.env.NEXT_PUBLIC_SUPABASE_URL || '').trim();
     const key = (
         process.env.SUPABASE_SERVICE_KEY ||
         process.env.SUPABASE_SERVICE_ROLE_KEY ||
@@ -64,6 +60,9 @@ class LanguageManager {
         this.resolvedUserId = process.env.USER_ID || null;
         this.lastSyncAt = 0;
         this.lastLocalWriteAt = 0;
+        this.lastRemoteSyncAt = 0;
+        this.lastRemoteLanguage = '';
+        this.lastPushAt = 0;
         this.syncIntervalMs = 120000;
         this.ensureFiles();
         this.syncFromSupabase(null, true).catch(() => {});
@@ -117,14 +116,14 @@ class LanguageManager {
         return digits === this.ownerNumber || digits.includes(this.ownerNumber) || this.ownerNumber.includes(digits);
     }
 
-    writeLocalLanguage(userId, langCode, updateOwner = false) {
+    writeLocalLanguage(userId, langCode, updateOwner = false, fromRemote = false) {
         this.ensureFiles();
         const cleanCode = normalizeLangCode(langCode);
         if (!cleanCode) return;
 
-        this.lastLocalWriteAt = Date.now();
-        fs.writeFileSync(this.lastSelectedFile, JSON.stringify({ language: cleanCode, updatedAt: this.lastLocalWriteAt }, null, 2));
-
+        const now = Date.now();
+        if (!fromRemote) this.lastLocalWriteAt = now;
+        fs.writeFileSync(this.lastSelectedFile, JSON.stringify({ language: cleanCode, updatedAt: now }, null, 2));
         if (updateOwner || this.isOwnerId(userId)) {
             fs.writeFileSync(this.ownerLangFile, JSON.stringify({ language: cleanCode }, null, 2));
         }
@@ -190,23 +189,19 @@ class LanguageManager {
                 `${url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
                 { headers: { apikey: key, Authorization: `Bearer ${key}` } }
             );
-            if (!res.ok) {
-                console.error('LanguageManager syncFromSupabase HTTP:', res.status);
-                return null;
-            }
+            if (!res.ok) return null;
             const rows = await res.json();
             const remoteLang = rows?.[0]?.bot_controls?.language;
             if (remoteLang && typeof remoteLang === 'string') {
                 const cleanCode = normalizeLangCode(remoteLang);
-                const currentLocal = this.readLastSelectedFile();
-                if (cleanCode && cleanCode !== currentLocal) {
-                    this.writeLocalLanguage(this.ownerNumber || userId, cleanCode, true);
+                this.lastRemoteSyncAt = Date.now();
+                this.lastRemoteLanguage = cleanCode;
+                if (cleanCode && cleanCode !== this.readLastSelectedFile()) {
+                    this.writeLocalLanguage(this.ownerNumber || userId, cleanCode, true, true);
                 }
                 return cleanCode;
             }
-        } catch (e) {
-            console.error('LanguageManager syncFromSupabase error:', e.message);
-        }
+        } catch (e) {}
         return null;
     }
 
@@ -215,6 +210,19 @@ class LanguageManager {
     }
 
     async pushToSupabase(langCode, userIdOverride = null) {
+        const cleanCode = normalizeLangCode(langCode);
+        if (!cleanCode) return;
+
+        const now = Date.now();
+        // Echo lock: skip pushing back if dashboard just synced this exact code within 10s
+        if (this.lastRemoteLanguage === cleanCode && now - this.lastRemoteSyncAt < 10000) {
+            return;
+        }
+        // Cooldown guard against rapid duplicate commands
+        if (now - this.lastPushAt < 2000) {
+            return;
+        }
+
         const { url, key } = getSupabaseCreds();
         const userId = await this.resolveTargetUserId(userIdOverride);
         if (!url || !key || !userId) return;
@@ -234,8 +242,11 @@ class LanguageManager {
                     ? rows[0].bot_controls
                     : {};
 
-            if (normalizeLangCode(existingControls.language) === langCode) return;
+            if (normalizeLangCode(existingControls.language) === cleanCode) {
+                return;
+            }
 
+            this.lastPushAt = Date.now();
             const patchRes = await fetch(
                 `${url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`,
                 {
@@ -244,14 +255,20 @@ class LanguageManager {
                         'Content-Type': 'application/json',
                         apikey: key,
                         Authorization: `Bearer ${key}`,
+                        Prefer: 'return=representation',
                     },
                     body: JSON.stringify({
-                        bot_controls: { ...existingControls, language: langCode },
+                        bot_controls: { ...existingControls, language: cleanCode },
                     }),
                 }
             );
             if (!patchRes.ok) {
                 console.error('LanguageManager pushToSupabase PATCH HTTP:', patchRes.status);
+                return;
+            }
+            const updatedRows = await patchRes.json().catch(() => []);
+            if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
+                console.warn('LanguageManager pushToSupabase matched 0 rows for user_id:', userId);
             }
         } catch (e) {
             console.error('LanguageManager pushToSupabase error:', e.message);
@@ -287,7 +304,7 @@ class LanguageManager {
             const cleanCode = normalizeLangCode(langCode);
             if (!cleanCode) return false;
             const isOwner = this.isOwnerId(userId) || Boolean(userId);
-            this.writeLocalLanguage(userId, cleanCode, isOwner);
+            this.writeLocalLanguage(userId, cleanCode, isOwner, false);
             this.pushToSupabase(cleanCode, supabaseUserId).catch(() => {});
             return true;
         } catch (e) {
