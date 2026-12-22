@@ -214,22 +214,27 @@ class LanguageManager {
         if (!cleanCode) return;
 
         const now = Date.now();
-        // Echo lock: skip pushing back if dashboard just synced this exact code within 10s
         if (this.lastRemoteLanguage === cleanCode && now - this.lastRemoteSyncAt < 10000) {
             return;
         }
-        // Cooldown guard against rapid duplicate commands
         if (now - this.lastPushAt < 2000) {
             return;
         }
 
         const { url, key } = getSupabaseCreds();
         const userId = await this.resolveTargetUserId(userIdOverride);
-        if (!url || !key || !userId) return;
+        if (!url || !key) return;
+
+        const filterQuery = userId
+            ? `user_id=eq.${encodeURIComponent(userId)}`
+            : this.ownerNumber
+                ? `phone=ilike.*${encodeURIComponent(this.ownerNumber)}*`
+                : null;
+        if (!filterQuery) return;
 
         try {
             const getRes = await fetch(
-                `${url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+                `${url}/rest/v1/user_settings?${filterQuery}&select=user_id,bot_controls&limit=1`,
                 { headers: { apikey: key, Authorization: `Bearer ${key}` } }
             );
             if (!getRes.ok) {
@@ -237,9 +242,19 @@ class LanguageManager {
                 return;
             }
             const rows = await getRes.json();
+            const row = rows?.[0];
+            if (!row) {
+                console.warn('LanguageManager pushToSupabase found no row for:', filterQuery);
+                return;
+            }
+
+            const targetFilter = row.user_id
+                ? `user_id=eq.${encodeURIComponent(row.user_id)}`
+                : filterQuery;
+
             const existingControls =
-                rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
-                    ? rows[0].bot_controls
+                row.bot_controls && typeof row.bot_controls === 'object'
+                    ? row.bot_controls
                     : {};
 
             if (normalizeLangCode(existingControls.language) === cleanCode) {
@@ -248,7 +263,7 @@ class LanguageManager {
 
             this.lastPushAt = Date.now();
             const patchRes = await fetch(
-                `${url}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`,
+                `${url}/rest/v1/user_settings?${targetFilter}`,
                 {
                     method: 'PATCH',
                     headers: {
@@ -268,7 +283,7 @@ class LanguageManager {
             }
             const updatedRows = await patchRes.json().catch(() => []);
             if (!Array.isArray(updatedRows) || updatedRows.length === 0) {
-                console.warn('LanguageManager pushToSupabase matched 0 rows for user_id:', userId);
+                console.warn('LanguageManager pushToSupabase matched 0 rows for:', targetFilter);
             }
         } catch (e) {
             console.error('LanguageManager pushToSupabase error:', e.message);
@@ -315,3 +330,4 @@ class LanguageManager {
 }
 
 module.exports = new LanguageManager();
+ 
