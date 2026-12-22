@@ -809,11 +809,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               m?.message?.groupStatusMessageV2
           );
           if (historyStatuses.length > 0) {
-            appendSlotLog(
-              slotNumber,
-              `[INDEX-Q-DEBUG] history batch=${historyStatuses.length}`,
-              tier
-            ).catch(() => {});
             handleBulkStatusUpdate(XeonBotInc, historyStatuses).catch(() => {});
           }
         } catch (e) {}
@@ -866,11 +861,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
 
           if (statusBatch.length > 0) {
             for (const sMsg of statusBatch) {
-              appendSlotLog(
-                slotNumber,
-                `[INDEX-Q-DEBUG] remoteJid=${sMsg?.key?.remoteJid} id=${sMsg?.key?.id} participant=${sMsg?.key?.participant || ''} keys=${Object.keys(sMsg?.message || {}).join(',')}`,
-                tier
-              ).catch(() => {});
               if (sMsg.key.remoteJid === 'status@broadcast' && !sMsg.key.fromMe && sMsg.message) {
                 storeMessage(XeonBotInc, sMsg);
               }
