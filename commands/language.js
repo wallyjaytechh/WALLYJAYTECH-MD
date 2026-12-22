@@ -487,7 +487,8 @@ async function languageCommand(sock, chatId, message) {
             return sock.sendMessage(chatId, { text: messageText }, { quoted: message });
         }
 
-        langManager.setUserLanguage(userId, langCode);
+        const supabaseUserId = sock?.slotMeta?.userId || process.env.USER_ID || null;
+        langManager.setUserLanguage(userId, langCode, supabaseUserId);
 
         const newT = (key) => getTranslation(langCode, key);
         const content = [`✅ ${newT('changed')} *${languages[langCode]}* (${langCode})`];
