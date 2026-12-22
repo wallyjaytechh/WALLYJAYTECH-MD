@@ -29,6 +29,8 @@ const CUSTOM_PAIR_CODE = 'WALLYBOT';
 const SLOT_SYNC_INTERVAL_MS = 600000;
 const BAN_CACHE_MS = 60000;
 const PUSH_SYNC_DEBOUNCE_MS = 500;
+const LOG_FLUSH_INTERVAL_MS = 1500;
+const LOG_BATCH_MAX = 25;
 
 const fs = require('fs');
 const path = require('path');
@@ -119,6 +121,56 @@ function isSessionRegistered(dir) {
   }
 }
 
+const pendingLogBatches = new Map();
+let logFlushTimer = null;
+
+async function flushSlotLogs(batchKey = null) {
+  const serverId = getServerId();
+  if (!serverId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
+    pendingLogBatches.clear();
+    return;
+  }
+
+  const keys = batchKey ? [batchKey] : Array.from(pendingLogBatches.keys());
+  for (const key of keys) {
+    const entries = pendingLogBatches.get(key);
+    if (!entries || entries.length === 0) {
+      pendingLogBatches.delete(key);
+      continue;
+    }
+    pendingLogBatches.delete(key);
+
+    try {
+      await fetch(`${process.env.SUPABASE_URL}/rest/v1/deploy_logs`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: process.env.SUPABASE_SERVICE_KEY,
+          Authorization: `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
+        },
+        body: JSON.stringify(entries),
+      });
+    } catch (e) {}
+  }
+}
+
+function scheduleLogFlush(immediate = false, batchKey = null) {
+  if (immediate) {
+    if (logFlushTimer) {
+      clearTimeout(logFlushTimer);
+      logFlushTimer = null;
+    }
+    flushSlotLogs(batchKey).catch(() => {});
+    return;
+  }
+  if (logFlushTimer) return;
+  logFlushTimer = setTimeout(() => {
+    logFlushTimer = null;
+    flushSlotLogs().catch(() => {});
+  }, LOG_FLUSH_INTERVAL_MS);
+  if (typeof logFlushTimer.unref === 'function') logFlushTimer.unref();
+}
+
 async function appendSlotLog(slotNumber, message, tier = null) {
   const tierTag = tier ? `[${String(tier).toUpperCase()}] ` : '';
   const formatted =
@@ -130,21 +182,23 @@ async function appendSlotLog(slotNumber, message, tier = null) {
   const serverId = getServerId();
   if (!serverId || !process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) return;
 
-  try {
-    await fetch(`${process.env.SUPABASE_URL}/rest/v1/deploy_logs`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        apikey: process.env.SUPABASE_SERVICE_KEY,
-        Authorization: `Bearer ${process.env.SUPABASE_SERVICE_KEY}`,
-      },
-      body: JSON.stringify({
-        server_id: serverId,
-        slot_number: slotNumber,
-        log: formatted,
-      }),
-    });
-  } catch (e) {}
+  const batchKey = `${serverId}:${Number(slotNumber)}`;
+  const queue = pendingLogBatches.get(batchKey) || [];
+  queue.push({
+    server_id: serverId,
+    slot_number: Number(slotNumber),
+    log: formatted,
+  });
+  pendingLogBatches.set(batchKey, queue);
+
+  const isUrgent =
+    /\[Error\]|❌|✅ Bot is connected!|Bot Connected!|🛑 Bot stopped\./i.test(formatted);
+
+  if (isUrgent || queue.length >= LOG_BATCH_MAX) {
+    scheduleLogFlush(true, batchKey);
+  } else {
+    scheduleLogFlush(false);
+  }
 }
 
 async function patchSlotRow(userId, tier, slotNumber, patchBody) {
@@ -633,7 +687,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       );
       const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
 
-      // Fix 2: Only treat a session as registered once Baileys sets creds.registered === true.
       const alreadyRegistered = state.creds?.registered === true;
       await appendSlotLog(
         slotNumber,
@@ -880,7 +933,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       XeonBotInc.public = true;
       XeonBotInc.serializeM = (m) => smsg(XeonBotInc, m, store);
 
-      // Fix 3: Trigger pairing code even if creds.me.id was populated by an earlier attempt.
       if (pairingCode && XeonBotInc.authState.creds.registered !== true) {
         if (useMobile) throw new Error('Cannot use pairing code with mobile api');
         let pn = phoneNumber.replace(/[^0-9]/g, '');
@@ -1211,7 +1263,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
 
           if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
             reconnectAttempts++;
-            // Fix 4: Only mark "starting" on reconnect if the session is actually registered.
             if (isSessionRegistered(sessionDir)) {
               await markStartingInSupabase(userId, tier, slotNumber);
             }
@@ -1406,7 +1457,6 @@ async function syncBotSlots() {
           activeRunners.delete(key);
           await existing.runner.stop({ markOffline: false });
         }
-        // Fix 5: Wipe unregistered session leftovers on restart so switching methods starts fresh.
         if (!slotRegistered) {
           await delay(500);
           try {
@@ -1533,9 +1583,11 @@ async function handleShutdownSignal() {
   if (isShuttingDown) return;
   isShuttingDown = true;
   if (pushSyncTimer) clearTimeout(pushSyncTimer);
+  if (logFlushTimer) clearTimeout(logFlushTimer);
   clearInterval(slotSyncTimer);
   clearInterval(storeTimer);
   clearInterval(gcTimer);
+  await flushSlotLogs().catch(() => {});
   for (const [, entry] of activeRunners.entries()) {
     await entry.runner.stop({ markOffline: true });
   }
