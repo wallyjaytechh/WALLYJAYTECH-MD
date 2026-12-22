@@ -61,9 +61,6 @@ const rawProxyBase = String(
 
 const PROXY_QUESTION_URL = `${rawProxyBase || 'https://gemini-proxy-ten-gilt.vercel.app'}/v1/question-reply`;
 
-const POLLINATIONS_COOLDOWN_MS = 50000;
-let lastPollinationsQuestionTs = 0;
-
 let activeSockRef = null;
 let activeUserId = process.env.USER_ID || null;
 let lastRemoteSyncAt = 0;
@@ -986,7 +983,7 @@ async function generateHumanQuestionReply(questionText) {
                 },
                 body: JSON.stringify({ question: cleanQ, prompt: cleanQ }),
             },
-            8000
+            15000
         );
         if (res.ok) {
             const data = await res.json();
@@ -1004,44 +1001,6 @@ async function generateHumanQuestionReply(questionText) {
         }
     } catch (e) {
         logQuestionDebug(`Proxy fetch error: ${e.message}`);
-    }
-
-    const elapsedPoll = Date.now() - lastPollinationsQuestionTs;
-    if (elapsedPoll > POLLINATIONS_COOLDOWN_MS) {
-        lastPollinationsQuestionTs = Date.now();
-        try {
-            const res = await fetchWithTimeout(
-                'https://text.pollinations.ai/',
-                {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        model: 'openai-fast',
-                        private: true,
-                        messages: [
-                            { role: 'system', content: systemPrompt },
-                            { role: 'user', content: cleanQ },
-                        ],
-                    }),
-                },
-                7000
-            );
-            if (res.ok) {
-                const rawReply = await res.text();
-                const reply = rawReply.trim().replace(/^["']|["']$/g, '');
-                if (reply && !reply.includes('Free limit reached')) {
-                    logQuestionDebug('Pollinations reply succeeded');
-                    return reply.slice(0, 200);
-                }
-                logQuestionDebug(`Pollinations skipped/limited: ${reply.slice(0, 120)}`);
-            } else {
-                logQuestionDebug(`Pollinations HTTP ${res.status}`);
-            }
-        } catch (e) {
-            logQuestionDebug(`Pollinations fetch error: ${e.message}`);
-        }
-    } else {
-        logQuestionDebug(`Pollinations on cooldown (${Math.ceil((POLLINATIONS_COOLDOWN_MS - elapsedPoll) / 1000)}s left)`);
     }
 
     return null;
@@ -1287,12 +1246,12 @@ async function likeStatus(sock, msg, cfg) {
     }
 }
 
-// ---- STRICT SEQUENTIAL VIEW QUEUE (FORCE-VIEWED + KEEP-UNOPENED) ----
+// ---- STRICT SEQUENTIAL VIEW QUEUE (0s VIEW + LIKE, BACKGROUND AI/STICKERS) ----
 const viewQueue = [];
 const queuedOrViewedIds = new Set();
 let isDrainingViewQueue = false;
 const MAX_TRACKED_VIEW_IDS = 1500;
-const VIEW_PACE_MS = 700;
+const VIEW_PACE_MS = 0;
 const RECEIPT_TIMEOUT_MS = 8000;
 const MAX_VIEW_RETRIES = 3;
 
@@ -1426,10 +1385,6 @@ async function sendStatusReadWithRetry(sock, msg) {
         new Set([rawParticipant, posterJid, altJid].map((j) => String(j || '').trim()).filter(Boolean))
     );
 
-    if (!isChannel) {
-        await new Promise((r) => setTimeout(r, 1500));
-    }
-
     for (let attempt = 1; attempt <= MAX_VIEW_RETRIES; attempt++) {
         const liveSock = activeSockRef || sock;
         const synced = await fireReadAndSelfSync(liveSock, key, participants);
@@ -1478,41 +1433,38 @@ async function drainViewQueue() {
             if (!latestCfg.enabled) continue;
 
             const viewMode = normalizeViewMode(latestCfg.viewMode);
-            if (viewMode === 'viewed') {
-                await sendStatusReadWithRetry(liveSock, job.msg);
-            } else {
-                await sendPosterOnlyRead(liveSock, job.msg);
-            }
 
+            // 1. View + Like immediately (0s delay)
+            const fastTasks = [
+                viewMode === 'viewed'
+                    ? sendStatusReadWithRetry(liveSock, job.msg)
+                    : sendPosterOnlyRead(liveSock, job.msg),
+            ];
+            if (latestCfg.likeOn) {
+                fastTasks.push(
+                    withTimeout(likeStatus(liveSock, job.msg, latestCfg), 10000)
+                        .catch((e) => process.stderr.write(`❌ Like error: ${e.message}\n`))
+                );
+            }
+            await Promise.allSettled(fastTasks);
+
+            // 2. Run slower tasks in the background so they never block view/like
             if (latestCfg.stickerReactionOn) {
-                await withTimeout(
-                    tapStatusReactionSticker(liveSock, job.msg, latestCfg),
-                    15000
-                ).catch((e) => process.stderr.write(`❌ Sticker reaction error: ${e.message}\n`));
+                withTimeout(tapStatusReactionSticker(liveSock, job.msg, latestCfg), 15000)
+                    .catch((e) => process.stderr.write(`❌ Sticker reaction error: ${e.message}\n`));
             }
 
             if (latestCfg.questionResponseOn) {
-                await withTimeout(
-                    answerStatusQuestion(liveSock, job.msg, latestCfg),
-                    20000
-                ).catch((e) => process.stderr.write(`❌ Question answer error: ${e.message}\n`));
-            }
-
-            if (latestCfg.likeOn) {
-                await withTimeout(
-                    likeStatus(liveSock, job.msg, latestCfg),
-                    10000
-                ).catch((e) => process.stderr.write(`❌ Like error: ${e.message}\n`));
+                withTimeout(answerStatusQuestion(liveSock, job.msg, latestCfg), 25000)
+                    .catch((e) => process.stderr.write(`❌ Question answer error: ${e.message}\n`));
             }
 
             if (latestCfg.responseEmojiOn) {
-                await withTimeout(
-                    replyStatusWithEmoji(liveSock, job.msg, latestCfg),
-                    10000
-                ).catch((e) => process.stderr.write(`❌ Response emoji error: ${e.message}\n`));
+                withTimeout(replyStatusWithEmoji(liveSock, job.msg, latestCfg), 10000)
+                    .catch((e) => process.stderr.write(`❌ Response emoji error: ${e.message}\n`));
             }
 
-            if (viewQueue.length > 0) {
+            if (viewQueue.length > 0 && VIEW_PACE_MS > 0) {
                 await new Promise((r) => setTimeout(r, VIEW_PACE_MS));
             }
         }
