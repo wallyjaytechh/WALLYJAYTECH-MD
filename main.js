@@ -56,14 +56,53 @@ const mentionLangMod = tryReq('./language/mention_lang');
 
 const normTok = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
+function digitsFromJid(jid) {
+    return String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+}
+
+async function resolveCanonicalSenderJid(sock, message, chatId) {
+    const rawJid = message?.key?.participant || message?.key?.remoteJid || chatId || '';
+    const candidates = [
+        message?.key?.participantAlt,
+        message?.key?.remoteJidAlt,
+        message?.participantAlt,
+        rawJid,
+    ].filter(Boolean);
+
+    for (const c of candidates) {
+        const s = String(c);
+        if (s.endsWith('@s.whatsapp.net')) {
+            const d = digitsFromJid(s);
+            if (d.length >= 7) return `${d}@s.whatsapp.net`;
+        }
+    }
+
+    if (String(rawJid).endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
+        try {
+            const pn = await sock.signalRepository.lidMapping.getPNForLID(rawJid);
+            const d = digitsFromJid(pn);
+            if (d.length >= 7) return `${d}@s.whatsapp.net`;
+        } catch {}
+    }
+
+    try {
+        const decoded = sock?.decodeJid?.(rawJid);
+        if (decoded && String(decoded).endsWith('@s.whatsapp.net')) return decoded;
+    } catch {}
+
+    return rawJid;
+}
+
 function resolveActiveLangCode(senderId) {
-    const d = String(senderId || '').split('@')[0].split(':')[0];
-    return String(
+    const d = digitsFromJid(senderId);
+    const raw =
+        langManager?.getUserLanguage?.(d) ||
         langManager?.getLastSelectedLanguage?.(d) ||
-        (d && langManager?.getUserLanguage?.(d)) ||
         settings?.botLanguage ||
-        'en'
-    ).toLowerCase();
+        'en';
+    const cleaned = String(raw || 'en').toLowerCase().trim();
+    const map = { english: 'en', yoruba: 'yo', pidgin: 'pcm', nigerianpidgin: 'pcm' };
+    return map[cleaned] || cleaned || 'en';
 }
 
 function isAutoreadCommandForActiveLang(rawFirstToken, senderId) {
@@ -366,7 +405,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
             } else if (sock?.signalRepository?.lidMapping?.getPNForLID) {
                 try {
                     const pn = await sock.signalRepository.lidMapping.getPNForLID(chatId);
-                    const digits = String(pn || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+                    const digits = digitsFromJid(pn);
                     if (digits.length >= 7) chatId = `${digits}@s.whatsapp.net`;
                 } catch {}
             }
@@ -390,8 +429,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
             if (message.message?.protocolMessage?.type === 0) return;
         }
 
-        const rawJid = message.key.participant || message.key.remoteJid;
-        const senderId = rawJid.endsWith('@lid') ? (message.key.remoteJidAlt || sock.decodeJid(rawJid) || rawJid) : rawJid;
+        const senderId = await resolveCanonicalSenderJid(sock, message, chatId);
         const senderIsSudo = await isSudo(senderId);
         const senderIsOwnerOrSudo = await isOwnerOrSudo(senderId, sock, chatId);
 
@@ -429,6 +467,10 @@ async function handleSingleMessage(sock, message, type, printLog) {
                     await handleAutorecordForMessage(sock, chatId, rawMessageText, message);
                     await handleAutotypingForMessage(sock, chatId, rawMessageText, message);
                 }
+            }
+            if (isGroup) {
+                await handleTagDetection(sock, chatId, message, senderId);
+                await handleMentionDetection(sock, chatId, message);
             }
             if (rawMessageText.trim()) {
                 if (isGroup) await Antilink(message, sock);
