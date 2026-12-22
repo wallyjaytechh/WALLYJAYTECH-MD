@@ -121,6 +121,18 @@ function isSessionRegistered(dir) {
   }
 }
 
+function restoreSessionFromBackupIfNeeded(sessionDir, backupDir) {
+  if (isSessionRegistered(sessionDir)) return false;
+  if (!isSessionRegistered(backupDir)) return false;
+  try {
+    fs.mkdirSync(sessionDir, { recursive: true });
+    fs.cpSync(backupDir, sessionDir, { recursive: true });
+    return isSessionRegistered(sessionDir);
+  } catch (e) {
+    return false;
+  }
+}
+
 const pendingLogBatches = new Map();
 let logFlushTimer = null;
 
@@ -650,8 +662,8 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
   const connectionMethod =
     slotConfig.connection_method || process.env.CONNECTION_METHOD || 'pairing';
   const pairingCode = String(connectionMethod).toLowerCase() === 'pairing';
-  const sessionDir = `./session_slot_${tier}_${slotNumber}`;
-  const backupDir = `./session_backup_slot_${tier}_${slotNumber}`;
+  const sessionDir = path.join(__dirname, `session_slot_${tier}_${slotNumber}`);
+  const backupDir = path.join(__dirname, `session_backup_slot_${tier}_${slotNumber}`);
 
   let stopped = false;
   let shouldMarkOfflineOnClose = true;
@@ -678,6 +690,14 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         );
         await delay(startDelayMs);
         if (stopped) return null;
+      }
+
+      if (restoreSessionFromBackupIfNeeded(sessionDir, backupDir)) {
+        await appendSlotLog(
+          slotNumber,
+          c.cyan + '♻️ Restored session credentials from backup folder.' + c.reset,
+          tier
+        );
       }
 
       await appendSlotLog(
@@ -1077,7 +1097,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             backupTimer = setInterval(() => {
               if (stopped) return;
               try {
-                if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir);
+                if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
                 fs.cpSync(sessionDir, backupDir, { recursive: true });
               } catch (e) {}
             }, 60 * 60 * 1000);
@@ -1456,7 +1476,10 @@ async function syncBotSlots() {
       const existing = activeRunners.get(key);
 
       const sessionPath = path.join(__dirname, `session_slot_${slotTier}_${num}`);
-      const slotRegistered = isSessionRegistered(sessionPath);
+      const backupPath = path.join(__dirname, `session_backup_slot_${slotTier}_${num}`);
+      const slotRegistered =
+        isSessionRegistered(sessionPath) ||
+        restoreSessionFromBackupIfNeeded(sessionPath, backupPath);
       const staggerMs = slotRegistered ? 0 : unlinkedIndex++ * 5000;
 
       if (slotStatus === 'restarting') {
@@ -1467,7 +1490,7 @@ async function syncBotSlots() {
           activeRunners.delete(key);
           await existing.runner.stop({ markOffline: false });
         }
-        if (!slotRegistered) {
+        if (!slotRegistered && slotStatus === 'pairing') {
           await delay(500);
           try {
             rmSync(sessionPath, { recursive: true, force: true });
@@ -1486,7 +1509,7 @@ async function syncBotSlots() {
       }
 
       if (!existing) {
-        if (!slotRegistered) {
+        if (!slotRegistered && slotStatus === 'pairing') {
           try {
             rmSync(sessionPath, { recursive: true, force: true });
           } catch (e) {}
@@ -1500,12 +1523,15 @@ async function syncBotSlots() {
           existing.updatedAt = slot.updated_at;
           continue;
         }
-        const regenRequested =
-          !slotRegistered && !slot.pairing_code && existing.updatedAt !== slot.updated_at;
-        if (existing.signature !== signature || regenRequested) {
+        const explicitRepairRequested =
+          !slotRegistered &&
+          slotStatus === 'pairing' &&
+          !slot.pairing_code &&
+          existing.updatedAt !== slot.updated_at;
+        if (existing.signature !== signature || explicitRepairRequested) {
           activeRunners.delete(key);
           await existing.runner.stop({ markOffline: false });
-          if (!slotRegistered) {
+          if (!slotRegistered && slotStatus === 'pairing') {
             await delay(500);
             try {
               rmSync(sessionPath, { recursive: true, force: true });
