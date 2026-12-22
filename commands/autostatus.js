@@ -1246,12 +1246,12 @@ async function likeStatus(sock, msg, cfg) {
     }
 }
 
-// ---- STRICT SEQUENTIAL VIEW QUEUE (0s VIEW + LIKE, BACKGROUND AI/STICKERS) ----
+// ---- STRICT SEQUENTIAL VIEW QUEUE (800ms SETTLE, 350ms PACE, VIEW-THEN-LIKE) ----
 const viewQueue = [];
 const queuedOrViewedIds = new Set();
 let isDrainingViewQueue = false;
 const MAX_TRACKED_VIEW_IDS = 1500;
-const VIEW_PACE_MS = 0;
+const VIEW_PACE_MS = 350;
 const RECEIPT_TIMEOUT_MS = 8000;
 const MAX_VIEW_RETRIES = 3;
 
@@ -1385,6 +1385,10 @@ async function sendStatusReadWithRetry(sock, msg) {
         new Set([rawParticipant, posterJid, altJid].map((j) => String(j || '').trim()).filter(Boolean))
     );
 
+    if (!isChannel) {
+        await new Promise((r) => setTimeout(r, 800));
+    }
+
     for (let attempt = 1; attempt <= MAX_VIEW_RETRIES; attempt++) {
         const liveSock = activeSockRef || sock;
         const synced = await fireReadAndSelfSync(liveSock, key, participants);
@@ -1434,19 +1438,17 @@ async function drainViewQueue() {
 
             const viewMode = normalizeViewMode(latestCfg.viewMode);
 
-            // 1. View + Like immediately (0s delay)
-            const fastTasks = [
-                viewMode === 'viewed'
-                    ? sendStatusReadWithRetry(liveSock, job.msg)
-                    : sendPosterOnlyRead(liveSock, job.msg),
-            ];
-            if (latestCfg.likeOn) {
-                fastTasks.push(
-                    withTimeout(likeStatus(liveSock, job.msg, latestCfg), 10000)
-                        .catch((e) => process.stderr.write(`❌ Like error: ${e.message}\n`))
-                );
+            // 1. Mark as viewed first, then send like sequentially
+            if (viewMode === 'viewed') {
+                await sendStatusReadWithRetry(liveSock, job.msg);
+            } else {
+                await sendPosterOnlyRead(liveSock, job.msg);
             }
-            await Promise.allSettled(fastTasks);
+
+            if (latestCfg.likeOn) {
+                await withTimeout(likeStatus(liveSock, job.msg, latestCfg), 10000)
+                    .catch((e) => process.stderr.write(`❌ Like error: ${e.message}\n`));
+            }
 
             // 2. Run slower tasks in the background so they never block view/like
             if (latestCfg.stickerReactionOn) {
