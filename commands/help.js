@@ -141,7 +141,7 @@ const allCommandsRaw = {
     '💻 GITHUB': [`Ⓕ .script`],
     '👥 GROUP': [`Ⓕ .admins`, `Ⓕ .antibadword`, `Ⓕ .antibot`, `Ⓕ .antilink`, `Ⓕ .antitag`, `Ⓕ .ban`, `Ⓕ .delete`, `Ⓕ .demote`, `Ⓕ .goodbye`, `Ⓕ .groupinfo`, `Ⓕ .hidetag`, `Ⓕ .jid`, `Ⓕ .kick`, `Ⓕ .mute`, `Ⓕ .promote`, `Ⓕ .resetlink`, `Ⓕ .setgdesc`, `Ⓕ .setgname`, `Ⓕ .setgpp`, `Ⓕ .ship`, `Ⓕ .staff`, `Ⓕ .tag`, `Ⓕ .tagall`, `Ⓕ .tagnotadmin`, `Ⓕ .unban`, `Ⓕ .unmute`, `Ⓕ .warn`, `Ⓕ .warnings`, `Ⓕ .welcome`],
     '🧩 MISC': [`Ⓕ .china`, `Ⓕ .circle`, `Ⓕ .comrade`, `Ⓕ .gay`, `Ⓕ .glass`, `Ⓕ .heart`, `Ⓕ .hijab`, `Ⓕ .horny`, `Ⓕ .indonesia`, `Ⓕ .its-so-stupid`, `Ⓕ .jail`, `Ⓕ .japan`, `Ⓕ .korea`, `Ⓕ .lgbt`, `Ⓕ .lolice`, `Ⓕ .namecard`, `Ⓕ .oogway`, `Ⓕ .oogway2`, `Ⓕ .passed`, `Ⓕ .pies`, `Ⓕ .simpcard`, `Ⓕ .tonikawa`, `Ⓕ .triggered`, `Ⓕ .tweet`, `Ⓕ .ytcomment`],
-    '🔒 OWNER': [`Ⓓ .anticall`, `Ⓓ .antidelete`, `Ⓓ .antiforeign`, `Ⓓ .autoreact`, `Ⓓ .autoread`, `Ⓓ .autorecord`, `Ⓓ .autorecordtype`, `Ⓓ .autostatus`, `Ⓓ .autotyping`, `Ⓓ .block`, `Ⓓ .botinfo`, `Ⓓ .checkupdate`, `Ⓓ .clearsession`, `Ⓓ .cleartmp`, `Ⓓ .confighelp`, `Ⓓ .getpp`, `Ⓓ .join`, `Ⓓ .leave`, `Ⓓ .mention`, `Ⓓ .menufont`, `Ⓓ .menustyle`, `Ⓓ .mode`, `Ⓓ .pmblocker`, `Ⓓ .poll`, `Ⓓ .restart`, `Ⓓ .setauthor`, `Ⓓ .setbotname`, `Ⓓ .setbotowner`, `Ⓓ .setmention`, `Ⓓ .setownernumber`, `Ⓓ .setpackname`, `Ⓓ .setpp`, `Ⓓ .setprefix`, `Ⓓ .settimezone`, `Ⓓ .settings`, `Ⓓ .setytchannel`, `Ⓓ .sudo`, `Ⓓ .tempfile`, `Ⓓ .unavailable`, `Ⓓ .unblock`, `Ⓓ .update`, `Ⓓ .updateinfo`, `Ⓓ .vote`],
+    '🔒 OWNER': [`Ⓓ .anticall`, `Ⓓ .antidelete`, `Ⓓ .antiforeign`, `Ⓓ .autoreact`, `Ⓓ .autoread`, `Ⓓ .autorecord`, `Ⓓ .autorecordtype`, `Ⓓ .autostatus`, `Ⓓ .autotyping`, `Ⓓ .block`, `Ⓓ .botinfo`, `Ⓓ .checkupdate`, `Ⓓ .clearsession`, `Ⓓ .cleartmp`, `Ⓓ .confighelp`, `Ⓓ .getpp`, `Ⓓ .join`, `Ⓓ .leave`, `Ⓓ .mention`, `Ⓓ .menufont`, `Ⓓ .menustyle`, `Ⓓ .mode`, `Ⓓ .pmblocker`, `Ⓓ .poll`, `Ⓓ .restart`, `Ⓓ .setauthor`, `Ⓓ .setbotname`, `Ⓓ .setbotowner`, `Ⓓ .setownernumber`, `Ⓓ .setpackname`, `Ⓓ .setpp`, `Ⓓ .setprefix`, `Ⓓ .settimezone`, `Ⓓ .settings`, `Ⓓ .setytchannel`, `Ⓓ .sudo`, `Ⓓ .tempfile`, `Ⓓ .unavailable`, `Ⓓ .unblock`, `Ⓓ .update`, `Ⓓ .updateinfo`, `Ⓓ .vote`],
     '💎 PREMIUM SUB': [`Ⓕ .subscribe`],
     '🎨 STICKER': [`Ⓕ .blur`, `Ⓕ .crop`, `Ⓕ .emojimix`, `Ⓕ .igsc`, `Ⓕ .igs`, `Ⓕ .meme`, `Ⓕ .remini`, `Ⓕ .simage`, `Ⓕ .sticker`, `Ⓕ .take`, `Ⓕ .tgsticker`],
     '⚙️ TOOLS': [`Ⓕ .removebg`],
@@ -248,21 +248,21 @@ function buildTextMenu(styleId, data, allCommands, infoLines) {
         let menu = `👋 Hello *${userName.split('@')[0]}*! ${greeting.message}\n\n`;
         menu += `*${greeting.greeting}!* Here's your menu:\n\n`;
         menu += `╭──〔 *WALLYJAYTECH-MD* 〕─┈𓊉꧂\n║     ╭──────────────┈❀\n`;
-        for (const l of infoLines) menu += `║☠︎︎║ ${l}\n`;
+        for (const l of infoLines) menu += `║☠║ ${l}\n`;
         menu += `║     ╰──────────────┈❀\n╰───────────────────┈𓊉꧂\n\n`;
-        menu += `╭───────────────────┈𓊉꧂\n║    ╭──────────────┈❀\n║☠︎︎║ *✍️ NOTE*\n║    ╰┬─────────────┈❀\n║    ┌┤\n`;
-        menu += `║☠︎︎║ Ⓟ premium commands\n║☠︎︎║ Ⓕ free commands\n║☠︎︎║ Ⓗ free & premium commands\n║☠︎︎║ Ⓓ developer commands\n║☠︎︎║ use .subscribe to upgrade\n║    ╰──────────────┈❀\n`;
+        menu += `╭───────────────────┈𓊉꧂\n║    ╭──────────────┈❀\n║☠║ *✍️ NOTE*\n║    ╰┬─────────────┈❀\n║    ┌┤\n`;
+        menu += `║☠║ Ⓟ premium commands\n║☠║ Ⓕ free commands\n║☠║ Ⓗ free & premium commands\n║☠║ Ⓓ developer commands\n║☠║ use .subscribe to upgrade\n║    ╰──────────────┈❀\n`;
         for (const [title, cmds] of allCommands) {
-            menu += `║\n║    ╭──────────────┈❀\n║☠︎︎║ *${title}*\n║    ╰┬─────────────┈❀\n║    ┌┤\n`;
+            menu += `║\n║    ╭──────────────┈❀\n║☠║ *${title}*\n║    ╰┬─────────────┈❀\n║    ┌┤\n`;
             if (cmds.length > 0 && typeof cmds[0] === 'object' && cmds[0].sub) {
                 for (let i = 0; i < cmds.length; i++) {
                     const sub = cmds[i];
-                    if (i > 0) menu += `║☠︎︎║\n`;
-                    menu += `║☠︎︎║     *${sub.sub}*\n`;
-                    for (const cmd of sub.cmds) menu += `║☠︎︎║ ${cmd}\n`;
+                    if (i > 0) menu += `║☠║\n`;
+                    menu += `║☠║     *${sub.sub}*\n`;
+                    for (const cmd of sub.cmds) menu += `║☠║ ${cmd}\n`;
                 }
             } else {
-                for (const cmd of cmds) menu += `║☠︎︎║ ${cmd}\n`;
+                for (const cmd of cmds) menu += `║☠║ ${cmd}\n`;
             }
             menu += `║    ╰──────────────┈❀\n`;
         }
