@@ -52,6 +52,7 @@ const autorecordLangMod = tryReq('./language/autorecord_lang');
 const autorecordtypeLangMod = tryReq('./language/autorecordtype_lang');
 const autostatusLangMod = tryReq('./language/autostatus_lang');
 const autoreactLangMod = tryReq('./language/autoreact_lang');
+const mentionLangMod = tryReq('./language/mention_lang');
 
 const normTok = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 
@@ -82,7 +83,8 @@ function isLangScopedCmd(rawFirstToken, senderId, baseName, langMod) {
         langMod?.getAutorecordText?.(lang, 'cmdName') ||
         langMod?.getAutorecordtypeText?.(lang, 'cmdName') ||
         langMod?.getAutostatusText?.(lang, 'cmdName') ||
-        langMod?.getAutoreactText?.(lang, 'cmdName');
+        langMod?.getAutoreactText?.(lang, 'cmdName') ||
+        langMod?.getMentionText?.(lang, 'cmdName');
     return Boolean(exp && normTok(exp) === n) || (n === baseName && (lang === 'en' || lang === 'pcm'));
 }
 
@@ -93,6 +95,7 @@ const isAutostatusCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'autost
 const isAutoreactCommandForActiveLang = (t, s) =>
     isLangScopedCmd(t, s, 'autoreact', autoreactLangMod) ||
     (normTok(t) === 'areact' && ['en', 'pcm'].includes(resolveActiveLangCode(s)));
+const isMentionCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'mention', mentionLangMod);
 
 const { unlimitedChipsCommand, buyChipsCommand, addChipsCommand, checkBalanceCommand, resetChipsCommand, viewTransactionsCommand } = require('./commands/chipsystem');
 const { coinflipCommand, coinstatsCommand, coindailyCommand, coinleaderboardCommand, coinhelpCommand } = require('./commands/coinflip');
@@ -133,7 +136,9 @@ const deleteCommand = require('./commands/delete');
 const { handleAntilinkCommand, handleLinkDetection } = require('./commands/antilink');
 const { handleAntitagCommand, handleTagDetection } = require('./commands/antitag');
 const { Antilink } = require('./lib/antilink');
-const { handleMentionDetection, mentionToggleCommand, setMentionCommand } = require('./commands/mention');
+const mentionMod = require('./commands/mention');
+const { handleMentionDetection, mentionToggleCommand, setMentionCommand } = mentionMod;
+const syncMentionNow = mentionMod.syncMentionNow || mentionMod.syncMentionFromSupabaseIfAvailable || null;
 const memeCommand = require('./commands/meme');
 const tagCommand = require('./commands/tag');
 const tagNotAdminCommand = require('./commands/tagnotadmin');
@@ -238,6 +243,7 @@ const commandAliases = {
     autorecordtype: ['autorecordtype', 'rikodi_rubutu', 'gbọ̀nsọ_kọ̀ọ̀rọ̀', 'ndekọ_ideihea', 'enregfrappeauto', 'autoaufnahmetippen', 'تسجيل_كتابة_تلقائي', '自动录音输入', 'ऑटोरिकॉर्डटाइप', 'autograbarescribir', 'autogravardigitar', 'автозаписьпечать', 'آٹو_ریکارڈ_ٹائپنگ', 'অটোরেকর্ডটাইপ', 'autoregistradigita', 'rekamketikotomatis', '自動録音入力', 'rekodiandikaoto', 'otokayityazma', '자동녹음입력', 'tựđộngghiâmõ', 'தானியங்கிபதிவுதட்டச்சு'],
     autostatus: ['autostatus', 'matakin_kai', 'ìṣàfihàn', 'ọ̀kwa_ọnọdụ', 'statutauto', 'حالة_تلقائية', '自动状态', 'ऑटोस्टेटस', 'estadoauto', 'statusauto', 'автостатус', 'آٹو_اسٹیٹس', 'অটোস্ট্যাটাস', 'statoauto', 'statusotomatis', '自動ステータス', 'haliotomatiki', 'otodurum', '자동상태', 'tựđộngtin', 'தானியங்கிநிலை'],
     autoreact: ['areact', 'autoreact', 'amayar_martani', 'fèsì_àkójọ', 'nzaghachi_akpaaka', 'autoreaction', 'autoreaktion', 'تفاعل_تلقائي', '自动回应', 'ऑटोरिएक्ट', 'autoreaccion', 'autoreacao', 'автореакция', 'آٹو_ری_ایکشن', 'অটোপ্রতিক্রিয়া', 'autoreazione', 'reaksiotomatis', '自動リアクション', 'itikiaoto', 'ototepki', '자동반응', 'tựđộngthảcảm', 'தானியங்கிஎதிர்வினை'],
+    mention: ['mention', 'ambato', 'ìdárúkọ', 'nkọwapụta', 'mentionner', 'erwähnung', 'إشارة', '提及', 'उल्लेख', 'mención', 'menção', 'упоминание', 'مینشن', 'মেনশন', 'menzione', 'penyebutan', 'メンション', 'kutaja', 'bahsetme', '멘션', 'nhắcđến', 'குறிப்பிடு'],
 };
 
 function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
@@ -265,6 +271,10 @@ function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
     if (canonicalCommand === 'autoreact') {
         const exp = normTok(autoreactLangMod?.getAutoreactText?.(lang, 'cmdName'));
         return Boolean(exp && n === exp) || ((n === 'autoreact' || n === 'areact') && (lang === 'en' || lang === 'pcm'));
+    }
+    if (canonicalCommand === 'mention') {
+        const exp = normTok(mentionLangMod?.getMentionText?.(lang, 'cmdName'));
+        return Boolean(exp && n === exp) || (n === 'mention' && (lang === 'en' || lang === 'pcm'));
     }
     return true;
 }
@@ -308,6 +318,9 @@ async function syncRemoteControlsFromPush(reason = 'WJT_SYNC', sock = null, user
     }
     if (syncAllControls || tag === 'bot_controls_autotyping') {
         if (typeof syncAutotypingNow === 'function') tasks.push(syncAutotypingNow(sock).catch(() => {}));
+    }
+    if (syncAllControls || tag === 'bot_controls_mention') {
+        if (typeof syncMentionNow === 'function') tasks.push(syncMentionNow(sock, true).catch(() => {}));
     }
 
     await Promise.allSettled(tasks);
@@ -432,6 +445,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
         const isAutorecordtypeAlias = isAutorecordtypeCommandForActiveLang(rawFirstToken, senderId);
         const isAutostatusAlias = isAutostatusCommandForActiveLang(rawFirstToken, senderId);
         const isAutoreactAlias = isAutoreactCommandForActiveLang(rawFirstToken, senderId);
+        const isMentionAlias = isMentionCommandForActiveLang(rawFirstToken, senderId);
 
         const resolvedCommand = isAutoreadAlias
             ? 'autoread'
@@ -445,7 +459,9 @@ async function handleSingleMessage(sock, message, type, printLog) {
                             ? 'autostatus'
                             : isAutoreactAlias
                                 ? 'autoreact'
-                                : resolveCommand(rawFirstToken, senderId);
+                                : isMentionAlias
+                                    ? 'mention'
+                                    : resolveCommand(rawFirstToken, senderId);
         const args = rawText.replace(/^[^\s]*\s?/, '');
         const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
 
@@ -479,7 +495,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
 
         const adminCommands = ['.mute', '.unmute', '.promote', '.demote', '.kick', '.tagall', '.tagnotadmin', '.hidetag', '.antilink', '.antitag', '.setgdesc', '.setgname', '.setgpp'];
         const isAdminCommand = adminCommands.some((c) => userMessage.startsWith(c));
-        const ownerCommands = ['.mode', '.autostatus', '.autostatusreact', '.ban', '.unban', '.antidelete', '.cleartmp', '.tempfile', '.setpp', '.clearsession', '.areact', '.autoreact', '.autotyping', '.autorecord', '.autorecordtype', '.autoread', '.pmblocker'];
+        const ownerCommands = ['.mode', '.autostatus', '.autostatusreact', '.ban', '.unban', '.antidelete', '.cleartmp', '.tempfile', '.setpp', '.clearsession', '.areact', '.autoreact', '.autotyping', '.autorecord', '.autorecordtype', '.autoread', '.pmblocker', '.mention', '.setmention'];
         const isOwnerCommand = ownerCommands.some((c) => userMessage.startsWith(c));
 
         let isSenderAdmin = false, isBotAdmin = false;
@@ -653,8 +669,17 @@ async function handleSingleMessage(sock, message, type, printLog) {
             case userMessage === '.confighelp': await configHelpCommand(sock, chatId, message); break;
             case userMessage === '.ping': await pingCommand(sock, chatId, message); commandExecuted = true; break;
             case userMessage === '.alive': await aliveCommand(sock, chatId, message); commandExecuted = true; break;
-            case userMessage.startsWith('.mention '): await mentionToggleCommand(sock, chatId, message, userMessage.split(' ').slice(1).join(' '), message.key.fromMe || senderIsSudo); break;
-            case userMessage === '.setmention': await setMentionCommand(sock, chatId, message, message.key.fromMe || senderIsSudo); break;
+            case isMentionAlias: {
+                const split = rawText.replace(/^[^\s]+\s*/i, '').trim().split(/\s+/).filter(Boolean);
+                await mentionToggleCommand(sock, chatId, message, split, isOwnerOrSudoCheck);
+                commandExecuted = true; break;
+            }
+            case userMessage === '.mention' || userMessage.startsWith('.mention '): {
+                const split = rawText.replace(/^[^\s]+\s*/i, '').trim().split(/\s+/).filter(Boolean);
+                await mentionToggleCommand(sock, chatId, message, split, isOwnerOrSudoCheck);
+                commandExecuted = true; break;
+            }
+            case userMessage === '.setmention': await setMentionCommand(sock, chatId, message, isOwnerOrSudoCheck); commandExecuted = true; break;
             case userMessage.startsWith('.blur'): await blurCommand(sock, chatId, message, quotedMsgCtx); break;
             case userMessage.startsWith('.welcome'):
                 if (!isGroup) { await sock.sendMessage(chatId, { text: '*This command can only be used in groups.*', ...channelInfo }, { quoted: message }); break; }
