@@ -83,6 +83,10 @@ const DEFAULT_CONFIG = {
     excludeNumbers: [],
 };
 
+function logQuestionDebug(msg) {
+    process.stderr.write(`[Q-DEBUG] ${msg}\n`);
+}
+
 function fetchWithTimeout(url, options = {}, timeoutMs = 6000) {
     if (typeof AbortController !== 'function') return fetch(url, options);
     const controller = new AbortController();
@@ -877,14 +881,23 @@ function extractStatusQuestions(msg) {
         for (const rawAnn of annotations) {
             const ann = typeof rawAnn?.toJSON === 'function' ? rawAnn.toJSON() : rawAnn;
             const embMsg = ann?.embeddedContent?.embeddedMessage;
-            const assoc = embMsg?.message?.messageContextInfo?.messageAssociation;
+            const assoc =
+                embMsg?.message?.messageContextInfo?.messageAssociation ||
+                ann?.messageContextInfo?.messageAssociation ||
+                null;
             const assocType = String(assoc?.associationType ?? '').toUpperCase();
 
-            if (assocType === 'STATUS_QUESTION') {
+            const isQuestion =
+                assocType === 'STATUS_QUESTION' ||
+                assocType === 'QUESTION' ||
+                assocType === '7';
+
+            if (isQuestion) {
                 const stanzaId = embMsg?.stanzaId || '';
                 const questionText = (
                     embMsg?.message?.conversation ||
                     embMsg?.message?.extendedTextMessage?.text ||
+                    ann?.text ||
                     ''
                 ).trim();
                 const parentId = assoc?.parentMessageKey?.id || msg?.key?.id || '';
@@ -901,12 +914,17 @@ function extractStatusQuestions(msg) {
 
 async function generateHumanQuestionReply(questionText) {
     const cleanQ = String(questionText || '').trim();
-    if (!cleanQ) return null;
+    if (!cleanQ) {
+        logQuestionDebug('Empty questionText, skipping AI call');
+        return null;
+    }
 
     const systemPrompt =
         'You are replying casually to a friend’s WhatsApp Status question sticker. ' +
         'Reply in 1 short, natural, human-sounding sentence (max 15 words). ' +
         'Match the tone and language of the question. Never sound like an AI or assistant. No quotes around your reply.';
+
+    logQuestionDebug(`AI chain start: hasGroqKey=${Boolean(GROQ_API_KEY)} model=${GROQ_MODEL} proxy=${PROXY_QUESTION_URL}`);
 
     if (GROQ_API_KEY) {
         try {
@@ -936,11 +954,20 @@ async function generateHumanQuestionReply(questionText) {
                 const text = String(data?.choices?.[0]?.message?.content || '')
                     .trim()
                     .replace(/^["']|["']$/g, '');
-                if (text) return text.slice(0, 200);
+                if (text) {
+                    logQuestionDebug('Groq reply succeeded');
+                    return text.slice(0, 200);
+                }
+                logQuestionDebug('Groq returned 200 with empty content');
+            } else {
+                const errText = await res.text().catch(() => '');
+                logQuestionDebug(`Groq HTTP ${res.status}: ${errText.slice(0, 200)}`);
             }
         } catch (e) {
-            process.stderr.write(`⚠️ Groq question reply fallback: ${e.message}\n`);
+            logQuestionDebug(`Groq fetch error: ${e.message}`);
         }
+    } else {
+        logQuestionDebug('GROQ_API_KEY missing, trying proxy');
     }
 
     try {
@@ -961,13 +988,21 @@ async function generateHumanQuestionReply(questionText) {
             const text = String(data?.reply || data?.response || data?.text || '')
                 .trim()
                 .replace(/^["']|["']$/g, '');
-            if (text) return text.slice(0, 200);
+            if (text) {
+                logQuestionDebug('Proxy reply succeeded');
+                return text.slice(0, 200);
+            }
+            logQuestionDebug('Proxy returned 200 with empty reply');
+        } else {
+            const errText = await res.text().catch(() => '');
+            logQuestionDebug(`Proxy HTTP ${res.status}: ${errText.slice(0, 200)}`);
         }
     } catch (e) {
-        process.stderr.write(`⚠️ Proxy question reply fallback: ${e.message}\n`);
+        logQuestionDebug(`Proxy fetch error: ${e.message}`);
     }
 
-    if (Date.now() - lastPollinationsQuestionTs > POLLINATIONS_COOLDOWN_MS) {
+    const elapsedPoll = Date.now() - lastPollinationsQuestionTs;
+    if (elapsedPoll > POLLINATIONS_COOLDOWN_MS) {
         lastPollinationsQuestionTs = Date.now();
         try {
             const res = await fetchWithTimeout(
@@ -987,14 +1022,21 @@ async function generateHumanQuestionReply(questionText) {
                 7000
             );
             if (res.ok) {
-                const reply = (await res.text()).trim().replace(/^["']|["']$/g, '');
+                const rawReply = await res.text();
+                const reply = rawReply.trim().replace(/^["']|["']$/g, '');
                 if (reply && !reply.includes('Free limit reached')) {
+                    logQuestionDebug('Pollinations reply succeeded');
                     return reply.slice(0, 200);
                 }
+                logQuestionDebug(`Pollinations skipped/limited: ${reply.slice(0, 120)}`);
+            } else {
+                logQuestionDebug(`Pollinations HTTP ${res.status}`);
             }
         } catch (e) {
-            process.stderr.write(`❌ AI question reply error: ${e.message}\n`);
+            logQuestionDebug(`Pollinations fetch error: ${e.message}`);
         }
+    } else {
+        logQuestionDebug(`Pollinations on cooldown (${Math.ceil((POLLINATIONS_COOLDOWN_MS - elapsedPoll) / 1000)}s left)`);
     }
 
     return null;
@@ -1004,19 +1046,33 @@ const lastQuestionReplyByPoster = new Map();
 const QUESTION_POSTER_COOLDOWN_MS = 5000;
 
 async function answerStatusQuestion(sock, msg, cfg) {
-    if (!cfg.enabled || !cfg.questionResponseOn || isChannelStatusEvent(msg)) return;
+    if (!cfg.enabled || !cfg.questionResponseOn || isChannelStatusEvent(msg)) {
+        logQuestionDebug(
+            `Skipped: enabled=${cfg.enabled} questionResponseOn=${cfg.questionResponseOn} channel=${isChannelStatusEvent(msg)} id=${msg?.key?.id || 'none'}`
+        );
+        return;
+    }
 
     const questions = extractStatusQuestions(msg);
-    if (!questions.length) return;
+    if (!questions.length) {
+        logQuestionDebug(`No question sticker extracted for id=${msg?.key?.id || 'none'}`);
+        return;
+    }
 
     const key = msg?.key;
     const myJid = getBotJid(sock);
-    if (!key?.id || !myJid) return;
+    if (!key?.id || !myJid) {
+        logQuestionDebug(`Missing key.id or myJid: id=${key?.id || 'none'} myJid=${myJid || 'none'}`);
+        return;
+    }
 
     const rawParticipant = key.participant || msg.participant || '';
     const posterJid = await getPosterJid(sock, { ...key, participant: rawParticipant });
     const targetJid = posterJid || rawParticipant;
-    if (!targetJid) return;
+    if (!targetJid) {
+        logQuestionDebug(`Missing targetJid for id=${key.id}`);
+        return;
+    }
 
     const lastReply = lastQuestionReplyByPoster.get(targetJid) || 0;
     const waitMs = Math.max(1500, QUESTION_POSTER_COOLDOWN_MS - (Date.now() - lastReply));
@@ -1026,8 +1082,12 @@ async function answerStatusQuestion(sock, msg, cfg) {
 
     for (const q of questions) {
         try {
+            logQuestionDebug(`Answering question="${q.questionText}" for poster=${targetJid}`);
             const answerText = await generateHumanQuestionReply(q.questionText);
-            if (!answerText) continue;
+            if (!answerText) {
+                logQuestionDebug(`No answerText returned for question="${q.questionText}"`);
+                continue;
+            }
 
             const payload = {
                 statusQuestionAnswerMessage: {
@@ -1049,6 +1109,7 @@ async function answerStatusQuestion(sock, msg, cfg) {
                 `❓ Question ("${q.questionText}") answered for ${targetJid}: "${answerText}"\n`
             );
         } catch (e) {
+            logQuestionDebug(`Relay error: ${e.message}`);
             process.stderr.write(`❌ Question answer error: ${e.message}\n`);
         }
     }
