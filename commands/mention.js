@@ -2,364 +2,1061 @@ const fs = require('fs');
 const path = require('path');
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 
+let getCurrentStyle = () => 2;
+let getCurrentFont = () => 1;
+let applyFont = (text) => text;
+
+try {
+    const menuStyleMod = require('./menustyle');
+    if (typeof menuStyleMod.getCurrentStyle === 'function') {
+        getCurrentStyle = menuStyleMod.getCurrentStyle;
+    }
+} catch (e) {}
+
+try {
+    const menuFontMod = require('./menufont');
+    if (typeof menuFontMod.getCurrentFont === 'function') {
+        getCurrentFont = menuFontMod.getCurrentFont;
+    }
+    if (typeof menuFontMod.applyFont === 'function') {
+        applyFont = menuFontMod.applyFont;
+    }
+} catch (e) {}
+
+let langManager = null;
+try {
+    langManager = require('../language/manager');
+} catch (e) {}
+
+let botSettings = {};
+try {
+    botSettings = require('../settings');
+} catch (e) {}
+
+// Optional language pack (falls back safely to English if mention_lang.js is not created yet)
+const FALLBACK_TEXT = {
+    cmdName: 'mention',
+    setCmdName: 'setmention',
+    cmdOn: 'on',
+    cmdOff: 'off',
+    cmdStatus: 'status',
+    cmdReset: 'reset',
+    settingsTitle: 'MENTION SETTINGS',
+    cmdsTitle: 'MENTION COMMANDS',
+    status: 'Status',
+    type: 'Reply Type',
+    media: 'Media',
+    defaultText: 'Default ("Hi")',
+    on: 'ON',
+    off: 'OFF',
+    onSign: '✅',
+    offSign: '❌',
+    ownerOnlyTitle: 'OWNER ONLY',
+    ownerOnlyLine: 'Only Owner or Sudo can use this command.',
+    alreadyEnabledTitle: 'ALREADY ENABLED',
+    alreadyEnabledLine: 'Mention reply is already ON.',
+    alreadyDisabledTitle: 'ALREADY DISABLED',
+    alreadyDisabledLine: 'Mention reply is already OFF.',
+    updatedTitle: 'MENTION UPDATED',
+    resetLine: 'Mention reply reset to default ("Hi").',
+    usageTitle: 'USAGE',
+    usageLine: 'Use one of the options below:',
+    noQuotedLine: 'Reply to a message or media (text/sticker/image/video/audio/document).',
+    unsupportedLine: 'Unsupported media. Reply to text, sticker, image, video, audio, or document.',
+    emptyTextLine: 'Quoted text message is empty.',
+    downloadFailLine: 'Failed to download quoted media.',
+    tooLargeLine: 'File too large. Max size is 5 MB.',
+    saveFailLine: 'Failed to save mention media.',
+    mediaUpdatedLine: 'Mention reply media updated successfully.',
+};
+
+let SUPPORTED_LANGUAGES = { en: 'English' };
+let isRtlLang = () => false;
+let getMentionText = (lang, key) => FALLBACK_TEXT[key] || key;
+let resolveMentionSubcommand = (token) => normalizeToken(token);
+
+try {
+    const mentionLang = require('../language/mention_lang');
+    if (mentionLang.SUPPORTED_LANGUAGES) SUPPORTED_LANGUAGES = mentionLang.SUPPORTED_LANGUAGES;
+    if (typeof mentionLang.isRtlLang === 'function') isRtlLang = mentionLang.isRtlLang;
+    if (typeof mentionLang.getMentionText === 'function') getMentionText = mentionLang.getMentionText;
+    if (typeof mentionLang.resolveMentionSubcommand === 'function') {
+        resolveMentionSubcommand = mentionLang.resolveMentionSubcommand;
+    }
+} catch (e) {}
+
 const DATA_PATH = path.join(__dirname, '..', 'data', 'mention.json');
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
+const RLM = '\u200F';
 
-function loadState() {
-	try {
-		const raw = fs.readFileSync(DATA_PATH, 'utf8');
-		const state = JSON.parse(raw);
-		if (state && typeof state.assetPath === 'string' && state.assetPath.endsWith('assets/mention_default.webp')) {
-			return { enabled: !!state.enabled, assetPath: '', type: 'text' };
-		}
-		return state;
-	} catch {
-		return { enabled: false, assetPath: '', type: 'text' };
-	}
+const DEFAULT_CONFIG = {
+    enabled: false,
+    assetPath: '',
+    type: 'text',
+    mimetype: '',
+    ptt: false,
+    gifPlayback: false,
+    fileName: '',
+};
+
+let activeUserId = process.env.USER_ID || null;
+let lastRemoteSyncAt = 0;
+const REMOTE_SYNC_INTERVAL_MS = 600000;
+
+function normalizeToken(val) {
+    return String(val || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
 }
 
-function saveState(state) {
-	fs.mkdirSync(path.dirname(DATA_PATH), { recursive: true });
-	fs.writeFileSync(DATA_PATH, JSON.stringify(state, null, 2));
+function resolveActiveLang(sock = null, message = null) {
+    try {
+        const rawSender = message?.key?.participant || message?.key?.remoteJid || '';
+        const senderDigits = String(rawSender).split('@')[0].split(':')[0];
+        if (langManager) {
+            if (typeof langManager.getLastSelectedLanguage === 'function') {
+                const lastLang = langManager.getLastSelectedLanguage(senderDigits);
+                if (lastLang && SUPPORTED_LANGUAGES[String(lastLang).toLowerCase()]) {
+                    return String(lastLang).toLowerCase();
+                }
+            }
+            if (typeof langManager.getUserLanguage === 'function' && senderDigits) {
+                const userLang = langManager.getUserLanguage(senderDigits);
+                if (userLang && SUPPORTED_LANGUAGES[String(userLang).toLowerCase()]) {
+                    return String(userLang).toLowerCase();
+                }
+            }
+        }
+    } catch (e) {}
+
+    const fallback = String(
+        sock?.slotMeta?.language ||
+            botSettings?.botLanguage ||
+            process.env.BOT_LANGUAGE ||
+            'en'
+    ).toLowerCase();
+    return SUPPORTED_LANGUAGES[fallback] ? fallback : 'en';
+}
+
+function isCommandAllowedForLang(message, langCode) {
+    const rawText = String(
+        message?.message?.conversation ||
+            message?.message?.extendedTextMessage?.text ||
+            message?.message?.imageMessage?.caption ||
+            message?.message?.videoMessage?.caption ||
+            ''
+    ).trim();
+    const firstPart = rawText.split(/\s+/)[0] || '';
+    const withoutPrefix = firstPart.replace(/^[./!#]+/, '');
+    if (!withoutPrefix) return true;
+
+    const n = normalizeToken(withoutPrefix);
+    const active = String(langCode || 'en').toLowerCase();
+    const expectedCmd = getMentionText(active, 'cmdName');
+    const expectedSetCmd = getMentionText(active, 'setCmdName');
+    return (
+        Boolean(expectedCmd && n === normalizeToken(expectedCmd)) ||
+        Boolean(expectedSetCmd && n === normalizeToken(expectedSetCmd)) ||
+        ((n === 'mention' || n === 'setmention') && (active === 'en' || active === 'pcm'))
+    );
+}
+
+function getSupabaseCredentials() {
+    const url = (
+        process.env.SUPABASE_URL ||
+        process.env.NEXT_PUBLIC_SUPABASE_URL ||
+        ''
+    ).trim();
+    const key = (
+        process.env.SUPABASE_SERVICE_KEY ||
+        process.env.SUPABASE_SERVICE_ROLE_KEY ||
+        process.env.SUPABASE_ANON_KEY ||
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+        ''
+    ).trim();
+    return { url, key };
+}
+
+function normalizeMentionConfig(raw = {}) {
+    let assetPath = typeof raw.assetPath === 'string' ? raw.assetPath : '';
+    let type = typeof raw.type === 'string' ? raw.type : 'text';
+
+    if (assetPath.endsWith('assets/mention_default.webp')) {
+        assetPath = '';
+        type = 'text';
+    }
+
+    return {
+        enabled: Boolean(raw.enabled),
+        assetPath,
+        type,
+        mimetype: typeof raw.mimetype === 'string' ? raw.mimetype : '',
+        ptt: Boolean(raw.ptt),
+        gifPlayback: Boolean(raw.gifPlayback),
+        fileName: typeof raw.fileName === 'string' ? raw.fileName : '',
+    };
+}
+
+function loadState() {
+    try {
+        if (fs.existsSync(DATA_PATH)) {
+            const parsed = JSON.parse(fs.readFileSync(DATA_PATH, 'utf8'));
+            return normalizeMentionConfig(parsed);
+        }
+    } catch (e) {}
+    return { ...DEFAULT_CONFIG };
+}
+
+function writeConfigDiskOnly(normalized) {
+    try {
+        fs.mkdirSync(path.dirname(DATA_PATH), { recursive: true });
+        fs.writeFileSync(DATA_PATH, JSON.stringify(normalized, null, 2));
+    } catch (e) {}
+}
+
+async function resolveTargetUserId(userIdOverride = null) {
+    if (userIdOverride) {
+        activeUserId = userIdOverride;
+        return userIdOverride;
+    }
+    if (process.env.USER_ID) {
+        activeUserId = process.env.USER_ID;
+        return process.env.USER_ID;
+    }
+    if (activeUserId) return activeUserId;
+    if (langManager && typeof langManager.resolveTargetUserId === 'function') {
+        const found = await langManager.resolveTargetUserId().catch(() => null);
+        if (found) {
+            activeUserId = found;
+            return found;
+        }
+    }
+    return null;
+}
+
+async function pushMentionToSupabase(normalized, userIdOverride = null) {
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
+    const userId = await resolveTargetUserId(userIdOverride);
+    if (!supabaseUrl || !supabaseKey || !userId) return;
+
+    try {
+        const getRes = await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+            {
+                headers: {
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
+                },
+            }
+        );
+        if (!getRes.ok) return;
+        const rows = await getRes.json();
+        const existingControls =
+            rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
+                ? rows[0].bot_controls
+                : {};
+
+        const nextControls = {
+            ...existingControls,
+            mention: normalized.enabled,
+            mentionConfig: normalized,
+        };
+
+        await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}`,
+            {
+                method: 'PATCH',
+                headers: {
+                    'Content-Type': 'application/json',
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
+                },
+                body: JSON.stringify({ bot_controls: nextControls }),
+            }
+        );
+    } catch (e) {
+        console.error('mention push error:', e.message);
+    }
+}
+
+function saveState(nextConfig, userIdOverride = null) {
+    const normalized = normalizeMentionConfig(nextConfig);
+    writeConfigDiskOnly(normalized);
+    lastRemoteSyncAt = Date.now();
+    pushMentionToSupabase(normalized, userIdOverride).catch(() => {});
+    return normalized;
+}
+
+async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
+    if (sock?.slotMeta?.userId) {
+        activeUserId = sock.slotMeta.userId;
+    }
+
+    const localCfg = loadState();
+    const now = Date.now();
+    if (!force && now - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) {
+        return localCfg;
+    }
+    lastRemoteSyncAt = now;
+
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
+    const userId = await resolveTargetUserId(sock?.slotMeta?.userId || null);
+    if (!supabaseUrl || !supabaseKey || !userId) return localCfg;
+
+    try {
+        const res = await fetch(
+            `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
+            {
+                headers: {
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
+                },
+            }
+        );
+        if (!res.ok) return localCfg;
+        const rows = await res.json();
+        const remoteControls = rows?.[0]?.bot_controls;
+        if (!remoteControls || typeof remoteControls !== 'object') return localCfg;
+
+        const remoteMention =
+            remoteControls.mentionConfig && typeof remoteControls.mentionConfig === 'object'
+                ? remoteControls.mentionConfig
+                : {};
+
+        const normalizedRemote = normalizeMentionConfig({
+            ...localCfg,
+            ...remoteMention,
+            enabled:
+                typeof remoteControls.mention === 'boolean'
+                    ? remoteControls.mention
+                    : typeof remoteMention.enabled === 'boolean'
+                        ? remoteMention.enabled
+                        : localCfg.enabled,
+        });
+
+        if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
+            writeConfigDiskOnly(normalizedRemote);
+        }
+        return normalizedRemote;
+    } catch (e) {
+        console.error('mention sync error:', e.message);
+    }
+
+    return localCfg;
+}
+
+function applyRtlDirection(text, rtl = false) {
+    if (!rtl || !text) return text;
+    return String(text)
+        .split('\n')
+        .map((line) => (line.trim() ? `${RLM}${line}` : line))
+        .join('\n');
+}
+
+function buildStyledMessage(sections, styleOverride = null, fontOverride = null, langCode = 'en') {
+    const styleId = Number(styleOverride || getCurrentStyle() || 2);
+    const rtl = isRtlLang(langCode);
+    let fullMessage = '';
+
+    for (const section of sections) {
+        const safeLines = (section.lines || []).map((line) => String(line || '').trim());
+        if (styleId === 1) {
+            fullMessage += `╭──◆「 *${section.title}* 」◆\n├\n`;
+            for (const line of safeLines) fullMessage += `├◇ ${line}\n`;
+            fullMessage += `├\n╰─┬─★─☆─♪♪─◆\n\n`;
+        } else if (styleId === 2) {
+            fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
+            for (const line of safeLines) fullMessage += `▤ ${line}\n`;
+            fullMessage += `◈──────────────────────◈\n\n`;
+        } else if (styleId === 3) {
+            fullMessage += `╔══════════════════╗\n║ *${section.title}*\n║ ══════════════════\n`;
+            for (const line of safeLines) fullMessage += `║ ${line}\n`;
+            fullMessage += `╚══════════════════╝\n\n`;
+        } else if (styleId === 4) {
+            fullMessage += `╭──〔 *${section.title}* 〕─┈𓊉꧂\n║     ╭──────────────┈❀\n`;
+            for (const line of safeLines) fullMessage += `║☠║ ${line}\n`;
+            fullMessage += `║     ╰──────────────┈❀\n╰───────────────────┈𓊉꧂\n\n`;
+        } else if (styleId === 5) {
+            fullMessage += `  🌀◈── *${section.title}* ──◈❃🌸❃\n\n╭──────────●●➤\n`;
+            for (const line of safeLines) fullMessage += `┊ ${line}\n`;
+            fullMessage += `╰──────·••─────•────●○\n\n`;
+        } else if (styleId === 6) {
+            fullMessage += `╭──〈 *${section.title}* 〉──💕⃝🕊️\n`;
+            for (const line of safeLines) fullMessage += `⚚  ${line}\n`;
+            fullMessage += `╰────────────────✌︎㋡\n\n`;
+        } else if (styleId === 7) {
+            fullMessage += `╔══════════════════❥❥❥\n✧  *${section.title}*\n╚══════════════════❥❥❥\n`;
+            for (const line of safeLines) fullMessage += `✧  ${line}\n`;
+            fullMessage += `\n`;
+        } else {
+            fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
+            for (const line of safeLines) fullMessage += `▤ ${line}\n`;
+            fullMessage += `◈──────────────────────◈\n\n`;
+        }
+    }
+
+    if (styleId === 1) fullMessage += `╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
+    else if (styleId === 2 || !styleId) fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+    else if (styleId === 3) fullMessage += `╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
+    else if (styleId === 4) fullMessage += `╭─〔 *WALLYJAYTECH-MD* 〕──┈𓊉꧂\n╰─────────────────┈𓊉꧂`;
+    else if (styleId === 5) fullMessage += `╭──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╰──────·••─────•────●○`;
+    else if (styleId === 6) fullMessage += `╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n╰──────────────✌︎㋡`;
+    else if (styleId === 7) fullMessage += `╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`;
+    else fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+
+    try {
+        const fontId = Number(fontOverride || getCurrentFont() || 1);
+        fullMessage = fullMessage
+            .split(/(https?:\/\/\S+)/g)
+            .map((part, i) => (i % 2 === 1 ? part : applyFont(part, fontId)))
+            .join('');
+    } catch (e) {}
+
+    return applyRtlDirection(fullMessage, rtl);
+}
+
+function formatBoolWithSign(isOn, langCode = 'en') {
+    const sign = isOn ? getMentionText(langCode, 'onSign') : getMentionText(langCode, 'offSign');
+    const word = isOn ? getMentionText(langCode, 'on') : getMentionText(langCode, 'off');
+    return `${sign} ${word}`;
+}
+
+function formatAlreadyCard(title, statusLine, tipLine, langCode = 'en') {
+    return buildStyledMessage(
+        [{ title: `⚠️ ${title}`, lines: [statusLine, '', `💡 ${tipLine}`] }],
+        null,
+        null,
+        langCode
+    );
+}
+
+function formatUsageCard(title, detailLine, syntaxLine, langCode = 'en') {
+    return buildStyledMessage(
+        [{ title: `✕ ${title}`, lines: [detailLine, `• ${syntaxLine}`] }],
+        null,
+        null,
+        langCode
+    );
+}
+
+function getCommandListSection(langCode = 'en') {
+    const cmd = getMentionText(langCode, 'cmdName');
+    const setCmd = getMentionText(langCode, 'setCmdName');
+    const onCmd = getMentionText(langCode, 'cmdOn');
+    const offCmd = getMentionText(langCode, 'cmdOff');
+    const statusCmd = getMentionText(langCode, 'cmdStatus');
+    const resetCmd = getMentionText(langCode, 'cmdReset');
+
+    return {
+        title: getMentionText(langCode, 'cmdsTitle'),
+        lines: [
+            `• .${cmd} ${onCmd}`,
+            `• .${cmd} ${offCmd}`,
+            `• .${cmd} ${statusCmd}`,
+            `• .${cmd} ${resetCmd}`,
+            `• .${setCmd} (reply to media/text)`,
+        ],
+    };
+}
+
+function formatStatusCard(config, includeCommands = false, langCode = 'en') {
+    const cfg = normalizeMentionConfig(config);
+    const mediaLabel = cfg.assetPath
+        ? path.basename(cfg.assetPath)
+        : getMentionText(langCode, 'defaultText');
+
+    const lines = [
+        `⚡ ${getMentionText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
+        `🎯 ${getMentionText(langCode, 'type')}: ${cfg.type.toUpperCase()}`,
+        `📎 ${getMentionText(langCode, 'media')}: ${mediaLabel}`,
+    ];
+
+    const sections = [{ title: getMentionText(langCode, 'settingsTitle'), lines }];
+    if (includeCommands) sections.push(getCommandListSection(langCode));
+    return buildStyledMessage(sections, null, null, langCode);
 }
 
 function unwrapMessage(rawMessage) {
-	let m = rawMessage;
-	for (let i = 0; i < 4 && m && typeof m === 'object'; i++) {
-		if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message;
-		else if (m.viewOnceMessage?.message) m = m.viewOnceMessage.message;
-		else if (m.viewOnceMessageV2?.message) m = m.viewOnceMessageV2.message;
-		else if (m.viewOnceMessageV2Extension?.message) m = m.viewOnceMessageV2Extension.message;
-		else break;
-	}
-	return m || {};
+    let m = rawMessage;
+    for (let i = 0; i < 4 && m && typeof m === 'object'; i++) {
+        if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message;
+        else if (m.viewOnceMessage?.message) m = m.viewOnceMessage.message;
+        else if (m.viewOnceMessageV2?.message) m = m.viewOnceMessageV2.message;
+        else if (m.viewOnceMessageV2Extension?.message) m = m.viewOnceMessageV2Extension.message;
+        else break;
+    }
+    return m || {};
 }
 
 function normalizeUserPart(jid) {
-	return String(jid || '').split('@')[0].split(':')[0].trim();
+    return String(jid || '').split('@')[0].split(':')[0].trim();
 }
 
 async function getBotIdentifiers(sock) {
-	const ids = new Set();
-	const nums = new Set();
+    const ids = new Set();
+    const nums = new Set();
 
-	const rawId = sock.user?.id || sock.user?.jid || '';
-	const rawLid = sock.user?.lid || '';
+    const rawId = sock.user?.id || sock.user?.jid || '';
+    const rawLid = sock.user?.lid || '';
 
-	if (rawId) {
-		const botNum = normalizeUserPart(rawId);
-		ids.add(rawId);
-		if (botNum) {
-			nums.add(botNum);
-			ids.add(`${botNum}@s.whatsapp.net`);
-			ids.add(`${botNum}@whatsapp.net`);
-		}
-	}
+    if (rawId) {
+        const botNum = normalizeUserPart(rawId);
+        ids.add(rawId);
+        if (botNum) {
+            nums.add(botNum);
+            ids.add(`${botNum}@s.whatsapp.net`);
+            ids.add(`${botNum}@whatsapp.net`);
+        }
+    }
 
-	if (rawLid) {
-		const botLidNum = normalizeUserPart(rawLid);
-		ids.add(rawLid);
-		if (botLidNum) {
-			nums.add(botLidNum);
-			ids.add(`${botLidNum}@lid`);
-		}
-	}
+    if (rawLid) {
+        const botLidNum = normalizeUserPart(rawLid);
+        ids.add(rawLid);
+        if (botLidNum) {
+            nums.add(botLidNum);
+            ids.add(`${botLidNum}@lid`);
+        }
+    }
 
-	return { ids, nums };
+    return { ids, nums };
 }
 
-async function isJidMatchingBot(sock, jid, botIds, botNums) {
-	if (!jid) return false;
-	const str = String(jid);
-	const userPart = normalizeUserPart(str);
+async function isJidMatchingBot(sock, chatId, jid, botIds, botNums) {
+    if (!jid) return false;
+    const str = String(jid);
+    const userPart = normalizeUserPart(str);
 
-	if (botIds.has(str) || botNums.has(userPart)) return true;
+    if (botIds.has(str) || botNums.has(userPart)) return true;
 
-	// Resolve @lid mention to phone number JID if Baileys lidMapping is available
-	if (str.endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
-		try {
-			const pn = await sock.signalRepository.lidMapping.getPNForLID(str);
-			const pnNum = normalizeUserPart(pn);
-			if (pnNum && botNums.has(pnNum)) return true;
-		} catch {}
-	}
+    if (str.endsWith('@lid')) {
+        if (sock?.signalRepository?.lidMapping?.getPNForLID) {
+            try {
+                const pn = await sock.signalRepository.lidMapping.getPNForLID(str);
+                if (botNums.has(normalizeUserPart(pn))) return true;
+            } catch {}
+        }
+        if (String(chatId || '').endsWith('@g.us')) {
+            try {
+                const meta = await sock.groupMetadata(chatId);
+                const match = (meta?.participants || []).find(
+                    (p) => p.id === str || p.lid === str
+                );
+                const resolved = match?.phoneNumber || match?.jid || '';
+                if (botNums.has(normalizeUserPart(resolved))) return true;
+            } catch {}
+        }
+    }
 
-	return false;
+    return false;
 }
 
 async function handleMentionDetection(sock, chatId, message) {
-	try {
-		if (message.key?.fromMe) return;
+    try {
+        const state = await syncMentionFromSupabaseIfAvailable(sock, false);
+        const { ids: botIds, nums: botNums } = await getBotIdentifiers(sock);
+        if (!botNums.size) return;
 
-		const state = loadState();
-		if (!state.enabled) return;
+        const msg = unwrapMessage(message.message);
 
-		const { ids: botIds, nums: botNums } = await getBotIdentifiers(sock);
-		if (!botNums.size) return;
+        const contexts = [
+            msg.extendedTextMessage?.contextInfo,
+            msg.imageMessage?.contextInfo,
+            msg.videoMessage?.contextInfo,
+            msg.documentMessage?.contextInfo,
+            msg.documentWithCaptionMessage?.message?.documentMessage?.contextInfo,
+            msg.stickerMessage?.contextInfo,
+            msg.audioMessage?.contextInfo,
+            msg.buttonsResponseMessage?.contextInfo,
+            msg.listResponseMessage?.contextInfo,
+        ].filter(Boolean);
 
-		const msg = unwrapMessage(message.message);
+        const mentioned = [];
+        for (const c of contexts) {
+            if (Array.isArray(c.mentionedJid)) {
+                mentioned.push(...c.mentionedJid);
+            }
+        }
+        if (Array.isArray(msg.extendedTextMessage?.mentionedJid)) {
+            mentioned.push(...msg.extendedTextMessage.mentionedJid);
+        }
+        if (Array.isArray(msg.mentionedJid)) {
+            mentioned.push(...msg.mentionedJid);
+        }
 
-		// Collect contextInfo from all common message types
-		const contexts = [
-			msg.extendedTextMessage?.contextInfo,
-			msg.imageMessage?.contextInfo,
-			msg.videoMessage?.contextInfo,
-			msg.documentMessage?.contextInfo,
-			msg.documentWithCaptionMessage?.message?.documentMessage?.contextInfo,
-			msg.stickerMessage?.contextInfo,
-			msg.audioMessage?.contextInfo,
-			msg.buttonsResponseMessage?.contextInfo,
-			msg.listResponseMessage?.contextInfo,
-		].filter(Boolean);
+        process.stderr.write(
+            `[MENTION-DEBUG] chat=${chatId} enabled=${state.enabled} fromMe=${Boolean(message.key?.fromMe)} botId=${sock.user?.id || 'none'} botLid=${sock.user?.lid || 'none'} mentioned=${JSON.stringify(mentioned)}\n`
+        );
 
-		const mentioned = [];
-		for (const c of contexts) {
-			if (Array.isArray(c.mentionedJid)) {
-				mentioned.push(...c.mentionedJid);
-			}
-		}
+        if (message.key?.fromMe) return;
+        if (!state.enabled) return;
 
-		if (Array.isArray(msg.extendedTextMessage?.mentionedJid)) {
-			mentioned.push(...msg.extendedTextMessage.mentionedJid);
-		}
-		if (Array.isArray(msg.mentionedJid)) {
-			mentioned.push(...msg.mentionedJid);
-		}
+        let isBotMentioned = false;
 
-		let isBotMentioned = false;
+        if (mentioned.length > 0) {
+            for (const jid of mentioned) {
+                if (await isJidMatchingBot(sock, chatId, jid, botIds, botNums)) {
+                    isBotMentioned = true;
+                    break;
+                }
+            }
+        }
 
-		if (mentioned.length > 0) {
-			for (const jid of mentioned) {
-				if (await isJidMatchingBot(sock, jid, botIds, botNums)) {
-					isBotMentioned = true;
-					break;
-				}
-			}
-		}
+        if (!isBotMentioned) {
+            const rawText = String(
+                msg.conversation ||
+                msg.extendedTextMessage?.text ||
+                msg.imageMessage?.caption ||
+                msg.videoMessage?.caption ||
+                msg.documentMessage?.caption ||
+                ''
+            );
+            if (rawText) {
+                const compact = rawText.replace(/\s+/g, '');
+                for (const num of botNums) {
+                    const re = new RegExp(`@${num}\\b`);
+                    if (re.test(compact)) {
+                        isBotMentioned = true;
+                        break;
+                    }
+                }
+            }
+        }
 
-		// Fallback: check raw text/caption for @botNumber or @botLid
-		if (!isBotMentioned) {
-			const rawText = String(
-				msg.conversation ||
-				msg.extendedTextMessage?.text ||
-				msg.imageMessage?.caption ||
-				msg.videoMessage?.caption ||
-				msg.documentMessage?.caption ||
-				''
-			);
-			if (rawText) {
-				const compact = rawText.replace(/\s+/g, '');
-				for (const num of botNums) {
-					const re = new RegExp(`@${num}\\b`);
-					if (re.test(compact)) {
-						isBotMentioned = true;
-						break;
-					}
-				}
-			}
-		}
+        if (!isBotMentioned) return;
 
-		if (!isBotMentioned) return;
+        if (!state.assetPath) {
+            await sock.sendMessage(chatId, { text: 'Hi' }, { quoted: message });
+            return;
+        }
 
-		// Send custom asset or default fallback
-		if (!state.assetPath) {
-			await sock.sendMessage(chatId, { text: 'Hi' }, { quoted: message });
-			return;
-		}
+        const assetPath = path.join(__dirname, '..', state.assetPath);
+        if (!fs.existsSync(assetPath)) {
+            await sock.sendMessage(chatId, { text: 'Hi' }, { quoted: message });
+            return;
+        }
 
-		const assetPath = path.join(__dirname, '..', state.assetPath);
-		if (!fs.existsSync(assetPath)) {
-			await sock.sendMessage(chatId, { text: 'Hi' }, { quoted: message });
-			return;
-		}
+        try {
+            if (state.type === 'sticker') {
+                await sock.sendMessage(chatId, { sticker: fs.readFileSync(assetPath) }, { quoted: message });
+                return;
+            }
 
-		try {
-			if (state.type === 'sticker') {
-				await sock.sendMessage(chatId, { sticker: fs.readFileSync(assetPath) }, { quoted: message });
-				return;
-			}
+            const payload = {};
+            if (state.type === 'image') {
+                payload.image = fs.readFileSync(assetPath);
+            } else if (state.type === 'video') {
+                payload.video = fs.readFileSync(assetPath);
+                if (state.gifPlayback) payload.gifPlayback = true;
+            } else if (state.type === 'audio') {
+                payload.audio = fs.readFileSync(assetPath);
+                payload.mimetype = state.mimetype || 'audio/mpeg';
+                if (typeof state.ptt === 'boolean') payload.ptt = state.ptt;
+            } else if (state.type === 'document' || state.type === 'file') {
+                payload.document = fs.readFileSync(assetPath);
+                payload.mimetype = state.mimetype || 'application/octet-stream';
+                payload.fileName = state.fileName || path.basename(assetPath);
+            } else if (state.type === 'text') {
+                payload.text = fs.readFileSync(assetPath, 'utf8') || 'Hi';
+            } else {
+                payload.text = 'Hi';
+            }
 
-			const payload = {};
-			if (state.type === 'image') {
-				payload.image = fs.readFileSync(assetPath);
-			} else if (state.type === 'video') {
-				payload.video = fs.readFileSync(assetPath);
-				if (state.gifPlayback) payload.gifPlayback = true;
-			} else if (state.type === 'audio') {
-				payload.audio = fs.readFileSync(assetPath);
-				payload.mimetype = state.mimetype || 'audio/mpeg';
-				if (typeof state.ptt === 'boolean') payload.ptt = state.ptt;
-			} else if (state.type === 'document' || state.type === 'file') {
-				payload.document = fs.readFileSync(assetPath);
-				payload.mimetype = state.mimetype || 'application/octet-stream';
-				payload.fileName = state.fileName || path.basename(assetPath);
-			} else if (state.type === 'text') {
-				payload.text = fs.readFileSync(assetPath, 'utf8') || 'Hi';
-			} else {
-				payload.text = 'Hi';
-			}
-
-			await sock.sendMessage(chatId, payload, { quoted: message });
-		} catch (e) {
-			await sock.sendMessage(chatId, { text: 'Hi' }, { quoted: message });
-		}
-	} catch (err) {
-		console.error('handleMentionDetection error:', err);
-	}
+            await sock.sendMessage(chatId, payload, { quoted: message });
+        } catch (e) {
+            await sock.sendMessage(chatId, { text: 'Hi' }, { quoted: message });
+        }
+    } catch (err) {
+        console.error('handleMentionDetection error:', err);
+    }
 }
 
-async function mentionToggleCommand(sock, chatId, message, args, isOwner) {
-	if (!isOwner) {
-		return sock.sendMessage(chatId, { text: 'Only Owner or Sudo can use this command.' }, { quoted: message });
-	}
-	const rawArg = Array.isArray(args) ? args.join(' ') : String(args || '');
-	const onoff = rawArg.trim().toLowerCase();
-	if (!['on', 'off'].includes(onoff)) {
-		return sock.sendMessage(chatId, { text: 'Usage: .mention on|off' }, { quoted: message });
-	}
-	const state = loadState();
-	state.enabled = onoff === 'on';
-	saveState(state);
-	return sock.sendMessage(
-		chatId,
-		{ text: `Mention reply ${state.enabled ? 'enabled' : 'disabled'}.` },
-		{ quoted: message }
-	);
+function cleanupCustomMentionFiles(stateBefore) {
+    try {
+        fs.mkdirSync(ASSETS_DIR, { recursive: true });
+        for (const f of fs.readdirSync(ASSETS_DIR)) {
+            if (f.startsWith('mention_custom.')) {
+                try { fs.unlinkSync(path.join(ASSETS_DIR, f)); } catch {}
+            }
+        }
+        if (
+            stateBefore?.assetPath &&
+            stateBefore.assetPath.startsWith('assets/') &&
+            !stateBefore.assetPath.endsWith('mention_default.webp')
+        ) {
+            const prevPath = path.join(__dirname, '..', stateBefore.assetPath);
+            if (fs.existsSync(prevPath)) {
+                try { fs.unlinkSync(prevPath); } catch {}
+            }
+        }
+    } catch (e) {
+        console.warn('cleanup previous assets failed:', e?.message || e);
+    }
 }
 
-async function setMentionCommand(sock, chatId, message, isOwner) {
-	if (!isOwner) {
-		return sock.sendMessage(chatId, { text: 'Only Owner or Sudo can use this command.' }, { quoted: message });
-	}
+async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = false) {
+    if (sock?.slotMeta?.userId) activeUserId = sock.slotMeta.userId;
+    const uid = await resolveTargetUserId(sock?.slotMeta?.userId || null);
+    if (langManager && typeof langManager.syncFromSupabase === 'function') {
+        await langManager.syncFromSupabase(uid, true).catch(() => {});
+    }
+    const langCode = resolveActiveLang(sock, message);
+    if (!isCommandAllowedForLang(message, langCode)) return;
 
-	const unwrapped = unwrapMessage(message.message);
-	const ctx =
-		unwrapped.extendedTextMessage?.contextInfo ||
-		unwrapped.imageMessage?.contextInfo ||
-		unwrapped.videoMessage?.contextInfo;
-	const qMsg = unwrapMessage(ctx?.quotedMessage);
+    if (!isOwner) {
+        return sock.sendMessage(
+            chatId,
+            {
+                text: buildStyledMessage(
+                    [{ title: getMentionText(langCode, 'ownerOnlyTitle'), lines: [getMentionText(langCode, 'ownerOnlyLine')] }],
+                    null,
+                    null,
+                    langCode
+                ),
+            },
+            { quoted: message }
+        );
+    }
 
-	if (!qMsg || !Object.keys(qMsg).length) {
-		return sock.sendMessage(
-			chatId,
-			{ text: 'Reply to a message or media (sticker/image/video/audio/document).' },
-			{ quoted: message }
-		);
-	}
+    const current = await syncMentionFromSupabaseIfAvailable(sock, true);
+    const rawArg = Array.isArray(args) ? args.join(' ') : String(args || '');
+    const first = resolveMentionSubcommand(rawArg.trim().split(/\s+/)[0], langCode);
 
-	let type = 'sticker';
-	let dataType = '';
-	let buf;
+    const cmd = getMentionText(langCode, 'cmdName');
+    const onCmd = getMentionText(langCode, 'cmdOn');
+    const offCmd = getMentionText(langCode, 'cmdOff');
 
-	if (qMsg.stickerMessage) { dataType = 'stickerMessage'; type = 'sticker'; }
-	else if (qMsg.imageMessage) { dataType = 'imageMessage'; type = 'image'; }
-	else if (qMsg.videoMessage) { dataType = 'videoMessage'; type = 'video'; }
-	else if (qMsg.audioMessage) { dataType = 'audioMessage'; type = 'audio'; }
-	else if (qMsg.documentMessage) { dataType = 'documentMessage'; type = 'document'; }
-	else if (qMsg.conversation || qMsg.extendedTextMessage?.text) { type = 'text'; }
-	else {
-		return sock.sendMessage(
-			chatId,
-			{ text: 'Unsupported. Reply to text/sticker/image/video/audio/document.' },
-			{ quoted: message }
-		);
-	}
+    if (!first) {
+        return sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(current, true, langCode) },
+            { quoted: message }
+        );
+    }
 
-	if (type === 'text') {
-		buf = Buffer.from(qMsg.conversation || qMsg.extendedTextMessage?.text || '', 'utf8');
-		if (!buf.length) return sock.sendMessage(chatId, { text: 'Empty text.' }, { quoted: message });
-	} else {
-		try {
-			const media = qMsg[dataType];
-			if (!media) throw new Error('No media');
-			const stream = await downloadContentFromMessage(media, type);
-			const chunks = [];
-			for await (const chunk of stream) chunks.push(chunk);
-			buf = Buffer.concat(chunks);
-		} catch (e) {
-			console.error('download error:', e);
-			return sock.sendMessage(chatId, { text: 'Failed to download media.' }, { quoted: message });
-		}
-	}
+    if (first === 'status') {
+        return sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(current, false, langCode) },
+            { quoted: message }
+        );
+    }
 
-	if (buf.length > 5 * 1024 * 1024) {
-		return sock.sendMessage(chatId, { text: 'File too large. Max 5 MB.' }, { quoted: message });
-	}
+    if (first === 'on' || first === 'enable') {
+        if (current.enabled) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getMentionText(langCode, 'alreadyEnabledTitle'),
+                        getMentionText(langCode, 'alreadyEnabledLine'),
+                        `.${cmd} ${offCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
+        const updated = saveState({ ...current, enabled: true }, uid);
+        return sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false, langCode) },
+            { quoted: message }
+        );
+    }
 
-	let mimetype = qMsg[dataType]?.mimetype || '';
-	const fileName = qMsg.documentMessage?.fileName || '';
-	const ptt = !!qMsg.audioMessage?.ptt;
-	const gifPlayback = !!qMsg.videoMessage?.gifPlayback;
+    if (first === 'off' || first === 'disable') {
+        if (!current.enabled) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getMentionText(langCode, 'alreadyDisabledTitle'),
+                        getMentionText(langCode, 'alreadyDisabledLine'),
+                        `.${cmd} ${onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
+        const updated = saveState({ ...current, enabled: false }, uid);
+        return sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false, langCode) },
+            { quoted: message }
+        );
+    }
 
-	let ext = 'bin';
-	if (type === 'sticker') ext = 'webp';
-	else if (type === 'image') ext = mimetype.includes('png') ? 'png' : 'jpg';
-	else if (type === 'video') ext = 'mp4';
-	else if (type === 'audio') {
-		if (mimetype.includes('ogg') || mimetype.includes('opus')) { ext = 'ogg'; mimetype = 'audio/ogg; codecs=opus'; }
-		else if (mimetype.includes('mpeg') || mimetype.includes('mp3')) { ext = 'mp3'; mimetype = 'audio/mpeg'; }
-		else if (mimetype.includes('aac')) { ext = 'aac'; mimetype = 'audio/aac'; }
-		else if (mimetype.includes('wav')) { ext = 'wav'; mimetype = 'audio/wav'; }
-		else if (mimetype.includes('m4a') || mimetype.includes('mp4')) { ext = 'm4a'; mimetype = 'audio/mp4'; }
-		else { ext = 'mp3'; mimetype = 'audio/mpeg'; }
-	} else if (type === 'document') {
-		ext = path.extname(fileName).replace('.', '') || 'bin';
-	} else if (type === 'text') {
-		ext = 'txt';
-	}
+    if (first === 'reset') {
+        cleanupCustomMentionFiles(current);
+        const updated = saveState(
+            { ...DEFAULT_CONFIG, enabled: current.enabled },
+            uid
+        );
+        return sock.sendMessage(
+            chatId,
+            {
+                text: buildStyledMessage(
+                    [
+                        {
+                            title: `✅ ${getMentionText(langCode, 'updatedTitle')}`,
+                            lines: [getMentionText(langCode, 'resetLine')],
+                        },
+                        {
+                            title: getMentionText(langCode, 'settingsTitle'),
+                            lines: [
+                                `⚡ ${getMentionText(langCode, 'status')}: ${formatBoolWithSign(updated.enabled, langCode)}`,
+                                `🎯 ${getMentionText(langCode, 'type')}: ${updated.type.toUpperCase()}`,
+                                `📎 ${getMentionText(langCode, 'media')}: ${getMentionText(langCode, 'defaultText')}`,
+                            ],
+                        },
+                    ],
+                    null,
+                    null,
+                    langCode
+                ),
+            },
+            { quoted: message }
+        );
+    }
 
-	// Clean up previous custom mention files
-	const stateBefore = loadState();
-	try {
-		fs.mkdirSync(ASSETS_DIR, { recursive: true });
-		for (const f of fs.readdirSync(ASSETS_DIR)) {
-			if (f.startsWith('mention_custom.')) {
-				try { fs.unlinkSync(path.join(ASSETS_DIR, f)); } catch {}
-			}
-		}
-		if (
-			stateBefore.assetPath &&
-			stateBefore.assetPath.startsWith('assets/') &&
-			!stateBefore.assetPath.endsWith('mention_default.webp')
-		) {
-			const prevPath = path.join(__dirname, '..', stateBefore.assetPath);
-			if (fs.existsSync(prevPath)) {
-				try { fs.unlinkSync(prevPath); } catch {}
-			}
-		}
-	} catch (e) {
-		console.warn('cleanup previous assets failed:', e?.message || e);
-	}
-
-	const outName = `mention_custom.${ext}`;
-	const outPath = path.join(ASSETS_DIR, outName);
-	try {
-		fs.writeFileSync(outPath, buf);
-	} catch (e) {
-		console.error('write error:', e);
-		return sock.sendMessage(chatId, { text: 'Failed to save file.' }, { quoted: message });
-	}
-
-	const state = loadState();
-	state.assetPath = path.join('assets', outName);
-	state.type = type;
-	delete state.mimetype;
-	delete state.ptt;
-	delete state.gifPlayback;
-	delete state.fileName;
-
-	if (type === 'audio') {
-		state.mimetype = mimetype;
-		state.ptt = ptt;
-	} else if (type === 'video') {
-		state.gifPlayback = gifPlayback;
-	} else if (type === 'document') {
-		state.mimetype = mimetype || 'application/octet-stream';
-		state.fileName = fileName || outName;
-	}
-
-	saveState(state);
-	return sock.sendMessage(chatId, { text: 'Mention reply media updated.' }, { quoted: message });
+    return sock.sendMessage(
+        chatId,
+        {
+            text: formatUsageCard(
+                getMentionText(langCode, 'usageTitle'),
+                getMentionText(langCode, 'usageLine'),
+                `.${cmd} ${onCmd} | .${cmd} ${offCmd} | .${cmd} status | .${cmd} reset`,
+                langCode
+            ),
+        },
+        { quoted: message }
+    );
 }
 
-module.exports = { handleMentionDetection, mentionToggleCommand, setMentionCommand };
+async function setMentionCommand(sock, chatId, message, isOwner = false) {
+    if (sock?.slotMeta?.userId) activeUserId = sock.slotMeta.userId;
+    const uid = await resolveTargetUserId(sock?.slotMeta?.userId || null);
+    if (langManager && typeof langManager.syncFromSupabase === 'function') {
+        await langManager.syncFromSupabase(uid, true).catch(() => {});
+    }
+    const langCode = resolveActiveLang(sock, message);
+    if (!isCommandAllowedForLang(message, langCode)) return;
+
+    if (!isOwner) {
+        return sock.sendMessage(
+            chatId,
+            {
+                text: buildStyledMessage(
+                    [{ title: getMentionText(langCode, 'ownerOnlyTitle'), lines: [getMentionText(langCode, 'ownerOnlyLine')] }],
+                    null,
+                    null,
+                    langCode
+                ),
+            },
+            { quoted: message }
+        );
+    }
+
+    const unwrapped = unwrapMessage(message.message);
+    const ctx =
+        unwrapped.extendedTextMessage?.contextInfo ||
+        unwrapped.imageMessage?.contextInfo ||
+        unwrapped.videoMessage?.contextInfo;
+    const qMsg = unwrapMessage(ctx?.quotedMessage);
+
+    if (!qMsg || !Object.keys(qMsg).length) {
+        return sock.sendMessage(
+            chatId,
+            {
+                text: formatUsageCard(
+                    getMentionText(langCode, 'usageTitle'),
+                    getMentionText(langCode, 'noQuotedLine'),
+                    `.${getMentionText(langCode, 'setCmdName')}`,
+                    langCode
+                ),
+            },
+            { quoted: message }
+        );
+    }
+
+    let type = 'sticker';
+    let dataType = '';
+    let buf;
+
+    if (qMsg.stickerMessage) { dataType = 'stickerMessage'; type = 'sticker'; }
+    else if (qMsg.imageMessage) { dataType = 'imageMessage'; type = 'image'; }
+    else if (qMsg.videoMessage) { dataType = 'videoMessage'; type = 'video'; }
+    else if (qMsg.audioMessage) { dataType = 'audioMessage'; type = 'audio'; }
+    else if (qMsg.documentMessage) { dataType = 'documentMessage'; type = 'document'; }
+    else if (qMsg.conversation || qMsg.extendedTextMessage?.text) { type = 'text'; }
+    else {
+        return sock.sendMessage(
+            chatId,
+            {
+                text: formatUsageCard(
+                    getMentionText(langCode, 'usageTitle'),
+                    getMentionText(langCode, 'unsupportedLine'),
+                    `.${getMentionText(langCode, 'setCmdName')}`,
+                    langCode
+                ),
+            },
+            { quoted: message }
+        );
+    }
+
+    if (type === 'text') {
+        buf = Buffer.from(qMsg.conversation || qMsg.extendedTextMessage?.text || '', 'utf8');
+        if (!buf.length) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getMentionText(langCode, 'usageTitle'),
+                        getMentionText(langCode, 'emptyTextLine'),
+                        `.${getMentionText(langCode, 'setCmdName')}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
+    } else {
+        try {
+            const media = qMsg[dataType];
+            if (!media) throw new Error('No media');
+            const stream = await downloadContentFromMessage(media, type);
+            const chunks = [];
+            for await (const chunk of stream) chunks.push(chunk);
+            buf = Buffer.concat(chunks);
+        } catch (e) {
+            console.error('download error:', e);
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getMentionText(langCode, 'usageTitle'),
+                        getMentionText(langCode, 'downloadFailLine'),
+                        `.${getMentionText(langCode, 'setCmdName')}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
+    }
+
+    if (buf.length > 5 * 1024 * 1024) {
+        return sock.sendMessage(
+            chatId,
+            {
+                text: formatUsageCard(
+                    getMentionText(langCode, 'usageTitle'),
+                    getMentionText(langCode, 'tooLargeLine'),
+                    `.${getMentionText(langCode, 'setCmdName')}`,
+                    langCode
+                ),
+            },
+            { quoted: message }
+        );
+    }
+
+    let mimetype = qMsg[dataType]?.mimetype || '';
+    const fileName = qMsg.documentMessage?.fileName || '';
+    const ptt = !!qMsg.audioMessage?.ptt;
+    const gifPlayback = !!qMsg.videoMessage?.gifPlayback;
+
+    let ext = 'bin';
+    if (type === 'sticker') ext = 'webp';
+    else if (type === 'image') ext = mimetype.includes('png') ? 'png' : 'jpg';
+    else if (type === 'video') ext = 'mp4';
+    else if (type === 'audio') {
+        if (mimetype.includes('ogg') || mimetype.includes('opus')) { ext = 'ogg'; mimetype = 'audio/ogg; codecs=opus'; }
+        else if (mimetype.includes('mpeg') || mimetype.includes('mp3')) { ext = 'mp3'; mimetype = 'audio/mpeg'; }
+        else if (mimetype.includes('aac')) { ext = 'aac'; mimetype = 'audio/aac'; }
+        else if (mimetype.includes('wav')) { ext = 'wav'; mimetype = 'audio/wav'; }
+        else if (mimetype.includes('m4a') || mimetype.includes('mp4')) { ext = 'm4a'; mimetype = 'audio/mp4'; }
+        else { ext = 'mp3'; mimetype = 'audio/mpeg'; }
+    } else if (type === 'document') {
+        ext = path.extname(fileName).replace('.', '') || 'bin';
+    } else if (type === 'text') {
+        ext = 'txt';
+    }
+
+    const current = loadState();
+    cleanupCustomMentionFiles(current);
+
+    const outName = `mention_custom.${ext}`;
+    const outPath = path.join(ASSETS_DIR, outName);
+    try {
+        fs.writeFileSync(outPath, buf);
+    } catch (e) {
+        console.error('write error:', e);
+        return sock.sendMessage(
+            chatId,
+            {
+                text: formatUsageCard(
+                    getMentionText(langCode, 'usageTitle'),
+                    getMentionText(langCode, 'saveFailLine'),
+                    `.${getMentionText(langCode, 'setCmdName')}`,
+                    langCode
+                ),
+            },
+            { quoted: message }
+        );
+    }
+
+    const updated = saveState(
+        {
+            ...current,
+            assetPath: path.join('assets', outName),
+            type,
+            mimetype: type === 'audio' ? mimetype : type === 'document' ? (mimetype || 'application/octet-stream') : '',
+            ptt: type === 'audio' ? ptt : false,
+            gifPlayback: type === 'video' ? gifPlayback : false,
+            fileName: type === 'document' ? (fileName || outName) : '',
+        },
+        uid
+    );
+
+    return sock.sendMessage(
+        chatId,
+        {
+            text: buildStyledMessage(
+                [
+                    {
+                        title: `✅ ${getMentionText(langCode, 'updatedTitle')}`,
+                        lines: [getMentionText(langCode, 'mediaUpdatedLine')],
+                    },
+                    {
+                        title: getMentionText(langCode, 'settingsTitle'),
+                        lines: [
+                            `⚡ ${getMentionText(langCode, 'status')}: ${formatBoolWithSign(updated.enabled, langCode)}`,
+                            `🎯 ${getMentionText(langCode, 'type')}: ${updated.type.toUpperCase()}`,
+                            `📎 ${getMentionText(langCode, 'media')}: ${outName}`,
+                        ],
+                    },
+                ],
+                null,
+                null,
+                langCode
+            ),
+        },
+        { quoted: message }
+    );
+}
+
+module.exports = {
+    DEFAULT_CONFIG,
+    normalizeMentionConfig,
+    loadState,
+    saveState,
+    syncMentionFromSupabaseIfAvailable,
+    buildStyledMessage,
+    formatStatusCard,
+    handleMentionDetection,
+    mentionToggleCommand,
+    setMentionCommand,
+};
