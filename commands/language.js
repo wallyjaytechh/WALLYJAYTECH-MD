@@ -32,36 +32,25 @@ const languages = {
 };
 
 const languageAliases = {
-    'english': 'en',
-    'eng': 'en',
+    'english': 'en', 'eng': 'en',
     'hausa': 'ha',
-    'yoruba': 'yo',
-    'yorùbá': 'yo',
+    'yoruba': 'yo', 'yorùbá': 'yo',
     'igbo': 'ig',
-    'french': 'fr',
-    'francais': 'fr',
-    'français': 'fr',
-    'german': 'de',
-    'deutsch': 'de',
+    'french': 'fr', 'francais': 'fr', 'français': 'fr',
+    'german': 'de', 'deutsch': 'de',
     'arabic': 'ar',
     'chinese': 'zh',
     'hindi': 'hi',
-    'spanish': 'es',
-    'espanol': 'es',
-    'español': 'es',
-    'portuguese': 'pt',
-    'portugues': 'pt',
+    'spanish': 'es', 'espanol': 'es', 'español': 'es',
+    'portuguese': 'pt', 'portugues': 'pt',
     'russian': 'ru',
     'urdu': 'ur',
     'bengali': 'bn',
-    'pidgin': 'pcm',
-    'nigerian pidgin': 'pcm',
-    'italian': 'it',
-    'italiano': 'it',
+    'pidgin': 'pcm', 'nigerian pidgin': 'pcm',
+    'italian': 'it', 'italiano': 'it',
     'indonesian': 'id',
     'japanese': 'ja',
-    'swahili': 'sw',
-    'kiswahili': 'sw',
+    'swahili': 'sw', 'kiswahili': 'sw',
     'turkish': 'tr',
     'korean': 'ko',
     'vietnamese': 'vi',
@@ -374,7 +363,6 @@ function getTranslation(langCode, key) {
     return langTranslations[resolved]?.[key] || langTranslations['en'][key] || key;
 }
 
-// ---- BUILD STYLED MESSAGE ----
 function buildStyledMessage(styleId, title, contentLines) {
     if (styleId === 1) {
         let menu = `╭──◆「 *${title}* 」◆\n├\n`;
@@ -427,8 +415,7 @@ function buildStyledMessage(styleId, title, contentLines) {
 async function resolveSenderDigits(sock, message) {
     const raw = message?.key?.participant || message?.key?.remoteJid || '';
     const alt = message?.key?.participantAlt || message?.key?.remoteJidAlt || '';
-    const candidates = [alt, raw];
-    for (const jid of candidates) {
+    for (const jid of [alt, raw]) {
         const str = String(jid || '');
         if (str.endsWith('@s.whatsapp.net')) {
             const d = str.split('@')[0].split(':')[0].replace(/\D/g, '');
@@ -471,7 +458,6 @@ async function languageCommand(sock, chatId, message) {
             }
 
             content.push('', `*${t('usage')}* .language <code>`, `*${t('example')}* .language en`);
-
             let messageText = buildStyledMessage(styleId, t('title'), content);
             messageText = applyFont(messageText, fontId);
             return sock.sendMessage(chatId, { text: messageText }, { quoted: message });
