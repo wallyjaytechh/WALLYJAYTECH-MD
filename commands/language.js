@@ -31,6 +31,54 @@ const languages = {
     'ta': 'தமிழ்'
 };
 
+const languageAliases = {
+    'english': 'en',
+    'eng': 'en',
+    'hausa': 'ha',
+    'yoruba': 'yo',
+    'yorùbá': 'yo',
+    'igbo': 'ig',
+    'french': 'fr',
+    'francais': 'fr',
+    'français': 'fr',
+    'german': 'de',
+    'deutsch': 'de',
+    'arabic': 'ar',
+    'chinese': 'zh',
+    'hindi': 'hi',
+    'spanish': 'es',
+    'espanol': 'es',
+    'español': 'es',
+    'portuguese': 'pt',
+    'portugues': 'pt',
+    'russian': 'ru',
+    'urdu': 'ur',
+    'bengali': 'bn',
+    'pidgin': 'pcm',
+    'nigerian pidgin': 'pcm',
+    'italian': 'it',
+    'italiano': 'it',
+    'indonesian': 'id',
+    'japanese': 'ja',
+    'swahili': 'sw',
+    'kiswahili': 'sw',
+    'turkish': 'tr',
+    'korean': 'ko',
+    'vietnamese': 'vi',
+    'tamil': 'ta'
+};
+
+function resolveLanguageCode(rawInput) {
+    const cleaned = String(rawInput || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+    if (!cleaned) return '';
+    if (languages[cleaned]) return cleaned;
+    return languageAliases[cleaned] || '';
+}
+
 // ---- FLAGS FOR EACH LANGUAGE ----
 const flags = {
     'en': '🇬🇧', 'ha': '🇳🇬', 'yo': '🇳🇬', 'ig': '🇳🇬',
@@ -322,162 +370,131 @@ const langTranslations = {
 };
 
 function getTranslation(langCode, key) {
-    return langTranslations[langCode]?.[key] || langTranslations['en'][key] || key;
+    const resolved = resolveLanguageCode(langCode) || 'en';
+    return langTranslations[resolved]?.[key] || langTranslations['en'][key] || key;
 }
 
 // ---- BUILD STYLED MESSAGE ----
 function buildStyledMessage(styleId, title, contentLines) {
-    // --- STYLE 1 ---
     if (styleId === 1) {
         let menu = `╭──◆「 *${title}* 」◆\n├\n`;
-        for (const line of contentLines) {
-            menu += `├◇ ${line}\n`;
-        }
+        for (const line of contentLines) menu += `├◇ ${line}\n`;
         menu += `├\n╰─┬─★─☆─♪♪─◆\n\n╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
         return menu;
     }
-    // --- STYLE 2 ---
-    else if (styleId === 2) {
-        let menu = `◈──────────────────────◈\n`;
-        menu += `           *${title}*\n`;
-        menu += `◈──────────────────────◈\n\n`;
-        for (const line of contentLines) {
-            menu += `▤ ${line}\n`;
-        }
-        menu += `◈──────────────────────◈\n\n`;
-        menu += `◈──────────────────────◈\n`;
-        menu += `           *WALLYJAYTECH-MD*\n`;
-        menu += `◈──────────────────────◈`;
+    if (styleId === 2) {
+        let menu = `◈──────────────────────◈\n           *${title}*\n◈──────────────────────◈\n\n`;
+        for (const line of contentLines) menu += `▤ ${line}\n`;
+        menu += `◈──────────────────────◈\n\n◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
         return menu;
     }
-    // --- STYLE 3 ---
-    else if (styleId === 3) {
+    if (styleId === 3) {
         let menu = `╔══════════════════╗\n║ *${title}*\n║ ══════════════════\n`;
-        for (const line of contentLines) {
-            menu += `║ ${line}\n`;
-        }
-        menu += `╚══════════════════╝\n\n`;
-        menu += `╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
+        for (const line of contentLines) menu += `║ ${line}\n`;
+        menu += `╚══════════════════╝\n\n╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
         return menu;
     }
-    // --- STYLE 4 (Jarvis) ---
-    else if (styleId === 4) {
+    if (styleId === 4) {
         let menu = `╭──〔 *${title}* 〕─┈𓊉꧂\n║     ╭──────────────┈❀\n`;
-        for (const line of contentLines) {
-            menu += `║☠︎︎║ ${line}\n`;
-        }
-        menu += `║     ╰──────────────┈❀\n`;
-        menu += `╰───────────────────┈𓊉꧂\n\n`;
-        menu += `╭─〔 *WALLYJAYTECH-MD* 〕──┈𓊉꧂\n`;
-        menu += `╰─────────────────┈𓊉꧂`;
+        for (const line of contentLines) menu += `║☠║ ${line}\n`;
+        menu += `║     ╰──────────────┈❀\n╰───────────────────┈𓊉꧂\n\n╭─〔 *WALLYJAYTECH-MD* 〕──┈𓊉꧂\n╰─────────────────┈𓊉꧂`;
         return menu;
     }
-    // --- STYLE 5 (Swirl) ---
-    else if (styleId === 5) {
+    if (styleId === 5) {
         let menu = `  🌀◈── *${title}* ──◈❃🌸❃\n\n╭──────────●●➤\n`;
-        for (const line of contentLines) {
-            menu += `┊ ${line}\n`;
-        }
-        menu += `╰──────·••─────•────●○\n\n`;
-        menu += `╭──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╰──────·••─────•────●○`;
+        for (const line of contentLines) menu += `┊ ${line}\n`;
+        menu += `╰──────·••─────•────●○\n\n╭──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╰──────·••─────•────●○`;
         return menu;
     }
-    // --- STYLE 6 (Love Wing) ---
-    else if (styleId === 6) {
+    if (styleId === 6) {
         let menu = `╭──〈 *${title}* 〉──💕⃝🕊️\n`;
-        for (const line of contentLines) {
-            menu += `⚚  ${line}\n`;
-        }
-        menu += `╰────────────────✌︎㋡\n\n`;
-        menu += `╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n`;
-        menu += `╰──────────────✌︎㋡`;
+        for (const line of contentLines) menu += `⚚  ${line}\n`;
+        menu += `╰────────────────✌︎㋡\n\n╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n╰──────────────✌︎㋡`;
         return menu;
     }
-    // --- STYLE 7 (Aesthetic Bloom) ---
-    else if (styleId === 7) {
+    if (styleId === 7) {
         let menu = `╔══════════════════❥❥❥\n✧  *${title}*\n╚══════════════════❥❥❥\n`;
-        for (const line of contentLines) {
-            menu += `✧  ${line}\n`;
-        }
-        menu += `\n`;
-        menu += `╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`;
+        for (const line of contentLines) menu += `✧  ${line}\n`;
+        menu += `\n╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`;
         return menu;
     }
-    // Fallback
-    else {
-        let menu = `╭──◆「 *${title}* 」◆\n├\n`;
-        for (const line of contentLines) {
-            menu += `├◇ ${line}\n`;
+    let menu = `╭──◆「 *${title}* 」◆\n├\n`;
+    for (const line of contentLines) menu += `├◇ ${line}\n`;
+    menu += `├\n╰─┬─★─☆─♪♪─◆\n\n╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
+    return menu;
+}
+
+async function resolveSenderDigits(sock, message) {
+    const raw = message?.key?.participant || message?.key?.remoteJid || '';
+    const alt = message?.key?.participantAlt || message?.key?.remoteJidAlt || '';
+    const candidates = [alt, raw];
+    for (const jid of candidates) {
+        const str = String(jid || '');
+        if (str.endsWith('@s.whatsapp.net')) {
+            const d = str.split('@')[0].split(':')[0].replace(/\D/g, '');
+            if (d.length >= 7) return d;
         }
-        menu += `├\n╰─┬─★─☆─♪♪─◆\n\n╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
-        return menu;
     }
+    if (String(raw).endsWith('@lid') && sock?.signalRepository?.lidMapping?.getPNForLID) {
+        try {
+            const pn = await sock.signalRepository.lidMapping.getPNForLID(raw);
+            const d = String(pn || '').split('@')[0].split(':')[0].replace(/\D/g, '');
+            if (d.length >= 7) return d;
+        } catch {}
+    }
+    return String(raw).split('@')[0].split(':')[0].replace(/\D/g, '');
 }
 
 async function languageCommand(sock, chatId, message) {
     try {
-        const senderId = message.key.participant || message.key.remoteJid;
-        const userId = senderId.split('@')[0];
-        const text = message.message?.conversation || message.message?.extendedTextMessage?.text || '';
-        const args = text.split(' ').slice(1);
-        
+        const userId = await resolveSenderDigits(sock, message);
+        const text =
+            message.message?.conversation ||
+            message.message?.extendedTextMessage?.text ||
+            '';
+        const args = text.trim().split(/\s+/).slice(1);
+
         const fontId = getCurrentFont();
         const styleId = getCurrentStyle();
-        
-        // Get user's current language
-        const currentLang = langManager.getUserLanguage(userId);
+
+        const currentLang = resolveLanguageCode(langManager.getUserLanguage(userId)) || 'en';
         const t = (key) => getTranslation(currentLang, key);
-        
-        // Show available languages
+
         if (!args.length) {
-            let content = [`🌐 ${t('available')}`, ''];
-            
-            // Show default language from settings
-            const defaultLang = settings.botLanguage || 'en';
-            content.push(`📌 ${t('default')} ${languages[defaultLang]} (${defaultLang})`);
-            content.push('');
-            
+            const content = [`🌐 ${t('available')}`, ''];
+            const defaultLang = resolveLanguageCode(settings.botLanguage) || 'en';
+            content.push(`📌 ${t('default')} ${languages[defaultLang]} (${defaultLang})`, '');
+
             for (const [code, name] of Object.entries(languages)) {
-                const isCurrent = code === currentLang;
-                const isDefault = code === defaultLang;
-                let marker = '';
-                if (isCurrent) marker = ' ✅';
-                else if (isDefault) marker = ' ⭐';
+                const marker = code === currentLang ? ' ✅' : (code === defaultLang ? ' ⭐' : '');
                 content.push(`├◇ ${flags[code] || '🌐'} ${code}: ${name}${marker}`);
             }
-            
-            content.push('');
-            content.push(`*${t('usage')}* .language <code>`);
-            content.push(`*${t('example')}* .language ha`);
-            
+
+            content.push('', `*${t('usage')}* .language <code>`, `*${t('example')}* .language en`);
+
             let messageText = buildStyledMessage(styleId, t('title'), content);
             messageText = applyFont(messageText, fontId);
-            
             return sock.sendMessage(chatId, { text: messageText }, { quoted: message });
         }
-        
-        const langCode = args[0].toLowerCase();
-        
-        // Check if language exists
-        if (!languages[langCode]) {
-            const content = [`❌ ${t('not_found')}: "${langCode}"`];
+
+        const rawArg = args.join(' ');
+        const langCode = resolveLanguageCode(rawArg);
+
+        if (!langCode || !languages[langCode]) {
+            const content = [`❌ ${t('not_found')}: "${rawArg}"`];
             let messageText = buildStyledMessage(styleId, t('error'), content);
             messageText = applyFont(messageText, fontId);
             return sock.sendMessage(chatId, { text: messageText }, { quoted: message });
         }
-        
-        // Save user's language preference
+
         langManager.setUserLanguage(userId, langCode);
-        
-        // Get translation in the NEW language for success message
+
         const newT = (key) => getTranslation(langCode, key);
         const content = [`✅ ${newT('changed')} *${languages[langCode]}* (${langCode})`];
-        
+
         let messageText = buildStyledMessage(styleId, newT('updated'), content);
         messageText = applyFont(messageText, fontId);
-        
         await sock.sendMessage(chatId, { text: messageText }, { quoted: message });
-        
     } catch (error) {
         console.error('Language command error:', error);
         await sock.sendMessage(chatId, { text: '❌ Error changing language' }, { quoted: message });
