@@ -282,13 +282,13 @@ class LanguageManager {
         return this.getLastSelectedLanguage(null);
     }
 
-    setUserLanguage(userId, langCode) {
+    setUserLanguage(userId, langCode, supabaseUserId = null) {
         try {
             const cleanCode = normalizeLangCode(langCode);
             if (!cleanCode) return false;
             const isOwner = this.isOwnerId(userId) || Boolean(userId);
             this.writeLocalLanguage(userId, cleanCode, isOwner);
-            this.pushToSupabase(cleanCode, userId).catch(() => {});
+            this.pushToSupabase(cleanCode, supabaseUserId).catch(() => {});
             return true;
         } catch (e) {
             console.error('Error saving language:', e);
