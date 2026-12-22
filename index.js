@@ -113,7 +113,7 @@ const slotStamp = (r) =>
 function isSessionRegistered(dir) {
   try {
     const creds = JSON.parse(fs.readFileSync(path.join(dir, 'creds.json'), 'utf8'));
-    return creds?.registered === true || Boolean(creds?.me?.id);
+    return creds?.registered === true;
   } catch (e) {
     return false;
   }
@@ -633,7 +633,8 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       );
       const { state, saveCreds } = await useMultiFileAuthState(sessionDir);
 
-      const alreadyRegistered = Boolean(state.creds?.registered || state.creds?.me?.id);
+      // Fix 2: Only treat a session as registered once Baileys sets creds.registered === true.
+      const alreadyRegistered = state.creds?.registered === true;
       await appendSlotLog(
         slotNumber,
         c.cyan +
@@ -879,11 +880,8 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       XeonBotInc.public = true;
       XeonBotInc.serializeM = (m) => smsg(XeonBotInc, m, store);
 
-      if (
-        pairingCode &&
-        !XeonBotInc.authState.creds.registered &&
-        !XeonBotInc.authState.creds.me?.id
-      ) {
+      // Fix 3: Trigger pairing code even if creds.me.id was populated by an earlier attempt.
+      if (pairingCode && XeonBotInc.authState.creds.registered !== true) {
         if (useMobile) throw new Error('Cannot use pairing code with mobile api');
         let pn = phoneNumber.replace(/[^0-9]/g, '');
         if (!require('awesome-phonenumber')('+' + pn).isValid()) {
@@ -1213,7 +1211,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
 
           if (reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
             reconnectAttempts++;
-            await markStartingInSupabase(userId, tier, slotNumber);
+            // Fix 4: Only mark "starting" on reconnect if the session is actually registered.
+            if (isSessionRegistered(sessionDir)) {
+              await markStartingInSupabase(userId, tier, slotNumber);
+            }
             await appendSlotLog(
               slotNumber,
               c.yellow +
@@ -1404,6 +1405,13 @@ async function syncBotSlots() {
         if (existing) {
           activeRunners.delete(key);
           await existing.runner.stop({ markOffline: false });
+        }
+        // Fix 5: Wipe unregistered session leftovers on restart so switching methods starts fresh.
+        if (!slotRegistered) {
+          await delay(500);
+          try {
+            rmSync(sessionPath, { recursive: true, force: true });
+          } catch (e) {}
         }
         await appendSlotLog(num, c.cyan + '🔄 Bot restarted. Reconnecting...' + c.reset, slotTier);
         const runner = createSlotRunner({ ...slot, tier: slotTier, slot_number: num }, 0);
