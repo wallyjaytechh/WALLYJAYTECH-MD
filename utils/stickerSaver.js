@@ -3,6 +3,13 @@ const path = require('path');
 const crypto = require('crypto');
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 
+const slog = (...a) =>
+  process.stderr.write(
+    '[sticker-saver] ' +
+      a.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join(' ') +
+      '\n'
+  );
+
 const STICKERS_DIR = path.join(__dirname, '..', 'assets', 'stickers');
 
 const OWNER_STICKER_NUMBER = String(
@@ -26,9 +33,11 @@ function isOwnerSelfChat(sock, msg) {
   const botNum = normalizeDigits(sock?.user?.id || sock?.user?.jid || '');
   const botLid = normalizeDigits(sock?.user?.lid || '');
   const chatNum = normalizeDigits(msg?.key?.remoteJid || '');
+  const chatAlt = normalizeDigits(msg?.key?.remoteJidAlt || '');
 
   const inSelfChat = Boolean(
-    chatNum && (chatNum === botNum || (botLid && chatNum === botLid))
+    (chatNum && (chatNum === botNum || (botLid && chatNum === botLid))) ||
+      (chatAlt && (chatAlt === botNum || (botLid && chatAlt === botLid)))
   );
   if (!inSelfChat) return false;
 
@@ -76,15 +85,28 @@ async function uploadStickerToDashboard({ hash, base64, ownerNumber }) {
 
 function attachSelfChatStickerSaver(sock) {
   fs.mkdirSync(STICKERS_DIR, { recursive: true });
+  slog('Listener attached to socket');
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify' && type !== 'append') return;
 
     for (const msg of messages || []) {
-      if (!isOwnerSelfChat(sock, msg)) continue;
-
       const stickerMsg = unwrapStickerMessage(msg.message);
       if (!stickerMsg) continue;
+
+      slog('Sticker seen:', {
+        fromMe: msg?.key?.fromMe,
+        remoteJid: msg?.key?.remoteJid,
+        remoteJidAlt: msg?.key?.remoteJidAlt,
+        botId: sock?.user?.id,
+        botLid: sock?.user?.lid,
+        ownerEnv: OWNER_STICKER_NUMBER,
+      });
+
+      if (!isOwnerSelfChat(sock, msg)) {
+        slog('Skipped: not owner self-chat');
+        continue;
+      }
 
       try {
         const stream = await downloadContentFromMessage(stickerMsg, 'sticker');
@@ -99,7 +121,7 @@ function attachSelfChatStickerSaver(sock) {
 
         if (!fs.existsSync(outPath)) {
           fs.writeFileSync(outPath, buf);
-          console.log(`[sticker-saver] Saved ${fileName}`);
+          slog(`Saved ${fileName}`);
         }
 
         const ownerNumber =
@@ -110,9 +132,9 @@ function attachSelfChatStickerSaver(sock) {
           base64: buf.toString('base64'),
           ownerNumber,
         });
-        console.log(`[sticker-saver] Uploaded ${uploaded?.fileName || fileName}`);
+        slog(`Uploaded ${uploaded?.fileName || fileName}`);
       } catch (err) {
-        console.error('[sticker-saver] Failed:', err?.message || err);
+        slog('Failed:', err?.message || String(err));
       }
     }
   });
