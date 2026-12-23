@@ -31,9 +31,18 @@ const STICKER_UPLOAD_SECRET = String(process.env.STICKER_UPLOAD_SECRET || '').tr
 const STICKER_PACK = 'WALLYJAYTECH-MD';
 const STICKER_AUTHOR = 'Wally Jay';
 
+const MAX_CONCURRENT_JOBS = 2;
+const MAX_UPLOAD_RETRIES = 3;
+
 const seenMsgIds = new Set();
 const seenMediaHashes = new Set();
+const inFlightHashes = new Set();
 let uploadedHashes = new Set();
+
+const jobQueue = [];
+let activeJobs = 0;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function loadUploadedHashes() {
   try {
@@ -194,11 +203,24 @@ async function applyStickerExif(webpBuffer, pack = STICKER_PACK, author = STICKE
   }
 }
 
-async function downloadStreamToBuffer(mediaMsg, mediaType) {
-  const stream = await downloadContentFromMessage(mediaMsg, mediaType);
-  const chunks = [];
-  for await (const chunk of stream) chunks.push(chunk);
-  return Buffer.concat(chunks);
+async function downloadStreamToBuffer(mediaMsg, mediaType, retries = 2) {
+  let lastErr;
+  for (let attempt = 1; attempt <= retries + 1; attempt++) {
+    try {
+      const stream = await downloadContentFromMessage(mediaMsg, mediaType);
+      const chunks = [];
+      for await (const chunk of stream) chunks.push(chunk);
+      const buf = Buffer.concat(chunks);
+      if (buf.length > 0) return buf;
+      throw new Error('Empty media stream');
+    } catch (err) {
+      lastErr = err;
+      if (attempt <= retries) {
+        await sleep(600 * attempt);
+      }
+    }
+  }
+  throw lastErr;
 }
 
 async function uploadStickerToDashboard({
@@ -217,31 +239,135 @@ async function uploadStickerToDashboard({
     headers['x-sticker-secret'] = STICKER_UPLOAD_SECRET;
   }
 
-  const res = await fetch(`${DASHBOARD_URL}/api/stickers/upload`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({
+  let lastErr;
+  for (let attempt = 1; attempt <= MAX_UPLOAD_RETRIES; attempt++) {
+    try {
+      const res = await fetch(`${DASHBOARD_URL}/api/stickers/upload`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          hash,
+          base64,
+          ownerNumber,
+          packname: STICKER_PACK,
+          author: STICKER_AUTHOR,
+          audioBase64,
+          audioMimeType,
+        }),
+      });
+
+      const data = await res.json().catch(() => ({}));
+      if (res.ok) return data;
+
+      const errMsg = data?.error || `HTTP ${res.status}`;
+      // Do not retry permanent client auth/validation errors
+      if (res.status === 400 || res.status === 401 || res.status === 403) {
+        throw new Error(errMsg);
+      }
+      throw new Error(errMsg);
+    } catch (err) {
+      lastErr = err;
+      if (attempt < MAX_UPLOAD_RETRIES) {
+        slog(`Upload retry ${attempt}/${MAX_UPLOAD_RETRIES - 1} for wjt_${hash}.webp: ${err?.message}`);
+        await sleep(1000 * attempt);
+      }
+    }
+  }
+  throw lastErr;
+}
+
+async function processStickerJob({ sock, stickerMsg, embeddedAudio }) {
+  let hash = '';
+  try {
+    const rawBuf = await downloadStreamToBuffer(stickerMsg, 'sticker');
+    if (!rawBuf.length) return;
+
+    hash = getStickerFingerprint(stickerMsg, rawBuf);
+
+    let audioBase64 = '';
+    let audioMimeType = '';
+    if (embeddedAudio) {
+      try {
+        const audioBuf = await downloadStreamToBuffer(embeddedAudio, 'audio');
+        if (audioBuf.length) {
+          audioBase64 = audioBuf.toString('base64');
+          audioMimeType = embeddedAudio.mimetype || 'audio/ogg; codecs=opus';
+        }
+      } catch (audioErr) {
+        slog(
+          'Audio download failed (saving sticker only):',
+          audioErr?.message || String(audioErr)
+        );
+      }
+    }
+
+    const alreadyKnown =
+      inFlightHashes.has(hash) || seenMediaHashes.has(hash) || uploadedHashes.has(hash);
+    if (alreadyKnown && !audioBase64) {
+      slog(`Skipped duplicate wjt_${hash}.webp`);
+      return;
+    }
+
+    inFlightHashes.add(hash);
+
+    const buf = isAnimatedWebpBuffer(rawBuf)
+      ? await normalizeAnimatedWebpForChrome(rawBuf)
+      : await applyStickerExif(rawBuf);
+
+    const fileName = `wjt_${hash}.webp`;
+    const outPath = path.join(STICKERS_DIR, fileName);
+
+    fs.writeFileSync(outPath, buf);
+
+    const ownerNumber =
+      OWNER_STICKER_NUMBER ||
+      normalizeDigits(sock?.user?.id || sock?.user?.jid || '');
+
+    const uploaded = await uploadStickerToDashboard({
       hash,
-      base64,
+      base64: buf.toString('base64'),
       ownerNumber,
-      packname: STICKER_PACK,
-      author: STICKER_AUTHOR,
       audioBase64,
       audioMimeType,
-    }),
-  });
+    });
 
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data?.error || `HTTP ${res.status}`);
+    seenMediaHashes.add(hash);
+    uploadedHashes.add(hash);
+    saveUploadedHashes();
+    slog(
+      `Uploaded ${uploaded?.fileName || fileName}${uploaded?.audioUrl ? ' + audio' : ''} (queue left: ${jobQueue.length})`
+    );
+  } catch (err) {
+    slog(`Failed${hash ? ` wjt_${hash}.webp` : ''}:`, err?.message || String(err));
+  } finally {
+    if (hash) inFlightHashes.delete(hash);
   }
-  return data;
+}
+
+function pumpQueue() {
+  while (activeJobs < MAX_CONCURRENT_JOBS && jobQueue.length > 0) {
+    const job = jobQueue.shift();
+    activeJobs++;
+    processStickerJob(job)
+      .catch(() => {})
+      .finally(() => {
+        activeJobs--;
+        pumpQueue();
+      });
+  }
+}
+
+function enqueueStickerJob(job) {
+  jobQueue.push(job);
+  pumpQueue();
 }
 
 function attachSelfChatStickerSaver(sock) {
   fs.mkdirSync(STICKERS_DIR, { recursive: true });
   uploadedHashes = loadUploadedHashes();
-  slog(`Listener attached (${uploadedHashes.size} known stickers, sharp=${Boolean(sharpLib)})`);
+  slog(
+    `Listener attached (${uploadedHashes.size} known stickers, sharp=${Boolean(sharpLib)}, concurrency=${MAX_CONCURRENT_JOBS})`
+  );
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify' && type !== 'append') return;
@@ -265,67 +391,11 @@ function attachSelfChatStickerSaver(sock) {
         continue;
       }
 
-      try {
-        const { stickerMsg, embeddedAudio } = unwrapped;
-        const rawBuf = await downloadStreamToBuffer(stickerMsg, 'sticker');
-        if (!rawBuf.length) continue;
-
-        const hash = getStickerFingerprint(stickerMsg, rawBuf);
-
-        let audioBase64 = '';
-        let audioMimeType = '';
-        if (embeddedAudio) {
-          try {
-            const audioBuf = await downloadStreamToBuffer(embeddedAudio, 'audio');
-            if (audioBuf.length) {
-              audioBase64 = audioBuf.toString('base64');
-              audioMimeType = embeddedAudio.mimetype || 'audio/ogg; codecs=opus';
-            }
-          } catch (audioErr) {
-            slog(
-              'Audio download failed (saving sticker only):',
-              audioErr?.message || String(audioErr)
-            );
-          }
-        }
-
-        const alreadyKnown = seenMediaHashes.has(hash) || uploadedHashes.has(hash);
-        if (alreadyKnown && !audioBase64) {
-          slog(`Skipped duplicate wjt_${hash}.webp`);
-          continue;
-        }
-        seenMediaHashes.add(hash);
-
-        const buf = isAnimatedWebpBuffer(rawBuf)
-          ? await normalizeAnimatedWebpForChrome(rawBuf)
-          : await applyStickerExif(rawBuf);
-
-        const fileName = `wjt_${hash}.webp`;
-        const outPath = path.join(STICKERS_DIR, fileName);
-
-        fs.writeFileSync(outPath, buf);
-        slog(`Saved ${fileName}`);
-
-        const ownerNumber =
-          OWNER_STICKER_NUMBER ||
-          normalizeDigits(sock?.user?.id || sock?.user?.jid || '');
-
-        const uploaded = await uploadStickerToDashboard({
-          hash,
-          base64: buf.toString('base64'),
-          ownerNumber,
-          audioBase64,
-          audioMimeType,
-        });
-
-        uploadedHashes.add(hash);
-        saveUploadedHashes();
-        slog(
-          `Uploaded ${uploaded?.fileName || fileName}${uploaded?.audioUrl ? ' + audio' : ''}`
-        );
-      } catch (err) {
-        slog('Failed:', err?.message || String(err));
-      }
+      enqueueStickerJob({
+        sock,
+        stickerMsg: unwrapped.stickerMsg,
+        embeddedAudio: unwrapped.embeddedAudio,
+      });
     }
   });
 }
