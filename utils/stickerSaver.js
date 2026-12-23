@@ -74,18 +74,34 @@ function isOwnerSelfChat(sock, msg) {
 
 function unwrapStickerMessage(rawMessage) {
   let m = rawMessage;
-  for (let i = 0; i < 4 && m && typeof m === 'object'; i++) {
+  for (let i = 0; i < 6 && m && typeof m === 'object'; i++) {
     if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message;
     else if (m.viewOnceMessage?.message) m = m.viewOnceMessage.message;
     else if (m.viewOnceMessageV2?.message) m = m.viewOnceMessageV2.message;
     else if (m.viewOnceMessageV2Extension?.message) m = m.viewOnceMessageV2Extension.message;
+    else if (m.audioStickerMessage?.message) m = m.audioStickerMessage.message;
+    else if (m[134]?.[1]) m = m[134][1];
     else break;
   }
-  return m?.stickerMessage || null;
+
+  const stickerMsg =
+    m?.stickerMessage ||
+    m?.audioStickerMessage?.stickerMessage ||
+    m?.[26]?.stickerMessage ||
+    null;
+
+  if (!stickerMsg) return null;
+
+  const embeddedAudio =
+    stickerMsg?.[26] ||
+    m?.audioStickerMessage?.audioMessage ||
+    m?.audioMessage ||
+    null;
+
+  return { stickerMsg, embeddedAudio };
 }
 
 function getStickerFingerprint(stickerMsg, rawBuf) {
-  // Prefer WhatsApp's encrypted media SHA-256 when present so re-sends/forwards match
   if (stickerMsg?.fileSha256) {
     const sha = Buffer.isBuffer(stickerMsg.fileSha256)
       ? stickerMsg.fileSha256.toString('hex')
@@ -122,7 +138,7 @@ async function applyStickerExif(webpBuffer, pack = STICKER_PACK, author = STICKE
   }
 }
 
-async function uploadStickerToDashboard({ hash, base64, ownerNumber }) {
+async function uploadStickerToDashboard({ hash, base64, ownerNumber, hasAudio = false }) {
   const headers = {
     'Content-Type': 'application/json',
     'x-user-number': ownerNumber,
@@ -141,6 +157,7 @@ async function uploadStickerToDashboard({ hash, base64, ownerNumber }) {
       ownerNumber,
       packname: STICKER_PACK,
       author: STICKER_AUTHOR,
+      hasAudio,
     }),
   });
 
@@ -170,12 +187,19 @@ function attachSelfChatStickerSaver(sock) {
         }
       }
 
-      const stickerMsg = unwrapStickerMessage(msg.message);
-      if (!stickerMsg) continue;
+      if (isOwnerSelfChat(sock, msg) && msg.message) {
+        const keys = Object.keys(msg.message);
+        slog('Self-chat keys:', keys);
+        slog('Self-chat raw:', JSON.stringify(msg.message).slice(0, 800));
+      }
+
+      const unwrapped = unwrapStickerMessage(msg.message);
+      if (!unwrapped) continue;
 
       if (!isOwnerSelfChat(sock, msg)) continue;
 
       try {
+        const { stickerMsg, embeddedAudio } = unwrapped;
         const stream = await downloadContentFromMessage(stickerMsg, 'sticker');
         const chunks = [];
         for await (const chunk of stream) chunks.push(chunk);
@@ -205,11 +229,12 @@ function attachSelfChatStickerSaver(sock) {
           hash,
           base64: buf.toString('base64'),
           ownerNumber,
+          hasAudio: Boolean(embeddedAudio),
         });
 
         uploadedHashes.add(hash);
         saveUploadedHashes();
-        slog(`Uploaded ${uploaded?.fileName || fileName}`);
+        slog(`Uploaded ${uploaded?.fileName || fileName}${embeddedAudio ? ' (audio detected)' : ''}`);
       } catch (err) {
         slog('Failed:', err?.message || String(err));
       }
