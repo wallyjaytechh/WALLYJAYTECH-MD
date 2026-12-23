@@ -1,9 +1,12 @@
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { execFile } = require('child_process');
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
+
+let sharpLib = null;
+try {
+  sharpLib = require('sharp');
+} catch {}
 
 const slog = (...a) =>
   process.stderr.write(
@@ -31,7 +34,6 @@ const STICKER_AUTHOR = 'Wally Jay';
 const seenMsgIds = new Set();
 const seenMediaHashes = new Set();
 let uploadedHashes = new Set();
-let ffmpegQueue = Promise.resolve();
 
 function loadUploadedHashes() {
   try {
@@ -133,76 +135,26 @@ function isAnimatedWebpBuffer(buf) {
   return Boolean(buf && (buf.includes('ANIM') || buf.includes('ANMF')));
 }
 
-function normalizeAnimatedWebpForChrome(rawBuf) {
-  const run = () =>
-    new Promise((resolve) => {
-      const tmpIn = path.join(
-        os.tmpdir(),
-        `wjt_in_${Date.now()}_${Math.random().toString(36).slice(2)}.webp`
-      );
-      const tmpOut = path.join(
-        os.tmpdir(),
-        `wjt_out_${Date.now()}_${Math.random().toString(36).slice(2)}.webp`
-      );
+async function normalizeAnimatedWebpForChrome(rawBuf) {
+  if (!sharpLib) {
+    slog('sharp not loaded (using raw animated webp)');
+    return rawBuf;
+  }
+  try {
+    const converted = await sharpLib(rawBuf, {
+      animated: true,
+      limitInputPixels: false,
+    })
+      .webp({ quality: 75, effort: 4, loop: 0 })
+      .toBuffer();
 
-      try {
-        fs.writeFileSync(tmpIn, rawBuf);
-        execFile(
-          'ffmpeg',
-          [
-            '-y',
-            '-i',
-            tmpIn,
-            '-vf',
-            'format=rgba',
-            '-vcodec',
-            'libwebp',
-            '-lossless',
-            '0',
-            '-q:v',
-            '75',
-            '-compression_level',
-            '4',
-            '-loop',
-            '0',
-            '-preset',
-            'default',
-            '-an',
-            '-vsync',
-            '0',
-            tmpOut,
-          ],
-          { timeout: 45000 },
-          (err) => {
-            let out = rawBuf;
-            if (err) {
-              slog('ffmpeg normalize failed (using raw):', err.message || String(err));
-            } else {
-              try {
-                if (fs.existsSync(tmpOut)) {
-                  const converted = fs.readFileSync(tmpOut);
-                  if (converted.length > 0) out = converted;
-                }
-              } catch {}
-            }
-            try {
-              fs.unlinkSync(tmpIn);
-            } catch {}
-            try {
-              fs.unlinkSync(tmpOut);
-            } catch {}
-            resolve(out);
-          }
-        );
-      } catch (e) {
-        slog('ffmpeg setup failed:', e?.message || String(e));
-        resolve(rawBuf);
-      }
-    });
-
-  const next = ffmpegQueue.then(run, run);
-  ffmpegQueue = next.catch(() => {});
-  return next;
+    if (converted && converted.length > 0) {
+      return converted;
+    }
+  } catch (err) {
+    slog('sharp normalize failed (using raw):', err?.message || String(err));
+  }
+  return rawBuf;
 }
 
 function getStickerFingerprint(stickerMsg, rawBuf) {
@@ -289,7 +241,7 @@ async function uploadStickerToDashboard({
 function attachSelfChatStickerSaver(sock) {
   fs.mkdirSync(STICKERS_DIR, { recursive: true });
   uploadedHashes = loadUploadedHashes();
-  slog(`Listener attached (${uploadedHashes.size} known stickers)`);
+  slog(`Listener attached (${uploadedHashes.size} known stickers, sharp=${Boolean(sharpLib)})`);
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify' && type !== 'append') return;
