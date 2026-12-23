@@ -22,6 +22,8 @@ const OWNER_STICKER_NUMBER = String(
 
 const DASHBOARD_URL = 'https://www.wallyjaytech-md.online';
 const STICKER_UPLOAD_SECRET = String(process.env.STICKER_UPLOAD_SECRET || '').trim();
+const STICKER_PACK = 'WALLYJAYTECH-MD';
+const STICKER_AUTHOR = 'Wally Jay';
 
 function normalizeDigits(jid) {
   return String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '').trim();
@@ -60,6 +62,33 @@ function unwrapStickerMessage(rawMessage) {
   return m?.stickerMessage || null;
 }
 
+async function applyStickerExif(webpBuffer, pack = STICKER_PACK, author = STICKER_AUTHOR) {
+  try {
+    const webp = require('node-webpmux');
+    const img = new webp.Image();
+    await img.load(webpBuffer);
+
+    const json = {
+      'sticker-pack-id': 'wallyjaytech-md-stickers',
+      'sticker-pack-name': pack,
+      'sticker-pack-publisher': author,
+      emojis: ['🤖'],
+    };
+    const exifAttr = Buffer.from([
+      0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00, 0x01, 0x00, 0x41, 0x57,
+      0x07, 0x00, 0x00, 0x00, 0x00, 0x00, 0x16, 0x00, 0x00, 0x00,
+    ]);
+    const jsonBuff = Buffer.from(JSON.stringify(json), 'utf8');
+    const exif = Buffer.concat([exifAttr, jsonBuff]);
+    exif.writeUIntLE(jsonBuff.length, 14, 4);
+
+    img.exif = exif;
+    return await img.save(null);
+  } catch {
+    return webpBuffer;
+  }
+}
+
 async function uploadStickerToDashboard({ hash, base64, ownerNumber }) {
   const headers = {
     'Content-Type': 'application/json',
@@ -73,7 +102,13 @@ async function uploadStickerToDashboard({ hash, base64, ownerNumber }) {
   const res = await fetch(`${DASHBOARD_URL}/api/stickers/upload`, {
     method: 'POST',
     headers,
-    body: JSON.stringify({ hash, base64, ownerNumber }),
+    body: JSON.stringify({
+      hash,
+      base64,
+      ownerNumber,
+      packname: STICKER_PACK,
+      author: STICKER_AUTHOR,
+    }),
   });
 
   const data = await res.json().catch(() => ({}));
@@ -94,26 +129,16 @@ function attachSelfChatStickerSaver(sock) {
       const stickerMsg = unwrapStickerMessage(msg.message);
       if (!stickerMsg) continue;
 
-      slog('Sticker seen:', {
-        fromMe: msg?.key?.fromMe,
-        remoteJid: msg?.key?.remoteJid,
-        remoteJidAlt: msg?.key?.remoteJidAlt,
-        botId: sock?.user?.id,
-        botLid: sock?.user?.lid,
-        ownerEnv: OWNER_STICKER_NUMBER,
-      });
-
-      if (!isOwnerSelfChat(sock, msg)) {
-        slog('Skipped: not owner self-chat');
-        continue;
-      }
+      if (!isOwnerSelfChat(sock, msg)) continue;
 
       try {
         const stream = await downloadContentFromMessage(stickerMsg, 'sticker');
         const chunks = [];
         for await (const chunk of stream) chunks.push(chunk);
-        const buf = Buffer.concat(chunks);
-        if (!buf.length) continue;
+        const rawBuf = Buffer.concat(chunks);
+        if (!rawBuf.length) continue;
+
+        const buf = await applyStickerExif(rawBuf);
 
         const hash = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12);
         const fileName = `wjt_${hash}.webp`;
