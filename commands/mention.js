@@ -33,7 +33,6 @@ try {
     botSettings = require('../settings');
 } catch (e) {}
 
-// Optional language pack (falls back safely to English if mention_lang.js is not created yet)
 const FALLBACK_TEXT = {
     cmdName: 'mention',
     setCmdName: 'setmention',
@@ -93,10 +92,16 @@ const DEFAULT_CONFIG = {
     enabled: false,
     assetPath: '',
     type: 'text',
+    mediaType: 'text',
+    source: 'custom',
+    presetStickerId: '',
+    mediaUrl: '',
+    text: '',
     mimetype: '',
     ptt: false,
     gifPlayback: false,
     fileName: '',
+    updatedAt: 0,
 };
 
 let activeUserId = process.env.USER_ID || null;
@@ -179,9 +184,30 @@ function getSupabaseCredentials() {
     return { url, key };
 }
 
+function toBotType(mediaType, ptt = false) {
+    if (mediaType === 'picture') return 'image';
+    if (mediaType === 'voice_note') return 'audio';
+    if (mediaType === 'sticker' || mediaType === 'video' || mediaType === 'audio' || mediaType === 'text') {
+        return mediaType;
+    }
+    return ptt ? 'audio' : 'text';
+}
+
+function toDashboardMediaType(type, ptt = false) {
+    if (type === 'image') return 'picture';
+    if (type === 'audio' && ptt) return 'voice_note';
+    if (type === 'sticker' || type === 'audio' || type === 'video' || type === 'text') {
+        return type;
+    }
+    return 'text';
+}
+
 function normalizeMentionConfig(raw = {}) {
     let assetPath = typeof raw.assetPath === 'string' ? raw.assetPath : '';
     let type = typeof raw.type === 'string' ? raw.type : 'text';
+    const ptt = Boolean(raw.ptt) || raw.mediaType === 'voice_note';
+    const mediaType = raw.mediaType || toDashboardMediaType(type, ptt);
+    const source = raw.source === 'preset' ? 'preset' : 'custom';
 
     if (assetPath.endsWith('assets/mention_default.webp')) {
         assetPath = '';
@@ -191,11 +217,17 @@ function normalizeMentionConfig(raw = {}) {
     return {
         enabled: Boolean(raw.enabled),
         assetPath,
-        type,
+        type: toBotType(mediaType, ptt),
+        mediaType,
+        source,
+        presetStickerId: source === 'preset' ? String(raw.presetStickerId || '') : '',
+        mediaUrl: typeof raw.mediaUrl === 'string' ? raw.mediaUrl : '',
+        text: typeof raw.text === 'string' ? raw.text : '',
         mimetype: typeof raw.mimetype === 'string' ? raw.mimetype : '',
-        ptt: Boolean(raw.ptt),
+        ptt,
         gifPlayback: Boolean(raw.gifPlayback),
         fileName: typeof raw.fileName === 'string' ? raw.fileName : '',
+        updatedAt: Number(raw.updatedAt) || 0,
     };
 }
 
@@ -257,11 +289,36 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
             rows?.[0]?.bot_controls && typeof rows[0].bot_controls === 'object'
                 ? rows[0].bot_controls
                 : {};
+        const existingCfg =
+            existingControls.mentionConfig && typeof existingControls.mentionConfig === 'object'
+                ? existingControls.mentionConfig
+                : {};
+
+        const incomingTs = Number(normalized.updatedAt) || Date.now();
+        const existingTs = Number(existingCfg.updatedAt) || 0;
+        if (existingTs > incomingTs) return;
+
+        const mentionConfigPayload = {
+            ...existingCfg,
+            enabled: Boolean(normalized.enabled),
+            mediaType: normalized.mediaType || toDashboardMediaType(normalized.type, normalized.ptt),
+            text: normalized.text || '',
+            source: normalized.source || 'custom',
+            presetStickerId: normalized.source === 'preset' ? (normalized.presetStickerId || '') : '',
+            mediaUrl: normalized.mediaUrl || '',
+            mimeType: normalized.mimetype || '',
+            fileName: normalized.fileName || (normalized.assetPath ? path.basename(normalized.assetPath) : ''),
+            assetPath: normalized.assetPath || '',
+            type: normalized.type || 'text',
+            ptt: Boolean(normalized.ptt),
+            gifPlayback: Boolean(normalized.gifPlayback),
+            updatedAt: incomingTs,
+        };
 
         const nextControls = {
             ...existingControls,
-            mention: normalized.enabled,
-            mentionConfig: normalized,
+            mention: Boolean(normalized.enabled),
+            mentionConfig: mentionConfigPayload,
         };
 
         await fetch(
@@ -282,7 +339,10 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
 }
 
 function saveState(nextConfig, userIdOverride = null) {
-    const normalized = normalizeMentionConfig(nextConfig);
+    const normalized = normalizeMentionConfig({
+        ...nextConfig,
+        updatedAt: Number(nextConfig?.updatedAt) || Date.now(),
+    });
     writeConfigDiskOnly(normalized);
     lastRemoteSyncAt = Date.now();
     pushMentionToSupabase(normalized, userIdOverride).catch(() => {});
@@ -325,15 +385,36 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
                 ? remoteControls.mentionConfig
                 : {};
 
+        const remoteTs = Number(remoteMention.updatedAt) || 0;
+        const localTs = Number(localCfg.updatedAt) || 0;
+        const remoteEnabled =
+            typeof remoteControls.mention === 'boolean'
+                ? remoteControls.mention
+                : typeof remoteMention.enabled === 'boolean'
+                    ? remoteMention.enabled
+                    : localCfg.enabled;
+
+        if (remoteTs < localTs && remoteEnabled === localCfg.enabled) {
+            return localCfg;
+        }
+
+        const remoteMediaType = remoteMention.mediaType || localCfg.mediaType || 'text';
+        const remotePtt = remoteMediaType === 'voice_note' || Boolean(remoteMention.ptt);
+        const remoteSource = remoteMention.source === 'preset' ? 'preset' : 'custom';
+
         const normalizedRemote = normalizeMentionConfig({
             ...localCfg,
             ...remoteMention,
-            enabled:
-                typeof remoteControls.mention === 'boolean'
-                    ? remoteControls.mention
-                    : typeof remoteMention.enabled === 'boolean'
-                        ? remoteMention.enabled
-                        : localCfg.enabled,
+            enabled: remoteEnabled,
+            mediaType: remoteMediaType,
+            type: toBotType(remoteMediaType, remotePtt),
+            ptt: remotePtt,
+            source: remoteSource,
+            assetPath:
+                remoteSource === 'preset'
+                    ? ''
+                    : (remoteMention.assetPath || localCfg.assetPath || ''),
+            updatedAt: remoteTs || Date.now(),
         });
 
         if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
@@ -463,13 +544,15 @@ function getCommandListSection(langCode = 'en') {
 
 function formatStatusCard(config, includeCommands = false, langCode = 'en') {
     const cfg = normalizeMentionConfig(config);
-    const mediaLabel = cfg.assetPath
-        ? path.basename(cfg.assetPath)
-        : getMentionText(langCode, 'defaultText');
+    const mediaLabel = cfg.fileName
+        ? cfg.fileName
+        : cfg.assetPath
+            ? path.basename(cfg.assetPath)
+            : cfg.presetStickerId || getMentionText(langCode, 'defaultText');
 
     const lines = [
         `⚡ ${getMentionText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
-        `🎯 ${getMentionText(langCode, 'type')}: ${cfg.type.toUpperCase()}`,
+        `🎯 ${getMentionText(langCode, 'type')}: ${cfg.mediaType.toUpperCase()}`,
         `📎 ${getMentionText(langCode, 'media')}: ${mediaLabel}`,
     ];
 
@@ -585,10 +668,6 @@ async function handleMentionDetection(sock, chatId, message) {
             mentioned.push(...msg.mentionedJid);
         }
 
-        process.stderr.write(
-            `[MENTION-DEBUG] chat=${chatId} enabled=${state.enabled} fromMe=${Boolean(message.key?.fromMe)} botId=${sock.user?.id || 'none'} botLid=${sock.user?.lid || 'none'} mentioned=${JSON.stringify(mentioned)}\n`
-        );
-
         if (message.key?.fromMe) return;
         if (!state.enabled) return;
 
@@ -626,14 +705,33 @@ async function handleMentionDetection(sock, chatId, message) {
 
         if (!isBotMentioned) return;
 
+        const fallbackText = state.text || 'Hi';
+
+        if (state.source === 'preset' && state.mediaUrl && /^https?:\/\//i.test(state.mediaUrl)) {
+            try {
+                if (state.mediaType === 'sticker') {
+                    await sock.sendMessage(chatId, { sticker: { url: state.mediaUrl } }, { quoted: message });
+                    return;
+                }
+                if (state.mediaType === 'picture') {
+                    await sock.sendMessage(
+                        chatId,
+                        { image: { url: state.mediaUrl }, caption: state.text || undefined },
+                        { quoted: message }
+                    );
+                    return;
+                }
+            } catch (e) {}
+        }
+
         if (!state.assetPath) {
-            await sock.sendMessage(chatId, { text: 'Hi' }, { quoted: message });
+            await sock.sendMessage(chatId, { text: fallbackText }, { quoted: message });
             return;
         }
 
         const assetPath = path.join(__dirname, '..', state.assetPath);
         if (!fs.existsSync(assetPath)) {
-            await sock.sendMessage(chatId, { text: 'Hi' }, { quoted: message });
+            await sock.sendMessage(chatId, { text: fallbackText }, { quoted: message });
             return;
         }
 
@@ -646,26 +744,29 @@ async function handleMentionDetection(sock, chatId, message) {
             const payload = {};
             if (state.type === 'image') {
                 payload.image = fs.readFileSync(assetPath);
+                if (state.text) payload.caption = state.text;
             } else if (state.type === 'video') {
                 payload.video = fs.readFileSync(assetPath);
                 if (state.gifPlayback) payload.gifPlayback = true;
+                if (state.text) payload.caption = state.text;
             } else if (state.type === 'audio') {
                 payload.audio = fs.readFileSync(assetPath);
                 payload.mimetype = state.mimetype || 'audio/mpeg';
-                if (typeof state.ptt === 'boolean') payload.ptt = state.ptt;
+                if (state.ptt || state.mediaType === 'voice_note') payload.ptt = true;
             } else if (state.type === 'document' || state.type === 'file') {
                 payload.document = fs.readFileSync(assetPath);
                 payload.mimetype = state.mimetype || 'application/octet-stream';
                 payload.fileName = state.fileName || path.basename(assetPath);
+                if (state.text) payload.caption = state.text;
             } else if (state.type === 'text') {
-                payload.text = fs.readFileSync(assetPath, 'utf8') || 'Hi';
+                payload.text = fs.readFileSync(assetPath, 'utf8') || fallbackText;
             } else {
-                payload.text = 'Hi';
+                payload.text = fallbackText;
             }
 
             await sock.sendMessage(chatId, payload, { quoted: message });
         } catch (e) {
-            await sock.sendMessage(chatId, { text: 'Hi' }, { quoted: message });
+            await sock.sendMessage(chatId, { text: fallbackText }, { quoted: message });
         }
     } catch (err) {
         console.error('handleMentionDetection error:', err);
@@ -758,7 +859,7 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                 { quoted: message }
             );
         }
-        const updated = saveState({ ...current, enabled: true }, uid);
+        const updated = saveState({ ...current, enabled: true, updatedAt: Date.now() }, uid);
         return sock.sendMessage(
             chatId,
             { text: formatStatusCard(updated, false, langCode) },
@@ -781,7 +882,7 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                 { quoted: message }
             );
         }
-        const updated = saveState({ ...current, enabled: false }, uid);
+        const updated = saveState({ ...current, enabled: false, updatedAt: Date.now() }, uid);
         return sock.sendMessage(
             chatId,
             { text: formatStatusCard(updated, false, langCode) },
@@ -792,7 +893,7 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
     if (first === 'reset') {
         cleanupCustomMentionFiles(current);
         const updated = saveState(
-            { ...DEFAULT_CONFIG, enabled: current.enabled },
+            { ...DEFAULT_CONFIG, enabled: current.enabled, updatedAt: Date.now() },
             uid
         );
         return sock.sendMessage(
@@ -1008,15 +1109,22 @@ async function setMentionCommand(sock, chatId, message, isOwner = false) {
         );
     }
 
+    const mediaType = toDashboardMediaType(type, ptt);
     const updated = saveState(
         {
             ...current,
             assetPath: path.join('assets', outName),
             type,
+            mediaType,
+            source: 'custom',
+            presetStickerId: '',
+            mediaUrl: '',
+            text: type === 'text' ? buf.toString('utf8') : current.text,
             mimetype: type === 'audio' ? mimetype : type === 'document' ? (mimetype || 'application/octet-stream') : '',
             ptt: type === 'audio' ? ptt : false,
             gifPlayback: type === 'video' ? gifPlayback : false,
-            fileName: type === 'document' ? (fileName || outName) : '',
+            fileName: type === 'document' ? (fileName || outName) : outName,
+            updatedAt: Date.now(),
         },
         uid
     );
