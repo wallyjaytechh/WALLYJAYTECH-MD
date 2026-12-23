@@ -86,6 +86,7 @@ try {
 
 const DATA_PATH = path.join(__dirname, '..', 'data', 'mention.json');
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
+const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
 const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
 const RLM = '\u200F';
 
@@ -290,6 +291,28 @@ async function resolveTargetUserId(userIdOverride = null) {
     return null;
 }
 
+async function deleteSupabaseStorageObject(mediaPath) {
+    const cleanPath = String(mediaPath || '').replace(/^\/+/, '');
+    if (!cleanPath) return;
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
+    if (!supabaseUrl || !supabaseKey) return;
+
+    try {
+        await fetch(
+            `${supabaseUrl}/storage/v1/object/mention-media/${encodeURIComponent(cleanPath)}`,
+            {
+                method: 'DELETE',
+                headers: {
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
+                },
+            }
+        );
+    } catch (e) {
+        console.warn('mention storage delete failed:', e?.message || e);
+    }
+}
+
 async function pushMentionToSupabase(normalized, userIdOverride = null) {
     const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
     const userId = await resolveTargetUserId(userIdOverride);
@@ -364,6 +387,10 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
                 body: JSON.stringify({ bot_controls: nextControls }),
             }
         );
+
+        if (existingCfg.mediaPath && existingCfg.mediaPath !== mentionConfigPayload.mediaPath) {
+            await deleteSupabaseStorageObject(existingCfg.mediaPath);
+        }
     } catch (e) {
         console.error('mention push error:', e.message);
     }
@@ -686,10 +713,33 @@ async function isJidMatchingBot(sock, chatId, jid, botIds, botNums) {
 
 function resolveLocalAssetBuffer(assetPath) {
     if (!assetPath || typeof assetPath !== 'string') return null;
-    const candidate = path.resolve(path.join(__dirname, '..', assetPath));
     const rootDir = path.resolve(path.join(__dirname, '..'));
+    const candidate = path.resolve(path.join(rootDir, assetPath));
     if (!candidate.startsWith(rootDir)) return null;
     if (!fs.existsSync(candidate)) return null;
+    const stat = fs.statSync(candidate);
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_MEDIA_BYTES) return null;
+    return fs.readFileSync(candidate);
+}
+
+function resolvePresetStickerBuffer(mediaUrl) {
+    if (!mediaUrl || typeof mediaUrl !== 'string') return null;
+    let rel = '';
+    if (mediaUrl.startsWith('/')) {
+        rel = mediaUrl.replace(/^\/+/, '');
+    } else if (/^https?:\/\//i.test(mediaUrl)) {
+        try {
+            rel = new URL(mediaUrl).pathname.replace(/^\/+/, '');
+        } catch {
+            return null;
+        }
+    } else {
+        return null;
+    }
+
+    const root = path.resolve(PUBLIC_DIR);
+    const candidate = path.resolve(path.join(root, rel));
+    if (!candidate.startsWith(root) || !fs.existsSync(candidate)) return null;
     const stat = fs.statSync(candidate);
     if (!stat.isFile() || stat.size === 0 || stat.size > MAX_MEDIA_BYTES) return null;
     return fs.readFileSync(candidate);
@@ -718,7 +768,12 @@ async function fetchMediaBuffer(url) {
     }
 }
 
-async function resolveMediaBuffer(state) {
+async function resolveMediaBuffer(state, mediaType) {
+    if (state.source === 'preset' && mediaType === 'sticker') {
+        const localPreset = resolvePresetStickerBuffer(state.mediaUrl);
+        if (localPreset) return localPreset;
+    }
+
     const localBuf = resolveLocalAssetBuffer(state.assetPath);
     if (localBuf) return localBuf;
 
@@ -814,7 +869,7 @@ async function handleMentionDetection(sock, chatId, message) {
             return;
         }
 
-        const mediaBuf = await resolveMediaBuffer(state);
+        const mediaBuf = await resolveMediaBuffer(state, mediaType);
         if (!mediaBuf) return;
 
         if (mediaType === 'sticker') {
@@ -1000,6 +1055,9 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
 
     if (first === 'reset') {
         cleanupCustomMentionFiles(current);
+        if (current.mediaPath) {
+            await deleteSupabaseStorageObject(current.mediaPath);
+        }
         const updated = saveState(
             {
                 ...DEFAULT_CONFIG,
