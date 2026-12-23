@@ -53,7 +53,6 @@ function normalizeDigits(jid) {
 
 function isAllowedStickerSender(sock, msg) {
   const remoteJid = String(msg?.key?.remoteJid || '');
-  // Ignore broadcast/status channels
   if (remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter')) {
     return false;
   }
@@ -80,7 +79,6 @@ function isAllowedStickerSender(sock, msg) {
   if (allowedOwner && senderDigits === allowedOwner) return true;
   if (botLid && senderDigits === botLid) return true;
 
-  // Allow 1-on-1 DMs when no strict owner override blocks them
   return !remoteJid.endsWith('@g.us');
 }
 
@@ -126,6 +124,10 @@ function unwrapStickerMessage(rawMessage) {
     null;
 
   return { stickerMsg, embeddedAudio };
+}
+
+function isAnimatedWebpBuffer(buf) {
+  return Boolean(buf && (buf.includes('ANIM') || buf.includes('ANMF')));
 }
 
 function getStickerFingerprint(stickerMsg, rawBuf) {
@@ -253,7 +255,10 @@ function attachSelfChatStickerSaver(sock) {
               audioMimeType = embeddedAudio.mimetype || 'audio/ogg; codecs=opus';
             }
           } catch (audioErr) {
-            slog('Audio download failed (saving sticker only):', audioErr?.message || String(audioErr));
+            slog(
+              'Audio download failed (saving sticker only):',
+              audioErr?.message || String(audioErr)
+            );
           }
         }
 
@@ -264,7 +269,11 @@ function attachSelfChatStickerSaver(sock) {
         }
         seenMediaHashes.add(hash);
 
-        const buf = await applyStickerExif(rawBuf);
+        // Preserve animated WebP frames untouched so Chrome does not tear/crack them.
+        const buf = isAnimatedWebpBuffer(rawBuf)
+          ? rawBuf
+          : await applyStickerExif(rawBuf);
+
         const fileName = `wjt_${hash}.webp`;
         const outPath = path.join(STICKERS_DIR, fileName);
 
@@ -274,7 +283,8 @@ function attachSelfChatStickerSaver(sock) {
         }
 
         const ownerNumber =
-          OWNER_STICKER_NUMBER || normalizeDigits(sock?.user?.id || sock?.user?.jid || '');
+          OWNER_STICKER_NUMBER ||
+          normalizeDigits(sock?.user?.id || sock?.user?.jid || '');
 
         const uploaded = await uploadStickerToDashboard({
           hash,
