@@ -4,9 +4,24 @@ const crypto = require('crypto');
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 
 const STICKERS_DIR = path.join(__dirname, '..', 'assets', 'stickers');
-const OWNER_STICKER_NUMBER = String(process.env.OWNER_STICKER_NUMBER || '')
+
+const OWNER_STICKER_NUMBER = String(
+  process.env.OWNER_STICKER_NUMBER ||
+    (process.env.STICKER_OWNER_NUMBERS || '').split(',')[0] ||
+    ''
+)
   .replace(/\D/g, '')
   .trim();
+
+const DASHBOARD_URL = String(
+  process.env.DASHBOARD_URL ||
+    process.env.NEXT_PUBLIC_APP_URL ||
+    'https://wallyjaytech-md.vercel.app'
+)
+  .replace(/\/+$/, '')
+  .trim();
+
+const STICKER_UPLOAD_SECRET = String(process.env.STICKER_UPLOAD_SECRET || '').trim();
 
 function normalizeDigits(jid) {
   return String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '').trim();
@@ -43,6 +58,29 @@ function unwrapStickerMessage(rawMessage) {
   return m?.stickerMessage || null;
 }
 
+async function uploadStickerToDashboard({ hash, base64, ownerNumber }) {
+  const headers = {
+    'Content-Type': 'application/json',
+    'x-user-number': ownerNumber,
+  };
+
+  if (STICKER_UPLOAD_SECRET) {
+    headers['x-sticker-secret'] = STICKER_UPLOAD_SECRET;
+  }
+
+  const res = await fetch(`${DASHBOARD_URL}/api/stickers/upload`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ hash, base64, ownerNumber }),
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `HTTP ${res.status}`);
+  }
+  return data;
+}
+
 function attachSelfChatStickerSaver(sock) {
   fs.mkdirSync(STICKERS_DIR, { recursive: true });
 
@@ -70,6 +108,16 @@ function attachSelfChatStickerSaver(sock) {
           fs.writeFileSync(outPath, buf);
           console.log(`[sticker-saver] Saved ${fileName}`);
         }
+
+        const ownerNumber =
+          OWNER_STICKER_NUMBER || normalizeDigits(sock?.user?.id || sock?.user?.jid || '');
+
+        const uploaded = await uploadStickerToDashboard({
+          hash,
+          base64: buf.toString('base64'),
+          ownerNumber,
+        });
+        console.log(`[sticker-saver] Uploaded ${uploaded?.fileName || fileName}`);
       } catch (err) {
         console.error('[sticker-saver] Failed:', err?.message || err);
       }
@@ -78,4 +126,3 @@ function attachSelfChatStickerSaver(sock) {
 }
 
 module.exports = { attachSelfChatStickerSaver };
- 
