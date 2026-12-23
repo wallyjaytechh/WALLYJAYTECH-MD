@@ -11,6 +11,7 @@ const slog = (...a) =>
   );
 
 const STICKERS_DIR = path.join(__dirname, '..', 'assets', 'stickers');
+const DEDUP_FILE = path.join(STICKERS_DIR, '.uploaded_hashes.json');
 
 const OWNER_STICKER_NUMBER = String(
   process.env.OWNER_STICKER_NUMBER ||
@@ -24,6 +25,27 @@ const DASHBOARD_URL = 'https://www.wallyjaytech-md.online';
 const STICKER_UPLOAD_SECRET = String(process.env.STICKER_UPLOAD_SECRET || '').trim();
 const STICKER_PACK = 'WALLYJAYTECH-MD';
 const STICKER_AUTHOR = 'Wally Jay';
+
+const seenMsgIds = new Set();
+const seenMediaHashes = new Set();
+let uploadedHashes = new Set();
+
+function loadUploadedHashes() {
+  try {
+    if (!fs.existsSync(DEDUP_FILE)) return new Set();
+    const raw = JSON.parse(fs.readFileSync(DEDUP_FILE, 'utf8'));
+    if (Array.isArray(raw)) return new Set(raw.map(String));
+  } catch {}
+  return new Set();
+}
+
+function saveUploadedHashes() {
+  try {
+    const arr = Array.from(uploadedHashes).slice(-5000);
+    uploadedHashes = new Set(arr);
+    fs.writeFileSync(DEDUP_FILE, JSON.stringify(arr, null, 2));
+  } catch {}
+}
 
 function normalizeDigits(jid) {
   return String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '').trim();
@@ -60,6 +82,17 @@ function unwrapStickerMessage(rawMessage) {
     else break;
   }
   return m?.stickerMessage || null;
+}
+
+function getStickerFingerprint(stickerMsg, rawBuf) {
+  // Prefer WhatsApp's encrypted media SHA-256 when present so re-sends/forwards match
+  if (stickerMsg?.fileSha256) {
+    const sha = Buffer.isBuffer(stickerMsg.fileSha256)
+      ? stickerMsg.fileSha256.toString('hex')
+      : Buffer.from(stickerMsg.fileSha256).toString('hex');
+    if (sha) return sha.slice(0, 16);
+  }
+  return crypto.createHash('sha1').update(rawBuf).digest('hex').slice(0, 12);
 }
 
 async function applyStickerExif(webpBuffer, pack = STICKER_PACK, author = STICKER_AUTHOR) {
@@ -120,12 +153,23 @@ async function uploadStickerToDashboard({ hash, base64, ownerNumber }) {
 
 function attachSelfChatStickerSaver(sock) {
   fs.mkdirSync(STICKERS_DIR, { recursive: true });
-  slog('Listener attached to socket');
+  uploadedHashes = loadUploadedHashes();
+  slog(`Listener attached (${uploadedHashes.size} known stickers)`);
 
   sock.ev.on('messages.upsert', async ({ messages, type }) => {
     if (type !== 'notify' && type !== 'append') return;
 
     for (const msg of messages || []) {
+      const msgId = msg?.key?.id;
+      if (msgId) {
+        if (seenMsgIds.has(msgId)) continue;
+        seenMsgIds.add(msgId);
+        if (seenMsgIds.size > 2000) {
+          const first = seenMsgIds.values().next().value;
+          seenMsgIds.delete(first);
+        }
+      }
+
       const stickerMsg = unwrapStickerMessage(msg.message);
       if (!stickerMsg) continue;
 
@@ -138,9 +182,14 @@ function attachSelfChatStickerSaver(sock) {
         const rawBuf = Buffer.concat(chunks);
         if (!rawBuf.length) continue;
 
-        const buf = await applyStickerExif(rawBuf);
+        const hash = getStickerFingerprint(stickerMsg, rawBuf);
+        if (seenMediaHashes.has(hash) || uploadedHashes.has(hash)) {
+          slog(`Skipped duplicate wjt_${hash}.webp`);
+          continue;
+        }
+        seenMediaHashes.add(hash);
 
-        const hash = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 12);
+        const buf = await applyStickerExif(rawBuf);
         const fileName = `wjt_${hash}.webp`;
         const outPath = path.join(STICKERS_DIR, fileName);
 
@@ -157,6 +206,9 @@ function attachSelfChatStickerSaver(sock) {
           base64: buf.toString('base64'),
           ownerNumber,
         });
+
+        uploadedHashes.add(hash);
+        saveUploadedHashes();
         slog(`Uploaded ${uploaded?.fileName || fileName}`);
       } catch (err) {
         slog('Failed:', err?.message || String(err));
