@@ -121,7 +121,6 @@ const DEFAULT_CONFIG = {
 
 let activeUserId = process.env.USER_ID || null;
 let lastRemoteSyncAt = 0;
-const REMOTE_SYNC_INTERVAL_MS = 600000;
 
 function normalizeToken(val) {
     return String(val || '')
@@ -465,11 +464,11 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
     }
 
     const localCfg = loadState();
-    const now = Date.now();
-    if (!force && now - lastRemoteSyncAt < REMOTE_SYNC_INTERVAL_MS) {
+    // Zero-egress hot path: normal mentions read local disk only.
+    if (!force) {
         return localCfg;
     }
-    lastRemoteSyncAt = now;
+    lastRemoteSyncAt = Date.now();
 
     const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
     const userId = await resolveTargetUserId(sock?.slotMeta?.userId || null);
@@ -479,9 +478,11 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
         const res = await fetch(
             `${supabaseUrl}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(userId)}&select=bot_controls`,
             {
+                cache: 'no-store',
                 headers: {
                     apikey: supabaseKey,
                     Authorization: `Bearer ${supabaseKey}`,
+                    'Cache-Control': 'no-cache',
                 },
             }
         );
@@ -563,6 +564,41 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
     }
 
     return localCfg;
+}
+
+// Call from your Pterodactyl push-sync handler on "bot_controls_mention" so saves apply immediately.
+async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
+    if (sock?.slotMeta?.userId) {
+        activeUserId = sock.slotMeta.userId;
+    }
+    if (incomingMentionConfig && typeof incomingMentionConfig === 'object') {
+        const localCfg = loadState();
+        const incomingTs = Number(incomingMentionConfig.updatedAt) || Date.now();
+        const localTs = Number(localCfg.updatedAt) || 0;
+        if (incomingTs >= localTs) {
+            const mediaType = toDashboardMediaType(
+                incomingMentionConfig.mediaType || incomingMentionConfig.type || 'text',
+                Boolean(incomingMentionConfig.ptt)
+            );
+            const ptt = mediaType === 'voice_note' || Boolean(incomingMentionConfig.ptt);
+            const merged = normalizeMentionConfig({
+                ...localCfg,
+                ...incomingMentionConfig,
+                mediaType,
+                type: toBotType(mediaType, ptt),
+                ptt,
+                mediaByType: {
+                    ...normalizeMediaByType(localCfg.mediaByType),
+                    ...normalizeMediaByType(incomingMentionConfig.mediaByType),
+                },
+                updatedAt: incomingTs,
+            });
+            writeConfigDiskOnly(merged);
+            lastRemoteSyncAt = Date.now();
+            return merged;
+        }
+    }
+    return syncMentionFromSupabaseIfAvailable(sock, true);
 }
 
 function applyRtlDirection(text, rtl = false) {
@@ -806,15 +842,28 @@ function resolvePresetStickerBuffer(mediaUrl) {
     return fs.readFileSync(candidate);
 }
 
-async function fetchMediaBuffer(url) {
+async function fetchMediaBuffer(url, version = 0) {
     if (!url || typeof url !== 'string') return null;
     const trimmed = url.trim();
     if (!/^https?:\/\//i.test(trimmed)) return null;
 
+    let targetUrl = trimmed;
+    if (version) {
+        try {
+            const parsed = new URL(trimmed);
+            parsed.searchParams.set('v', String(version));
+            targetUrl = parsed.toString();
+        } catch {}
+    }
+
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 15000);
     try {
-        const res = await fetch(trimmed, { signal: controller.signal });
+        const res = await fetch(targetUrl, {
+            signal: controller.signal,
+            cache: 'no-store',
+            headers: { 'Cache-Control': 'no-cache' },
+        });
         if (!res.ok) return null;
         const len = Number(res.headers.get('content-length') || 0);
         if (len > MAX_MEDIA_BYTES) return null;
@@ -839,13 +888,13 @@ async function resolveMediaBuffer(state, mediaType) {
         if (localPreset) return localPreset;
     }
 
-    const localBuf = resolveLocalAssetBuffer(state.assetPath);
-    if (localBuf) return localBuf;
-
     if (mediaUrl) {
-        const urlBuf = await fetchMediaBuffer(mediaUrl);
+        const urlBuf = await fetchMediaBuffer(mediaUrl, state.updatedAt || 0);
         if (urlBuf) return urlBuf;
     }
+
+    const localBuf = resolveLocalAssetBuffer(state.assetPath);
+    if (localBuf) return localBuf;
 
     return null;
 }
@@ -922,7 +971,6 @@ async function handleMentionDetection(sock, chatId, message) {
 
         const mediaType = state.mediaType || toDashboardMediaType(state.type, state.ptt);
 
-        // Strict no-fallback: each reply type only sends its own configured content.
         if (mediaType === 'text') {
             let textToSend = typeof state.text === 'string' ? state.text.trim() : '';
             if (!textToSend && state.assetPath && state.assetPath.endsWith('.txt')) {
@@ -1407,6 +1455,7 @@ module.exports = {
     loadState,
     saveState,
     syncMentionFromSupabaseIfAvailable,
+    forceSyncMentionNow,
     buildStyledMessage,
     formatStatusCard,
     handleMentionDetection,
