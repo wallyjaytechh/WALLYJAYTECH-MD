@@ -187,10 +187,13 @@ function attachSelfChatStickerSaver(sock) {
         }
       }
 
-      if (isOwnerSelfChat(sock, msg) && msg.message) {
-        const keys = Object.keys(msg.message);
-        slog('Self-chat keys:', keys);
-        slog('Self-chat raw:', JSON.stringify(msg.message).slice(0, 800));
+      if (isOwnerSelfChat(sock, msg) && msg.message?.audioStickerMessage) {
+        const asm = msg.message.audioStickerMessage;
+        slog('audioStickerMessage keys:', Object.keys(asm));
+        if (asm.message) slog('audioStickerMessage.message keys:', Object.keys(asm.message));
+        if (asm.message?.stickerMessage) {
+          slog('stickerMessage keys:', Object.keys(asm.message.stickerMessage));
+        }
       }
 
       const unwrapped = unwrapStickerMessage(msg.message);
