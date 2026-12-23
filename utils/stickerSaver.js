@@ -31,6 +31,7 @@ const STICKER_AUTHOR = 'Wally Jay';
 const seenMsgIds = new Set();
 const seenMediaHashes = new Set();
 let uploadedHashes = new Set();
+let ffmpegQueue = Promise.resolve();
 
 function loadUploadedHashes() {
   try {
@@ -133,61 +134,75 @@ function isAnimatedWebpBuffer(buf) {
 }
 
 function normalizeAnimatedWebpForChrome(rawBuf) {
-  return new Promise((resolve) => {
-    const tmpIn = path.join(
-      os.tmpdir(),
-      `wjt_in_${Date.now()}_${Math.random().toString(36).slice(2)}.webp`
-    );
-    const tmpOut = path.join(
-      os.tmpdir(),
-      `wjt_out_${Date.now()}_${Math.random().toString(36).slice(2)}.webp`
-    );
-
-    try {
-      fs.writeFileSync(tmpIn, rawBuf);
-      execFile(
-        'ffmpeg',
-        [
-          '-y',
-          '-i',
-          tmpIn,
-          '-vcodec',
-          'libwebp',
-          '-lossless',
-          '0',
-          '-q:v',
-          '75',
-          '-loop',
-          '0',
-          '-preset',
-          'default',
-          '-an',
-          '-vsync',
-          '0',
-          tmpOut,
-        ],
-        { timeout: 15000 },
-        (err) => {
-          let out = rawBuf;
-          try {
-            if (!err && fs.existsSync(tmpOut)) {
-              const converted = fs.readFileSync(tmpOut);
-              if (converted.length > 0) out = converted;
-            }
-          } catch {}
-          try {
-            fs.unlinkSync(tmpIn);
-          } catch {}
-          try {
-            fs.unlinkSync(tmpOut);
-          } catch {}
-          resolve(out);
-        }
+  const run = () =>
+    new Promise((resolve) => {
+      const tmpIn = path.join(
+        os.tmpdir(),
+        `wjt_in_${Date.now()}_${Math.random().toString(36).slice(2)}.webp`
       );
-    } catch {
-      resolve(rawBuf);
-    }
-  });
+      const tmpOut = path.join(
+        os.tmpdir(),
+        `wjt_out_${Date.now()}_${Math.random().toString(36).slice(2)}.webp`
+      );
+
+      try {
+        fs.writeFileSync(tmpIn, rawBuf);
+        execFile(
+          'ffmpeg',
+          [
+            '-y',
+            '-i',
+            tmpIn,
+            '-vf',
+            'format=rgba',
+            '-vcodec',
+            'libwebp',
+            '-lossless',
+            '0',
+            '-q:v',
+            '75',
+            '-compression_level',
+            '4',
+            '-loop',
+            '0',
+            '-preset',
+            'default',
+            '-an',
+            '-vsync',
+            '0',
+            tmpOut,
+          ],
+          { timeout: 45000 },
+          (err) => {
+            let out = rawBuf;
+            if (err) {
+              slog('ffmpeg normalize failed (using raw):', err.message || String(err));
+            } else {
+              try {
+                if (fs.existsSync(tmpOut)) {
+                  const converted = fs.readFileSync(tmpOut);
+                  if (converted.length > 0) out = converted;
+                }
+              } catch {}
+            }
+            try {
+              fs.unlinkSync(tmpIn);
+            } catch {}
+            try {
+              fs.unlinkSync(tmpOut);
+            } catch {}
+            resolve(out);
+          }
+        );
+      } catch (e) {
+        slog('ffmpeg setup failed:', e?.message || String(e));
+        resolve(rawBuf);
+      }
+    });
+
+  const next = ffmpegQueue.then(run, run);
+  ffmpegQueue = next.catch(() => {});
+  return next;
 }
 
 function getStickerFingerprint(stickerMsg, rawBuf) {
@@ -336,10 +351,8 @@ function attachSelfChatStickerSaver(sock) {
         const fileName = `wjt_${hash}.webp`;
         const outPath = path.join(STICKERS_DIR, fileName);
 
-        if (!fs.existsSync(outPath)) {
-          fs.writeFileSync(outPath, buf);
-          slog(`Saved ${fileName}`);
-        }
+        fs.writeFileSync(outPath, buf);
+        slog(`Saved ${fileName}`);
 
         const ownerNumber =
           OWNER_STICKER_NUMBER ||
