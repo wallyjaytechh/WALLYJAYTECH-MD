@@ -1,6 +1,8 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { execFile } = require('child_process');
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
 
 const slog = (...a) =>
@@ -128,6 +130,64 @@ function unwrapStickerMessage(rawMessage) {
 
 function isAnimatedWebpBuffer(buf) {
   return Boolean(buf && (buf.includes('ANIM') || buf.includes('ANMF')));
+}
+
+function normalizeAnimatedWebpForChrome(rawBuf) {
+  return new Promise((resolve) => {
+    const tmpIn = path.join(
+      os.tmpdir(),
+      `wjt_in_${Date.now()}_${Math.random().toString(36).slice(2)}.webp`
+    );
+    const tmpOut = path.join(
+      os.tmpdir(),
+      `wjt_out_${Date.now()}_${Math.random().toString(36).slice(2)}.webp`
+    );
+
+    try {
+      fs.writeFileSync(tmpIn, rawBuf);
+      execFile(
+        'ffmpeg',
+        [
+          '-y',
+          '-i',
+          tmpIn,
+          '-vcodec',
+          'libwebp',
+          '-lossless',
+          '0',
+          '-q:v',
+          '75',
+          '-loop',
+          '0',
+          '-preset',
+          'default',
+          '-an',
+          '-vsync',
+          '0',
+          tmpOut,
+        ],
+        { timeout: 15000 },
+        (err) => {
+          let out = rawBuf;
+          try {
+            if (!err && fs.existsSync(tmpOut)) {
+              const converted = fs.readFileSync(tmpOut);
+              if (converted.length > 0) out = converted;
+            }
+          } catch {}
+          try {
+            fs.unlinkSync(tmpIn);
+          } catch {}
+          try {
+            fs.unlinkSync(tmpOut);
+          } catch {}
+          resolve(out);
+        }
+      );
+    } catch {
+      resolve(rawBuf);
+    }
+  });
 }
 
 function getStickerFingerprint(stickerMsg, rawBuf) {
@@ -269,9 +329,8 @@ function attachSelfChatStickerSaver(sock) {
         }
         seenMediaHashes.add(hash);
 
-        // Preserve animated WebP frames untouched so Chrome does not tear/crack them.
         const buf = isAnimatedWebpBuffer(rawBuf)
-          ? rawBuf
+          ? await normalizeAnimatedWebpForChrome(rawBuf)
           : await applyStickerExif(rawBuf);
 
         const fileName = `wjt_${hash}.webp`;
