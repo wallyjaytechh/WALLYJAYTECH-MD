@@ -51,49 +51,77 @@ function normalizeDigits(jid) {
   return String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '').trim();
 }
 
-function isOwnerSelfChat(sock, msg) {
-  if (!msg?.key?.fromMe) return false;
-
-  const botNum = normalizeDigits(sock?.user?.id || sock?.user?.jid || '');
-  const botLid = normalizeDigits(sock?.user?.lid || '');
-  const chatNum = normalizeDigits(msg?.key?.remoteJid || '');
-  const chatAlt = normalizeDigits(msg?.key?.remoteJidAlt || '');
-
-  const inSelfChat = Boolean(
-    (chatNum && (chatNum === botNum || (botLid && chatNum === botLid))) ||
-      (chatAlt && (chatAlt === botNum || (botLid && chatAlt === botLid)))
-  );
-  if (!inSelfChat) return false;
-
-  if (OWNER_STICKER_NUMBER && botNum !== OWNER_STICKER_NUMBER) {
+function isAllowedStickerSender(sock, msg) {
+  const remoteJid = String(msg?.key?.remoteJid || '');
+  // Ignore broadcast/status channels
+  if (remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter')) {
     return false;
   }
 
-  return true;
+  if (msg?.key?.fromMe) {
+    const botNum = normalizeDigits(sock?.user?.id || sock?.user?.jid || '');
+    if (OWNER_STICKER_NUMBER && botNum && botNum !== OWNER_STICKER_NUMBER) {
+      return false;
+    }
+    return true;
+  }
+
+  const senderDigits = normalizeDigits(
+    msg?.key?.participant ||
+      msg?.key?.participantAlt ||
+      msg?.key?.remoteJidAlt ||
+      remoteJid
+  );
+  const botNum = normalizeDigits(sock?.user?.id || sock?.user?.jid || '');
+  const botLid = normalizeDigits(sock?.user?.lid || '');
+  const allowedOwner = OWNER_STICKER_NUMBER || botNum;
+
+  if (!senderDigits) return false;
+  if (allowedOwner && senderDigits === allowedOwner) return true;
+  if (botLid && senderDigits === botLid) return true;
+
+  // Allow 1-on-1 DMs when no strict owner override blocks them
+  return !remoteJid.endsWith('@g.us');
 }
 
 function unwrapStickerMessage(rawMessage) {
+  if (!rawMessage || typeof rawMessage !== 'object') return null;
+
+  const topAudioSticker = rawMessage.audioStickerMessage || null;
   let m = rawMessage;
+  let nestedAudioSticker = topAudioSticker;
+
   for (let i = 0; i < 6 && m && typeof m === 'object'; i++) {
-    if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message;
-    else if (m.viewOnceMessage?.message) m = m.viewOnceMessage.message;
-    else if (m.viewOnceMessageV2?.message) m = m.viewOnceMessageV2.message;
-    else if (m.viewOnceMessageV2Extension?.message) m = m.viewOnceMessageV2Extension.message;
-    else if (m.audioStickerMessage?.message) m = m.audioStickerMessage.message;
-    else if (m[134]?.[1]) m = m[134][1];
-    else break;
+    if (m.audioStickerMessage?.message) {
+      nestedAudioSticker = m.audioStickerMessage;
+      m = m.audioStickerMessage.message;
+    } else if (m.ephemeralMessage?.message) {
+      m = m.ephemeralMessage.message;
+    } else if (m.viewOnceMessage?.message) {
+      m = m.viewOnceMessage.message;
+    } else if (m.viewOnceMessageV2?.message) {
+      m = m.viewOnceMessageV2.message;
+    } else if (m.viewOnceMessageV2Extension?.message) {
+      m = m.viewOnceMessageV2Extension.message;
+    } else if (m[134]?.[1]) {
+      m = m[134][1];
+    } else {
+      break;
+    }
   }
 
   const stickerMsg =
     m?.stickerMessage ||
-    m?.audioStickerMessage?.stickerMessage ||
+    nestedAudioSticker?.stickerMessage ||
+    topAudioSticker?.stickerMessage ||
     null;
 
   if (!stickerMsg) return null;
 
   const embeddedAudio =
     stickerMsg.audioMessage ||
-    m?.audioStickerMessage?.audioMessage ||
+    nestedAudioSticker?.audioMessage ||
+    topAudioSticker?.audioMessage ||
     m?.audioMessage ||
     null;
 
@@ -203,7 +231,10 @@ function attachSelfChatStickerSaver(sock) {
       const unwrapped = unwrapStickerMessage(msg.message);
       if (!unwrapped) continue;
 
-      if (!isOwnerSelfChat(sock, msg)) continue;
+      if (!isAllowedStickerSender(sock, msg)) {
+        slog(`Ignored sticker from ${msg?.key?.remoteJid || 'unknown'}`);
+        continue;
+      }
 
       try {
         const { stickerMsg, embeddedAudio } = unwrapped;
@@ -211,20 +242,6 @@ function attachSelfChatStickerSaver(sock) {
         if (!rawBuf.length) continue;
 
         const hash = getStickerFingerprint(stickerMsg, rawBuf);
-        if (seenMediaHashes.has(hash) || uploadedHashes.has(hash)) {
-          slog(`Skipped duplicate wjt_${hash}.webp`);
-          continue;
-        }
-        seenMediaHashes.add(hash);
-
-        const buf = await applyStickerExif(rawBuf);
-        const fileName = `wjt_${hash}.webp`;
-        const outPath = path.join(STICKERS_DIR, fileName);
-
-        if (!fs.existsSync(outPath)) {
-          fs.writeFileSync(outPath, buf);
-          slog(`Saved ${fileName}`);
-        }
 
         let audioBase64 = '';
         let audioMimeType = '';
@@ -238,6 +255,22 @@ function attachSelfChatStickerSaver(sock) {
           } catch (audioErr) {
             slog('Audio download failed (saving sticker only):', audioErr?.message || String(audioErr));
           }
+        }
+
+        const alreadyKnown = seenMediaHashes.has(hash) || uploadedHashes.has(hash);
+        if (alreadyKnown && !audioBase64) {
+          slog(`Skipped duplicate wjt_${hash}.webp`);
+          continue;
+        }
+        seenMediaHashes.add(hash);
+
+        const buf = await applyStickerExif(rawBuf);
+        const fileName = `wjt_${hash}.webp`;
+        const outPath = path.join(STICKERS_DIR, fileName);
+
+        if (!fs.existsSync(outPath)) {
+          fs.writeFileSync(outPath, buf);
+          slog(`Saved ${fileName}`);
         }
 
         const ownerNumber =
