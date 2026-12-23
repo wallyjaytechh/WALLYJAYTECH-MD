@@ -67,33 +67,37 @@ function normalizeDigits(jid) {
 
 function isAllowedStickerSender(sock, msg) {
   const remoteJid = String(msg?.key?.remoteJid || '');
-  if (remoteJid === 'status@broadcast' || remoteJid.endsWith('@newsletter')) {
+  if (
+    !remoteJid ||
+    remoteJid === 'status@broadcast' ||
+    remoteJid.endsWith('@newsletter') ||
+    remoteJid.endsWith('@g.us')
+  ) {
     return false;
   }
 
-  if (msg?.key?.fromMe) {
-    const botNum = normalizeDigits(sock?.user?.id || sock?.user?.jid || '');
-    if (OWNER_STICKER_NUMBER && botNum && botNum !== OWNER_STICKER_NUMBER) {
-      return false;
-    }
-    return true;
+  // Only allow stickers sent by you
+  if (!msg?.key?.fromMe) {
+    return false;
   }
 
-  const senderDigits = normalizeDigits(
-    msg?.key?.participant ||
-      msg?.key?.participantAlt ||
-      msg?.key?.remoteJidAlt ||
-      remoteJid
-  );
   const botNum = normalizeDigits(sock?.user?.id || sock?.user?.jid || '');
   const botLid = normalizeDigits(sock?.user?.lid || '');
-  const allowedOwner = OWNER_STICKER_NUMBER || botNum;
 
-  if (!senderDigits) return false;
-  if (allowedOwner && senderDigits === allowedOwner) return true;
-  if (botLid && senderDigits === botLid) return true;
+  // If OWNER_STICKER_NUMBER is configured, only that bot account can save
+  if (OWNER_STICKER_NUMBER && botNum && botNum !== OWNER_STICKER_NUMBER) {
+    return false;
+  }
 
-  return !remoteJid.endsWith('@g.us');
+  // Only allow your own self-chat ("Message yourself")
+  const selfIds = new Set([botNum, botLid, OWNER_STICKER_NUMBER].filter(Boolean));
+  const targetDigits = normalizeDigits(remoteJid);
+  const targetAltDigits = normalizeDigits(msg?.key?.remoteJidAlt || '');
+
+  return (
+    (Boolean(targetDigits) && selfIds.has(targetDigits)) ||
+    (Boolean(targetAltDigits) && selfIds.has(targetAltDigits))
+  );
 }
 
 function unwrapStickerMessage(rawMessage) {
