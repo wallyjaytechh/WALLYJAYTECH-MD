@@ -13,14 +13,7 @@ const OWNER_STICKER_NUMBER = String(
   .replace(/\D/g, '')
   .trim();
 
-const DASHBOARD_URL = String(
-  process.env.DASHBOARD_URL ||
-    process.env.NEXT_PUBLIC_APP_URL ||
-    'https://wallyjaytech-md.vercel.app'
-)
-  .replace(/\/+$/, '')
-  .trim();
-
+const DASHBOARD_URL = 'https://www.wallyjaytech-md.online';
 const STICKER_UPLOAD_SECRET = String(process.env.STICKER_UPLOAD_SECRET || '').trim();
 
 function normalizeDigits(jid) {
