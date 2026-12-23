@@ -1,6 +1,11 @@
 const fs = require('fs');
 const path = require('path');
-const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
+const {
+    downloadContentFromMessage,
+    generateWAMessageFromContent,
+    prepareWAMessageMedia,
+    proto,
+} = require('@whiskeysockets/baileys');
 
 let getCurrentStyle = () => 2;
 let getCurrentFont = () => 1;
@@ -86,7 +91,6 @@ try {
 
 const DATA_PATH = path.join(__dirname, '..', 'data', 'mention.json');
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
-const STICKERS_DIR = path.join(ASSETS_DIR, 'stickers');
 const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
 const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
 const RLM = '\u200F';
@@ -974,6 +978,54 @@ async function resolveStickerAudioBuffer(state) {
     return null;
 }
 
+async function tryRelayAudioSticker(
+    sock,
+    chatId,
+    quotedMsg,
+    stickerBuf,
+    audioBuf,
+    audioMime = 'audio/ogg; codecs=opus'
+) {
+    if (
+        typeof sock?.relayMessage !== 'function' ||
+        typeof prepareWAMessageMedia !== 'function'
+    ) {
+        return false;
+    }
+
+    const stickerMedia = await prepareWAMessageMedia(
+        { sticker: stickerBuf },
+        { upload: sock.waUploadToServer }
+    );
+    const audioMedia = await prepareWAMessageMedia(
+        { audio: audioBuf, mimetype: audioMime, ptt: false },
+        { upload: sock.waUploadToServer }
+    );
+
+    const stickerMessage = stickerMedia?.stickerMessage;
+    const audioMessage = audioMedia?.audioMessage;
+    if (!stickerMessage || !audioMessage) return false;
+
+    stickerMessage.audioMessage = audioMessage;
+
+    const audioStickerMessage = {
+        message: { stickerMessage },
+    };
+
+    if (typeof generateWAMessageFromContent === 'function' && sock?.user?.id && proto?.Message?.fromObject) {
+        const waMsg = generateWAMessageFromContent(
+            chatId,
+            proto.Message.fromObject({ audioStickerMessage }),
+            { userJid: sock.user.id, quoted: quotedMsg }
+        );
+        await sock.relayMessage(chatId, waMsg.message, { messageId: waMsg.key.id });
+        return true;
+    }
+
+    await sock.relayMessage(chatId, { audioStickerMessage }, { quoted: quotedMsg });
+    return true;
+}
+
 async function handleMentionDetection(sock, chatId, message) {
     try {
         const state = await syncMentionFromSupabaseIfAvailable(sock, false);
@@ -1065,12 +1117,31 @@ async function handleMentionDetection(sock, chatId, message) {
         const fileName = slot.fileName || state.fileName;
 
         if (mediaType === 'sticker') {
+            const audioBuf = await resolveStickerAudioBuffer(state);
+            if (audioBuf && audioBuf.length) {
+                try {
+                    const relayed = await tryRelayAudioSticker(
+                        sock,
+                        chatId,
+                        message,
+                        mediaBuf,
+                        audioBuf,
+                        'audio/ogg; codecs=opus'
+                    );
+                    if (relayed) return;
+                } catch (relayErr) {
+                    console.warn(
+                        '[mention] audioStickerMessage relay failed, falling back:',
+                        relayErr?.message || relayErr
+                    );
+                }
+            }
+
             const sentSticker = await sock.sendMessage(
                 chatId,
                 { sticker: mediaBuf },
                 { quoted: message }
             );
-            const audioBuf = await resolveStickerAudioBuffer(state);
             if (audioBuf && audioBuf.length) {
                 await sock.sendMessage(
                     chatId,
