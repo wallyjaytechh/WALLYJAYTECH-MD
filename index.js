@@ -56,6 +56,17 @@ const { Boom } = require('@hapi/boom');
 const mainMod = require('./main');
 const { handleMessages, handleGroupParticipantUpdate } = mainMod;
 
+let attachSelfChatStickerSaver = null;
+for (const candidate of ['./utils/stickerSaver', './lib/stickerSaver', './stickerSaver']) {
+  try {
+    const mod = require(candidate);
+    if (typeof mod?.attachSelfChatStickerSaver === 'function') {
+      attachSelfChatStickerSaver = mod.attachSelfChatStickerSaver;
+      break;
+    }
+  } catch (e) {}
+}
+
 let langManager = null;
 try {
   langManager = require('./language/manager');
@@ -797,6 +808,14 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       };
       XeonBotInc.ev.on('creds.update', saveCreds);
       store.bind(XeonBotInc.ev);
+
+      if (typeof attachSelfChatStickerSaver === 'function') {
+        try {
+          attachSelfChatStickerSaver(XeonBotInc);
+        } catch (e) {
+          log(c.yellow + '⚠️ Sticker saver hook failed: ' + e.message + c.reset);
+        }
+      }
 
       XeonBotInc.ev.on('messaging-history.set', ({ messages }) => {
         try {
