@@ -45,7 +45,7 @@ const FALLBACK_TEXT = {
     status: 'Status',
     type: 'Reply Type',
     media: 'Media',
-    defaultText: 'Default ("Hi")',
+    noneConfigured: 'None configured',
     on: 'ON',
     off: 'OFF',
     onSign: '✅',
@@ -57,7 +57,7 @@ const FALLBACK_TEXT = {
     alreadyDisabledTitle: 'ALREADY DISABLED',
     alreadyDisabledLine: 'Mention reply is already OFF.',
     updatedTitle: 'MENTION UPDATED',
-    resetLine: 'Mention reply reset to default ("Hi").',
+    resetLine: 'Mention reply reset to empty defaults.',
     usageTitle: 'USAGE',
     usageLine: 'Use one of the options below:',
     noQuotedLine: 'Reply to a message or media (text/sticker/image/video/audio/document).',
@@ -86,6 +86,7 @@ try {
 
 const DATA_PATH = path.join(__dirname, '..', 'data', 'mention.json');
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
+const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
 const RLM = '\u200F';
 
 const DEFAULT_CONFIG = {
@@ -96,7 +97,10 @@ const DEFAULT_CONFIG = {
     source: 'custom',
     presetStickerId: '',
     mediaUrl: '',
+    mediaPath: '',
     text: '',
+    pictureCaption: '',
+    videoCaption: '',
     mimetype: '',
     ptt: false,
     gifPlayback: false,
@@ -185,18 +189,30 @@ function getSupabaseCredentials() {
 }
 
 function toBotType(mediaType, ptt = false) {
-    if (mediaType === 'picture') return 'image';
+    if (mediaType === 'picture' || mediaType === 'image') return 'image';
     if (mediaType === 'voice_note') return 'audio';
-    if (mediaType === 'sticker' || mediaType === 'video' || mediaType === 'audio' || mediaType === 'text') {
+    if (
+        mediaType === 'sticker' ||
+        mediaType === 'video' ||
+        mediaType === 'audio' ||
+        mediaType === 'document' ||
+        mediaType === 'text'
+    ) {
         return mediaType;
     }
     return ptt ? 'audio' : 'text';
 }
 
 function toDashboardMediaType(type, ptt = false) {
-    if (type === 'image') return 'picture';
+    if (type === 'image' || type === 'picture') return 'picture';
     if (type === 'audio' && ptt) return 'voice_note';
-    if (type === 'sticker' || type === 'audio' || type === 'video' || type === 'text') {
+    if (
+        type === 'sticker' ||
+        type === 'audio' ||
+        type === 'voice_note' ||
+        type === 'video' ||
+        type === 'text'
+    ) {
         return type;
     }
     return 'text';
@@ -206,13 +222,16 @@ function normalizeMentionConfig(raw = {}) {
     let assetPath = typeof raw.assetPath === 'string' ? raw.assetPath : '';
     let type = typeof raw.type === 'string' ? raw.type : 'text';
     const ptt = Boolean(raw.ptt) || raw.mediaType === 'voice_note';
-    const mediaType = raw.mediaType || toDashboardMediaType(type, ptt);
+    const mediaType = toDashboardMediaType(raw.mediaType || type, ptt);
     const source = raw.source === 'preset' ? 'preset' : 'custom';
 
     if (assetPath.endsWith('assets/mention_default.webp')) {
         assetPath = '';
         type = 'text';
     }
+
+    const mediaUrlRaw = typeof raw.mediaUrl === 'string' ? raw.mediaUrl.trim() : '';
+    const mediaUrl = mediaUrlRaw.startsWith('blob:') ? '' : mediaUrlRaw;
 
     return {
         enabled: Boolean(raw.enabled),
@@ -221,8 +240,11 @@ function normalizeMentionConfig(raw = {}) {
         mediaType,
         source,
         presetStickerId: source === 'preset' ? String(raw.presetStickerId || '') : '',
-        mediaUrl: typeof raw.mediaUrl === 'string' ? raw.mediaUrl : '',
+        mediaUrl,
+        mediaPath: typeof raw.mediaPath === 'string' ? raw.mediaPath : '',
         text: typeof raw.text === 'string' ? raw.text : '',
+        pictureCaption: typeof raw.pictureCaption === 'string' ? raw.pictureCaption : '',
+        videoCaption: typeof raw.videoCaption === 'string' ? raw.videoCaption : '',
         mimetype: typeof raw.mimetype === 'string' ? raw.mimetype : '',
         ptt,
         gifPlayback: Boolean(raw.gifPlayback),
@@ -302,10 +324,19 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
             ...existingCfg,
             enabled: Boolean(normalized.enabled),
             mediaType: normalized.mediaType || toDashboardMediaType(normalized.type, normalized.ptt),
-            text: normalized.text || '',
+            text: typeof normalized.text === 'string' ? normalized.text : (existingCfg.text || ''),
+            pictureCaption:
+                typeof normalized.pictureCaption === 'string'
+                    ? normalized.pictureCaption
+                    : (existingCfg.pictureCaption || ''),
+            videoCaption:
+                typeof normalized.videoCaption === 'string'
+                    ? normalized.videoCaption
+                    : (existingCfg.videoCaption || ''),
             source: normalized.source || 'custom',
             presetStickerId: normalized.source === 'preset' ? (normalized.presetStickerId || '') : '',
             mediaUrl: normalized.mediaUrl || '',
+            mediaPath: normalized.mediaPath || '',
             mimeType: normalized.mimetype || '',
             fileName: normalized.fileName || (normalized.assetPath ? path.basename(normalized.assetPath) : ''),
             assetPath: normalized.assetPath || '',
@@ -398,20 +429,38 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
             return localCfg;
         }
 
-        const remoteMediaType = remoteMention.mediaType || localCfg.mediaType || 'text';
+        const remoteMediaType = toDashboardMediaType(
+            remoteMention.mediaType || remoteMention.type || 'text',
+            Boolean(remoteMention.ptt)
+        );
         const remotePtt = remoteMediaType === 'voice_note' || Boolean(remoteMention.ptt);
         const remoteSource = remoteMention.source === 'preset' ? 'preset' : 'custom';
+        const mediaTypeChanged = remoteMediaType !== localCfg.mediaType;
 
         const normalizedRemote = normalizeMentionConfig({
-            ...localCfg,
-            ...remoteMention,
+            ...DEFAULT_CONFIG,
             enabled: remoteEnabled,
             mediaType: remoteMediaType,
             type: toBotType(remoteMediaType, remotePtt),
             ptt: remotePtt,
             source: remoteSource,
+            presetStickerId: remoteSource === 'preset' ? (remoteMention.presetStickerId || '') : '',
+            mediaUrl: remoteMention.mediaUrl || '',
+            mediaPath: remoteMention.mediaPath || '',
+            text: typeof remoteMention.text === 'string' ? remoteMention.text : localCfg.text || '',
+            pictureCaption:
+                typeof remoteMention.pictureCaption === 'string'
+                    ? remoteMention.pictureCaption
+                    : localCfg.pictureCaption || '',
+            videoCaption:
+                typeof remoteMention.videoCaption === 'string'
+                    ? remoteMention.videoCaption
+                    : localCfg.videoCaption || '',
+            mimetype: remoteMention.mimeType || remoteMention.mimetype || '',
+            gifPlayback: Boolean(remoteMention.gifPlayback),
+            fileName: remoteMention.fileName || '',
             assetPath:
-                remoteSource === 'preset'
+                remoteSource === 'preset' || mediaTypeChanged
                     ? ''
                     : (remoteMention.assetPath || localCfg.assetPath || ''),
             updatedAt: remoteTs || Date.now(),
@@ -548,7 +597,7 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
         ? cfg.fileName
         : cfg.assetPath
             ? path.basename(cfg.assetPath)
-            : cfg.presetStickerId || getMentionText(langCode, 'defaultText');
+            : cfg.presetStickerId || (cfg.mediaType === 'text' && cfg.text ? 'Custom text' : getMentionText(langCode, 'noneConfigured'));
 
     const lines = [
         `⚡ ${getMentionText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
@@ -635,6 +684,52 @@ async function isJidMatchingBot(sock, chatId, jid, botIds, botNums) {
     return false;
 }
 
+function resolveLocalAssetBuffer(assetPath) {
+    if (!assetPath || typeof assetPath !== 'string') return null;
+    const candidate = path.resolve(path.join(__dirname, '..', assetPath));
+    const rootDir = path.resolve(path.join(__dirname, '..'));
+    if (!candidate.startsWith(rootDir)) return null;
+    if (!fs.existsSync(candidate)) return null;
+    const stat = fs.statSync(candidate);
+    if (!stat.isFile() || stat.size === 0 || stat.size > MAX_MEDIA_BYTES) return null;
+    return fs.readFileSync(candidate);
+}
+
+async function fetchMediaBuffer(url) {
+    if (!url || typeof url !== 'string') return null;
+    const trimmed = url.trim();
+    if (!/^https?:\/\//i.test(trimmed)) return null;
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+        const res = await fetch(trimmed, { signal: controller.signal });
+        if (!res.ok) return null;
+        const len = Number(res.headers.get('content-length') || 0);
+        if (len > MAX_MEDIA_BYTES) return null;
+        const arrBuf = await res.arrayBuffer();
+        const buf = Buffer.from(arrBuf);
+        if (!buf.length || buf.length > MAX_MEDIA_BYTES) return null;
+        return buf;
+    } catch {
+        return null;
+    } finally {
+        clearTimeout(timeout);
+    }
+}
+
+async function resolveMediaBuffer(state) {
+    const localBuf = resolveLocalAssetBuffer(state.assetPath);
+    if (localBuf) return localBuf;
+
+    if (state.mediaUrl) {
+        const urlBuf = await fetchMediaBuffer(state.mediaUrl);
+        if (urlBuf) return urlBuf;
+    }
+
+    return null;
+}
+
 async function handleMentionDetection(sock, chatId, message) {
     try {
         const state = await syncMentionFromSupabaseIfAvailable(sock, false);
@@ -705,68 +800,81 @@ async function handleMentionDetection(sock, chatId, message) {
 
         if (!isBotMentioned) return;
 
-        const fallbackText = state.text || 'Hi';
+        const mediaType = state.mediaType || toDashboardMediaType(state.type, state.ptt);
 
-        if (state.source === 'preset' && state.mediaUrl && /^https?:\/\//i.test(state.mediaUrl)) {
-            try {
-                if (state.mediaType === 'sticker') {
-                    await sock.sendMessage(chatId, { sticker: { url: state.mediaUrl } }, { quoted: message });
-                    return;
-                }
-                if (state.mediaType === 'picture') {
-                    await sock.sendMessage(
-                        chatId,
-                        { image: { url: state.mediaUrl }, caption: state.text || undefined },
-                        { quoted: message }
-                    );
-                    return;
-                }
-            } catch (e) {}
-        }
-
-        if (!state.assetPath) {
-            await sock.sendMessage(chatId, { text: fallbackText }, { quoted: message });
+        // Strict no-fallback: each reply type only sends its own configured content.
+        if (mediaType === 'text') {
+            let textToSend = typeof state.text === 'string' ? state.text.trim() : '';
+            if (!textToSend && state.assetPath && state.assetPath.endsWith('.txt')) {
+                const txtBuf = resolveLocalAssetBuffer(state.assetPath);
+                if (txtBuf) textToSend = txtBuf.toString('utf8').trim();
+            }
+            if (!textToSend) return;
+            await sock.sendMessage(chatId, { text: textToSend }, { quoted: message });
             return;
         }
 
-        const assetPath = path.join(__dirname, '..', state.assetPath);
-        if (!fs.existsSync(assetPath)) {
-            await sock.sendMessage(chatId, { text: fallbackText }, { quoted: message });
+        const mediaBuf = await resolveMediaBuffer(state);
+        if (!mediaBuf) return;
+
+        if (mediaType === 'sticker') {
+            await sock.sendMessage(chatId, { sticker: mediaBuf }, { quoted: message });
             return;
         }
 
-        try {
-            if (state.type === 'sticker') {
-                await sock.sendMessage(chatId, { sticker: fs.readFileSync(assetPath) }, { quoted: message });
-                return;
-            }
-
-            const payload = {};
-            if (state.type === 'image') {
-                payload.image = fs.readFileSync(assetPath);
-                if (state.text) payload.caption = state.text;
-            } else if (state.type === 'video') {
-                payload.video = fs.readFileSync(assetPath);
-                if (state.gifPlayback) payload.gifPlayback = true;
-                if (state.text) payload.caption = state.text;
-            } else if (state.type === 'audio') {
-                payload.audio = fs.readFileSync(assetPath);
-                payload.mimetype = state.mimetype || 'audio/mpeg';
-                if (state.ptt || state.mediaType === 'voice_note') payload.ptt = true;
-            } else if (state.type === 'document' || state.type === 'file') {
-                payload.document = fs.readFileSync(assetPath);
-                payload.mimetype = state.mimetype || 'application/octet-stream';
-                payload.fileName = state.fileName || path.basename(assetPath);
-                if (state.text) payload.caption = state.text;
-            } else if (state.type === 'text') {
-                payload.text = fs.readFileSync(assetPath, 'utf8') || fallbackText;
-            } else {
-                payload.text = fallbackText;
-            }
-
+        if (mediaType === 'picture') {
+            const payload = { image: mediaBuf };
+            const caption = String(state.pictureCaption || '').trim();
+            if (caption) payload.caption = caption;
             await sock.sendMessage(chatId, payload, { quoted: message });
-        } catch (e) {
-            await sock.sendMessage(chatId, { text: fallbackText }, { quoted: message });
+            return;
+        }
+
+        if (mediaType === 'video') {
+            const payload = { video: mediaBuf };
+            if (state.gifPlayback) payload.gifPlayback = true;
+            const caption = String(state.videoCaption || '').trim();
+            if (caption) payload.caption = caption;
+            await sock.sendMessage(chatId, payload, { quoted: message });
+            return;
+        }
+
+        if (mediaType === 'voice_note') {
+            await sock.sendMessage(
+                chatId,
+                {
+                    audio: mediaBuf,
+                    mimetype: state.mimetype || 'audio/ogg; codecs=opus',
+                    ptt: true,
+                },
+                { quoted: message }
+            );
+            return;
+        }
+
+        if (mediaType === 'audio') {
+            await sock.sendMessage(
+                chatId,
+                {
+                    audio: mediaBuf,
+                    mimetype: state.mimetype || 'audio/mpeg',
+                    ptt: false,
+                },
+                { quoted: message }
+            );
+            return;
+        }
+
+        if (state.type === 'document' || state.type === 'file') {
+            await sock.sendMessage(
+                chatId,
+                {
+                    document: mediaBuf,
+                    mimetype: state.mimetype || 'application/octet-stream',
+                    fileName: state.fileName || path.basename(state.assetPath || 'file.bin'),
+                },
+                { quoted: message }
+            );
         }
     } catch (err) {
         console.error('handleMentionDetection error:', err);
@@ -893,7 +1001,14 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
     if (first === 'reset') {
         cleanupCustomMentionFiles(current);
         const updated = saveState(
-            { ...DEFAULT_CONFIG, enabled: current.enabled, updatedAt: Date.now() },
+            {
+                ...DEFAULT_CONFIG,
+                enabled: current.enabled,
+                text: current.text || '',
+                pictureCaption: current.pictureCaption || '',
+                videoCaption: current.videoCaption || '',
+                updatedAt: Date.now(),
+            },
             uid
         );
         return sock.sendMessage(
@@ -909,8 +1024,8 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                             title: getMentionText(langCode, 'settingsTitle'),
                             lines: [
                                 `⚡ ${getMentionText(langCode, 'status')}: ${formatBoolWithSign(updated.enabled, langCode)}`,
-                                `🎯 ${getMentionText(langCode, 'type')}: ${updated.type.toUpperCase()}`,
-                                `📎 ${getMentionText(langCode, 'media')}: ${getMentionText(langCode, 'defaultText')}`,
+                                `🎯 ${getMentionText(langCode, 'type')}: ${updated.mediaType.toUpperCase()}`,
+                                `📎 ${getMentionText(langCode, 'media')}: ${getMentionText(langCode, 'noneConfigured')}`,
                             ],
                         },
                     ],
@@ -1049,7 +1164,7 @@ async function setMentionCommand(sock, chatId, message, isOwner = false) {
         }
     }
 
-    if (buf.length > 5 * 1024 * 1024) {
+    if (buf.length > MAX_MEDIA_BYTES) {
         return sock.sendMessage(
             chatId,
             {
@@ -1119,7 +1234,10 @@ async function setMentionCommand(sock, chatId, message, isOwner = false) {
             source: 'custom',
             presetStickerId: '',
             mediaUrl: '',
-            text: type === 'text' ? buf.toString('utf8') : current.text,
+            mediaPath: '',
+            text: type === 'text' ? buf.toString('utf8') : (current.text || ''),
+            pictureCaption: current.pictureCaption || '',
+            videoCaption: current.videoCaption || '',
             mimetype: type === 'audio' ? mimetype : type === 'document' ? (mimetype || 'application/octet-stream') : '',
             ptt: type === 'audio' ? ptt : false,
             gifPlayback: type === 'video' ? gifPlayback : false,
@@ -1142,7 +1260,7 @@ async function setMentionCommand(sock, chatId, message, isOwner = false) {
                         title: getMentionText(langCode, 'settingsTitle'),
                         lines: [
                             `⚡ ${getMentionText(langCode, 'status')}: ${formatBoolWithSign(updated.enabled, langCode)}`,
-                            `🎯 ${getMentionText(langCode, 'type')}: ${updated.type.toUpperCase()}`,
+                            `🎯 ${getMentionText(langCode, 'type')}: ${updated.mediaType.toUpperCase()}`,
                             `📎 ${getMentionText(langCode, 'media')}: ${outName}`,
                         ],
                     },
