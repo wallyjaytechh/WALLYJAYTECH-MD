@@ -87,13 +87,12 @@ function unwrapStickerMessage(rawMessage) {
   const stickerMsg =
     m?.stickerMessage ||
     m?.audioStickerMessage?.stickerMessage ||
-    m?.[26]?.stickerMessage ||
     null;
 
   if (!stickerMsg) return null;
 
   const embeddedAudio =
-    stickerMsg?.[26] ||
+    stickerMsg.audioMessage ||
     m?.audioStickerMessage?.audioMessage ||
     m?.audioMessage ||
     null;
@@ -138,7 +137,20 @@ async function applyStickerExif(webpBuffer, pack = STICKER_PACK, author = STICKE
   }
 }
 
-async function uploadStickerToDashboard({ hash, base64, ownerNumber, hasAudio = false }) {
+async function downloadStreamToBuffer(mediaMsg, mediaType) {
+  const stream = await downloadContentFromMessage(mediaMsg, mediaType);
+  const chunks = [];
+  for await (const chunk of stream) chunks.push(chunk);
+  return Buffer.concat(chunks);
+}
+
+async function uploadStickerToDashboard({
+  hash,
+  base64,
+  ownerNumber,
+  audioBase64 = '',
+  audioMimeType = '',
+}) {
   const headers = {
     'Content-Type': 'application/json',
     'x-user-number': ownerNumber,
@@ -157,7 +169,8 @@ async function uploadStickerToDashboard({ hash, base64, ownerNumber, hasAudio = 
       ownerNumber,
       packname: STICKER_PACK,
       author: STICKER_AUTHOR,
-      hasAudio,
+      audioBase64,
+      audioMimeType,
     }),
   });
 
@@ -187,15 +200,6 @@ function attachSelfChatStickerSaver(sock) {
         }
       }
 
-      if (isOwnerSelfChat(sock, msg) && msg.message?.audioStickerMessage) {
-        const asm = msg.message.audioStickerMessage;
-        slog('audioStickerMessage keys:', Object.keys(asm));
-        if (asm.message) slog('audioStickerMessage.message keys:', Object.keys(asm.message));
-        if (asm.message?.stickerMessage) {
-          slog('stickerMessage keys:', Object.keys(asm.message.stickerMessage));
-        }
-      }
-
       const unwrapped = unwrapStickerMessage(msg.message);
       if (!unwrapped) continue;
 
@@ -203,10 +207,7 @@ function attachSelfChatStickerSaver(sock) {
 
       try {
         const { stickerMsg, embeddedAudio } = unwrapped;
-        const stream = await downloadContentFromMessage(stickerMsg, 'sticker');
-        const chunks = [];
-        for await (const chunk of stream) chunks.push(chunk);
-        const rawBuf = Buffer.concat(chunks);
+        const rawBuf = await downloadStreamToBuffer(stickerMsg, 'sticker');
         if (!rawBuf.length) continue;
 
         const hash = getStickerFingerprint(stickerMsg, rawBuf);
@@ -225,6 +226,20 @@ function attachSelfChatStickerSaver(sock) {
           slog(`Saved ${fileName}`);
         }
 
+        let audioBase64 = '';
+        let audioMimeType = '';
+        if (embeddedAudio) {
+          try {
+            const audioBuf = await downloadStreamToBuffer(embeddedAudio, 'audio');
+            if (audioBuf.length) {
+              audioBase64 = audioBuf.toString('base64');
+              audioMimeType = embeddedAudio.mimetype || 'audio/ogg; codecs=opus';
+            }
+          } catch (audioErr) {
+            slog('Audio download failed (saving sticker only):', audioErr?.message || String(audioErr));
+          }
+        }
+
         const ownerNumber =
           OWNER_STICKER_NUMBER || normalizeDigits(sock?.user?.id || sock?.user?.jid || '');
 
@@ -232,12 +247,15 @@ function attachSelfChatStickerSaver(sock) {
           hash,
           base64: buf.toString('base64'),
           ownerNumber,
-          hasAudio: Boolean(embeddedAudio),
+          audioBase64,
+          audioMimeType,
         });
 
         uploadedHashes.add(hash);
         saveUploadedHashes();
-        slog(`Uploaded ${uploaded?.fileName || fileName}${embeddedAudio ? ' (audio detected)' : ''}`);
+        slog(
+          `Uploaded ${uploaded?.fileName || fileName}${uploaded?.audioUrl ? ' + audio' : ''}`
+        );
       } catch (err) {
         slog('Failed:', err?.message || String(err));
       }
