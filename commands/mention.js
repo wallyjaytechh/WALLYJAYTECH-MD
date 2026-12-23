@@ -86,6 +86,7 @@ try {
 
 const DATA_PATH = path.join(__dirname, '..', 'data', 'mention.json');
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
+const STICKERS_DIR = path.join(ASSETS_DIR, 'stickers');
 const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
 const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
 const RLM = '\u200F';
@@ -108,6 +109,8 @@ const DEFAULT_CONFIG = {
     source: 'custom',
     presetStickerId: '',
     mediaUrl: '',
+    audioUrl: '',
+    hasAudio: false,
     mediaPath: '',
     text: '',
     pictureCaption: '',
@@ -232,10 +235,14 @@ function sanitizeMediaSlot(slot = {}) {
     const source = slot?.source === 'preset' ? 'preset' : 'custom';
     const rawUrl = typeof slot?.mediaUrl === 'string' ? slot.mediaUrl.trim() : '';
     const mediaUrl = rawUrl.startsWith('blob:') ? '' : rawUrl;
+    const rawAudioUrl = typeof slot?.audioUrl === 'string' ? slot.audioUrl.trim() : '';
+    const audioUrl = rawAudioUrl.startsWith('blob:') ? '' : rawAudioUrl;
     return {
         source,
         presetStickerId: source === 'preset' ? String(slot?.presetStickerId || '') : '',
         mediaUrl,
+        audioUrl,
+        hasAudio: Boolean(slot?.hasAudio || audioUrl),
         mediaPath: typeof slot?.mediaPath === 'string' ? slot.mediaPath : '',
         mimeType: typeof slot?.mimeType === 'string' ? slot.mimeType : '',
         fileName: typeof slot?.fileName === 'string' ? slot.fileName : '',
@@ -253,6 +260,19 @@ function normalizeMediaByType(rawMap) {
     return out;
 }
 
+function deriveStickerAudioUrl(mediaUrl = '', presetStickerId = '') {
+    if (typeof mediaUrl === 'string' && /\.webp(\?.*)?$/i.test(mediaUrl.trim())) {
+        return mediaUrl.trim().replace(/\.webp(\?.*)?$/i, '.ogg$1');
+    }
+    const { url: supabaseUrl } = getSupabaseCredentials();
+    const cleanId = String(presetStickerId || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (supabaseUrl && cleanId) {
+        const base = cleanId.startsWith('wjt_') ? cleanId : `wjt_${cleanId}`;
+        return `${supabaseUrl.replace(/\/+$/, '')}/storage/v1/object/public/stickers/${base}.ogg`;
+    }
+    return '';
+}
+
 function normalizeMentionConfig(raw = {}) {
     let assetPath = typeof raw.assetPath === 'string' ? raw.assetPath : '';
     let type = typeof raw.type === 'string' ? raw.type : 'text';
@@ -267,6 +287,8 @@ function normalizeMentionConfig(raw = {}) {
 
     const mediaUrlRaw = typeof raw.mediaUrl === 'string' ? raw.mediaUrl.trim() : '';
     const mediaUrl = mediaUrlRaw.startsWith('blob:') ? '' : mediaUrlRaw;
+    const audioUrlRaw = typeof raw.audioUrl === 'string' ? raw.audioUrl.trim() : '';
+    const audioUrl = audioUrlRaw.startsWith('blob:') ? '' : audioUrlRaw;
     const mediaByType = normalizeMediaByType(raw.mediaByType);
 
     return {
@@ -278,6 +300,8 @@ function normalizeMentionConfig(raw = {}) {
         source,
         presetStickerId: source === 'preset' ? String(raw.presetStickerId || '') : '',
         mediaUrl,
+        audioUrl,
+        hasAudio: Boolean(raw.hasAudio || audioUrl),
         mediaPath: typeof raw.mediaPath === 'string' ? raw.mediaPath : '',
         text: typeof raw.text === 'string' ? raw.text : '',
         pictureCaption: typeof raw.pictureCaption === 'string' ? raw.pictureCaption : '',
@@ -380,6 +404,7 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
         if (existingTs > incomingTs) return;
 
         const mediaType = normalized.mediaType || toDashboardMediaType(normalized.type, normalized.ptt);
+        const slotAudioUrl = normalized.audioUrl || '';
         const mergedMediaByType = {
             ...normalizeMediaByType(existingCfg.mediaByType),
             ...normalizeMediaByType(normalized.mediaByType),
@@ -387,6 +412,8 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
                 source: normalized.source || 'custom',
                 presetStickerId: normalized.source === 'preset' ? (normalized.presetStickerId || '') : '',
                 mediaUrl: normalized.mediaUrl || '',
+                audioUrl: slotAudioUrl,
+                hasAudio: Boolean(normalized.hasAudio || slotAudioUrl),
                 mediaPath: normalized.mediaPath || '',
                 mimeType: normalized.mimetype || '',
                 fileName: normalized.fileName || (normalized.assetPath ? path.basename(normalized.assetPath) : ''),
@@ -410,6 +437,8 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
             source: normalized.source || 'custom',
             presetStickerId: normalized.source === 'preset' ? (normalized.presetStickerId || '') : '',
             mediaUrl: normalized.mediaUrl || '',
+            audioUrl: slotAudioUrl,
+            hasAudio: Boolean(normalized.hasAudio || slotAudioUrl),
             mediaPath: normalized.mediaPath || '',
             mimeType: normalized.mimetype || '',
             fileName: normalized.fileName || (normalized.assetPath ? path.basename(normalized.assetPath) : ''),
@@ -521,6 +550,8 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
             ...normalizeMediaByType(remoteMention.mediaByType),
         };
         const activeSlot = mergedMediaByType[remoteMediaType] || {};
+        const resolvedAudioUrl =
+            activeSlot.audioUrl ?? remoteMention.audioUrl ?? localCfg.audioUrl ?? '';
 
         const normalizedRemote = normalizeMentionConfig({
             ...DEFAULT_CONFIG,
@@ -535,6 +566,8 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
                     ? (activeSlot.presetStickerId || remoteMention.presetStickerId || '')
                     : '',
             mediaUrl: activeSlot.mediaUrl ?? remoteMention.mediaUrl ?? '',
+            audioUrl: resolvedAudioUrl,
+            hasAudio: Boolean(activeSlot.hasAudio || remoteMention.hasAudio || resolvedAudioUrl),
             mediaPath: activeSlot.mediaPath ?? remoteMention.mediaPath ?? '',
             text: typeof remoteMention.text === 'string' ? remoteMention.text : (localCfg.text || ''),
             pictureCaption:
@@ -581,16 +614,24 @@ async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
                 Boolean(incomingMentionConfig.ptt)
             );
             const ptt = mediaType === 'voice_note' || Boolean(incomingMentionConfig.ptt);
+            const mergedMediaByType = {
+                ...normalizeMediaByType(localCfg.mediaByType),
+                ...normalizeMediaByType(incomingMentionConfig.mediaByType),
+            };
+            const activeSlot = mergedMediaByType[mediaType] || {};
+            const resolvedAudioUrl =
+                incomingMentionConfig.audioUrl ?? activeSlot.audioUrl ?? localCfg.audioUrl ?? '';
             const merged = normalizeMentionConfig({
                 ...localCfg,
                 ...incomingMentionConfig,
                 mediaType,
                 type: toBotType(mediaType, ptt),
                 ptt,
-                mediaByType: {
-                    ...normalizeMediaByType(localCfg.mediaByType),
-                    ...normalizeMediaByType(incomingMentionConfig.mediaByType),
-                },
+                audioUrl: resolvedAudioUrl,
+                hasAudio: Boolean(
+                    incomingMentionConfig.hasAudio || activeSlot.hasAudio || resolvedAudioUrl
+                ),
+                mediaByType: mergedMediaByType,
                 updatedAt: incomingTs,
             });
             writeConfigDiskOnly(merged);
@@ -899,6 +940,40 @@ async function resolveMediaBuffer(state, mediaType) {
     return null;
 }
 
+async function resolveStickerAudioBuffer(state) {
+    const slot = state.mediaByType?.sticker || {};
+    const mediaUrl = slot.mediaUrl || state.mediaUrl || '';
+    const presetId = slot.presetStickerId || state.presetStickerId || '';
+    const candidates = [
+        slot.audioUrl,
+        state.audioUrl,
+        deriveStickerAudioUrl(mediaUrl, presetId),
+    ].filter(Boolean);
+
+    for (const candidateUrl of candidates) {
+        const buf = await fetchMediaBuffer(candidateUrl, 0);
+        if (buf && buf.length) return buf;
+    }
+
+    const fileName = slot.fileName || state.fileName || '';
+    const baseName = fileName
+        ? fileName.replace(/\.webp$/i, '')
+        : presetId
+            ? (presetId.startsWith('wjt_') ? presetId : `wjt_${presetId}`)
+            : '';
+
+    if (baseName) {
+        for (const ext of ['ogg', 'm4a', 'mp3']) {
+            const localAudio = resolveLocalAssetBuffer(
+                path.join('assets', 'stickers', `${baseName}.${ext}`)
+            );
+            if (localAudio) return localAudio;
+        }
+    }
+
+    return null;
+}
+
 async function handleMentionDetection(sock, chatId, message) {
     try {
         const state = await syncMentionFromSupabaseIfAvailable(sock, false);
@@ -990,7 +1065,23 @@ async function handleMentionDetection(sock, chatId, message) {
         const fileName = slot.fileName || state.fileName;
 
         if (mediaType === 'sticker') {
-            await sock.sendMessage(chatId, { sticker: mediaBuf }, { quoted: message });
+            const sentSticker = await sock.sendMessage(
+                chatId,
+                { sticker: mediaBuf },
+                { quoted: message }
+            );
+            const audioBuf = await resolveStickerAudioBuffer(state);
+            if (audioBuf && audioBuf.length) {
+                await sock.sendMessage(
+                    chatId,
+                    {
+                        audio: audioBuf,
+                        mimetype: 'audio/ogg; codecs=opus',
+                        ptt: false,
+                    },
+                    { quoted: sentSticker || message }
+                );
+            }
             return;
         }
 
@@ -1409,6 +1500,8 @@ async function setMentionCommand(sock, chatId, message, isOwner = false) {
             source: 'custom',
             presetStickerId: '',
             mediaUrl: '',
+            audioUrl: '',
+            hasAudio: false,
             mediaPath: '',
             text: type === 'text' ? buf.toString('utf8') : (current.text || ''),
             pictureCaption: current.pictureCaption || '',
