@@ -90,11 +90,21 @@ const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
 const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
 const RLM = '\u200F';
 
+const VALID_MEDIA_TYPES = new Set([
+    'text',
+    'picture',
+    'sticker',
+    'audio',
+    'voice_note',
+    'video',
+]);
+
 const DEFAULT_CONFIG = {
     enabled: false,
     assetPath: '',
     type: 'text',
     mediaType: 'text',
+    mediaByType: {},
     source: 'custom',
     presetStickerId: '',
     mediaUrl: '',
@@ -219,6 +229,31 @@ function toDashboardMediaType(type, ptt = false) {
     return 'text';
 }
 
+function sanitizeMediaSlot(slot = {}) {
+    const source = slot?.source === 'preset' ? 'preset' : 'custom';
+    const rawUrl = typeof slot?.mediaUrl === 'string' ? slot.mediaUrl.trim() : '';
+    const mediaUrl = rawUrl.startsWith('blob:') ? '' : rawUrl;
+    return {
+        source,
+        presetStickerId: source === 'preset' ? String(slot?.presetStickerId || '') : '',
+        mediaUrl,
+        mediaPath: typeof slot?.mediaPath === 'string' ? slot.mediaPath : '',
+        mimeType: typeof slot?.mimeType === 'string' ? slot.mimeType : '',
+        fileName: typeof slot?.fileName === 'string' ? slot.fileName : '',
+    };
+}
+
+function normalizeMediaByType(rawMap) {
+    if (!rawMap || typeof rawMap !== 'object') return {};
+    const out = {};
+    for (const key of VALID_MEDIA_TYPES) {
+        if (rawMap[key] && typeof rawMap[key] === 'object') {
+            out[key] = sanitizeMediaSlot(rawMap[key]);
+        }
+    }
+    return out;
+}
+
 function normalizeMentionConfig(raw = {}) {
     let assetPath = typeof raw.assetPath === 'string' ? raw.assetPath : '';
     let type = typeof raw.type === 'string' ? raw.type : 'text';
@@ -233,12 +268,14 @@ function normalizeMentionConfig(raw = {}) {
 
     const mediaUrlRaw = typeof raw.mediaUrl === 'string' ? raw.mediaUrl.trim() : '';
     const mediaUrl = mediaUrlRaw.startsWith('blob:') ? '' : mediaUrlRaw;
+    const mediaByType = normalizeMediaByType(raw.mediaByType);
 
     return {
         enabled: Boolean(raw.enabled),
         assetPath,
         type: toBotType(mediaType, ptt),
         mediaType,
+        mediaByType,
         source,
         presetStickerId: source === 'preset' ? String(raw.presetStickerId || '') : '',
         mediaUrl,
@@ -343,10 +380,25 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
         const existingTs = Number(existingCfg.updatedAt) || 0;
         if (existingTs > incomingTs) return;
 
+        const mediaType = normalized.mediaType || toDashboardMediaType(normalized.type, normalized.ptt);
+        const mergedMediaByType = {
+            ...normalizeMediaByType(existingCfg.mediaByType),
+            ...normalizeMediaByType(normalized.mediaByType),
+            [mediaType]: sanitizeMediaSlot({
+                source: normalized.source || 'custom',
+                presetStickerId: normalized.source === 'preset' ? (normalized.presetStickerId || '') : '',
+                mediaUrl: normalized.mediaUrl || '',
+                mediaPath: normalized.mediaPath || '',
+                mimeType: normalized.mimetype || '',
+                fileName: normalized.fileName || (normalized.assetPath ? path.basename(normalized.assetPath) : ''),
+            }),
+        };
+
         const mentionConfigPayload = {
             ...existingCfg,
             enabled: Boolean(normalized.enabled),
-            mediaType: normalized.mediaType || toDashboardMediaType(normalized.type, normalized.ptt),
+            mediaType,
+            mediaByType: mergedMediaByType,
             text: typeof normalized.text === 'string' ? normalized.text : (existingCfg.text || ''),
             pictureCaption:
                 typeof normalized.pictureCaption === 'string'
@@ -463,29 +515,38 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
         const remotePtt = remoteMediaType === 'voice_note' || Boolean(remoteMention.ptt);
         const remoteSource = remoteMention.source === 'preset' ? 'preset' : 'custom';
         const mediaTypeChanged = remoteMediaType !== localCfg.mediaType;
+        const mergedMediaByType = {
+            ...normalizeMediaByType(localCfg.mediaByType),
+            ...normalizeMediaByType(remoteMention.mediaByType),
+        };
+        const activeSlot = mergedMediaByType[remoteMediaType] || {};
 
         const normalizedRemote = normalizeMentionConfig({
             ...DEFAULT_CONFIG,
             enabled: remoteEnabled,
             mediaType: remoteMediaType,
+            mediaByType: mergedMediaByType,
             type: toBotType(remoteMediaType, remotePtt),
             ptt: remotePtt,
-            source: remoteSource,
-            presetStickerId: remoteSource === 'preset' ? (remoteMention.presetStickerId || '') : '',
-            mediaUrl: remoteMention.mediaUrl || '',
-            mediaPath: remoteMention.mediaPath || '',
-            text: typeof remoteMention.text === 'string' ? remoteMention.text : localCfg.text || '',
+            source: activeSlot.source || remoteSource,
+            presetStickerId:
+                (activeSlot.source || remoteSource) === 'preset'
+                    ? (activeSlot.presetStickerId || remoteMention.presetStickerId || '')
+                    : '',
+            mediaUrl: activeSlot.mediaUrl ?? remoteMention.mediaUrl ?? '',
+            mediaPath: activeSlot.mediaPath ?? remoteMention.mediaPath ?? '',
+            text: typeof remoteMention.text === 'string' ? remoteMention.text : (localCfg.text || ''),
             pictureCaption:
                 typeof remoteMention.pictureCaption === 'string'
                     ? remoteMention.pictureCaption
-                    : localCfg.pictureCaption || '',
+                    : (localCfg.pictureCaption || ''),
             videoCaption:
                 typeof remoteMention.videoCaption === 'string'
                     ? remoteMention.videoCaption
-                    : localCfg.videoCaption || '',
-            mimetype: remoteMention.mimeType || remoteMention.mimetype || '',
+                    : (localCfg.videoCaption || ''),
+            mimetype: activeSlot.mimeType || remoteMention.mimeType || remoteMention.mimetype || '',
             gifPlayback: Boolean(remoteMention.gifPlayback),
-            fileName: remoteMention.fileName || '',
+            fileName: activeSlot.fileName || remoteMention.fileName || '',
             assetPath:
                 remoteSource === 'preset' || mediaTypeChanged
                     ? ''
@@ -769,16 +830,20 @@ async function fetchMediaBuffer(url) {
 }
 
 async function resolveMediaBuffer(state, mediaType) {
-    if (state.source === 'preset' && mediaType === 'sticker') {
-        const localPreset = resolvePresetStickerBuffer(state.mediaUrl);
+    const slot = state.mediaByType?.[mediaType] || {};
+    const source = slot.source || state.source || 'custom';
+    const mediaUrl = slot.mediaUrl || state.mediaUrl || '';
+
+    if (source === 'preset' && mediaType === 'sticker') {
+        const localPreset = resolvePresetStickerBuffer(mediaUrl);
         if (localPreset) return localPreset;
     }
 
     const localBuf = resolveLocalAssetBuffer(state.assetPath);
     if (localBuf) return localBuf;
 
-    if (state.mediaUrl) {
-        const urlBuf = await fetchMediaBuffer(state.mediaUrl);
+    if (mediaUrl) {
+        const urlBuf = await fetchMediaBuffer(mediaUrl);
         if (urlBuf) return urlBuf;
     }
 
@@ -872,6 +937,10 @@ async function handleMentionDetection(sock, chatId, message) {
         const mediaBuf = await resolveMediaBuffer(state, mediaType);
         if (!mediaBuf) return;
 
+        const slot = state.mediaByType?.[mediaType] || {};
+        const mimeType = slot.mimeType || state.mimetype;
+        const fileName = slot.fileName || state.fileName;
+
         if (mediaType === 'sticker') {
             await sock.sendMessage(chatId, { sticker: mediaBuf }, { quoted: message });
             return;
@@ -899,7 +968,7 @@ async function handleMentionDetection(sock, chatId, message) {
                 chatId,
                 {
                     audio: mediaBuf,
-                    mimetype: state.mimetype || 'audio/ogg; codecs=opus',
+                    mimetype: mimeType || 'audio/ogg; codecs=opus',
                     ptt: true,
                 },
                 { quoted: message }
@@ -912,7 +981,7 @@ async function handleMentionDetection(sock, chatId, message) {
                 chatId,
                 {
                     audio: mediaBuf,
-                    mimetype: state.mimetype || 'audio/mpeg',
+                    mimetype: mimeType || 'audio/mpeg',
                     ptt: false,
                 },
                 { quoted: message }
@@ -925,8 +994,8 @@ async function handleMentionDetection(sock, chatId, message) {
                 chatId,
                 {
                     document: mediaBuf,
-                    mimetype: state.mimetype || 'application/octet-stream',
-                    fileName: state.fileName || path.basename(state.assetPath || 'file.bin'),
+                    mimetype: mimeType || 'application/octet-stream',
+                    fileName: fileName || path.basename(state.assetPath || 'file.bin'),
                 },
                 { quoted: message }
             );
