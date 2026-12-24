@@ -105,6 +105,17 @@ function isViewOnceMsg(raw, inner, sawVoWrapper = false) {
     );
 }
 
+function getCachedViewOnce(messageId) {
+    if (!messageId) return null;
+    const entry = voCache.get(messageId);
+    if (!entry) return null;
+    if (Date.now() - entry.at > VO_TTL_MS) {
+        voCache.delete(messageId);
+        return null;
+    }
+    return entry;
+}
+
 async function cacheViewOnce(sock, msg) {
     try {
         const id = msg?.key?.id;
@@ -187,7 +198,7 @@ async function viewOnceCommand(sock, chatId, message) {
         }
 
         // ---- FIND THE MEDIA ----
-        const cached = ctx?.stanzaId ? voCache.get(ctx.stanzaId) : null;
+        const cached = ctx?.stanzaId ? getCachedViewOnce(ctx.stanzaId) : null;
         let { inner } = unwrapMessage(quotedMessage);
 
         if (cached) {
@@ -279,3 +290,4 @@ async function viewOnceCommand(sock, chatId, message) {
 
 module.exports = viewOnceCommand;
 module.exports.cacheViewOnce = cacheViewOnce;
+module.exports.getCachedViewOnce = getCachedViewOnce;
