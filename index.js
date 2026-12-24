@@ -891,6 +891,43 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 `[NO-MSG] stubType=${item.messageStubType ?? 'none'} | params=${JSON.stringify(item.messageStubParameters || [])} | key=${JSON.stringify(item.key)}`,
                 tier
               );
+
+              if (item.key?.isViewOnce && !item.key?.fromMe) {
+                const receiptKey = {
+                  remoteJid: item.key.remoteJid,
+                  id: item.key.id,
+                  ...(item.key.participant ? { participant: item.key.participant } : {}),
+                };
+                const altJid = item.key.remoteJidAlt;
+                try {
+                  const { handleAutoread, syncAutoreadNow } = require('./commands/autoread');
+                  const cfg = await syncAutoreadNow(XeonBotInc, false).catch(() => null);
+                  const handled = await handleAutoread(XeonBotInc, item, cfg);
+                  if (!handled && cfg?.enabled) {
+                    if (typeof XeonBotInc.readMessages === 'function') {
+                      await XeonBotInc.readMessages([receiptKey]).catch(() => {});
+                    }
+                    if (typeof XeonBotInc.sendReceipt === 'function') {
+                      await XeonBotInc.sendReceipt(
+                        receiptKey.remoteJid,
+                        receiptKey.participant,
+                        [receiptKey.id],
+                        'read'
+                      ).catch(() => {});
+                      if (altJid && altJid !== receiptKey.remoteJid) {
+                        await XeonBotInc.sendReceipt(altJid, undefined, [receiptKey.id], 'read').catch(() => {});
+                      }
+                    }
+                  }
+                  await appendSlotLog(
+                    slotNumber,
+                    `[VO-STUB-READ] id=${item.key.id} alt=${altJid || 'none'} mode=${cfg?.viewOnceReadType || 'opened'}`,
+                    tier
+                  );
+                } catch (e) {
+                  await appendSlotLog(slotNumber, `[VO-STUB-ERR] ${e?.message || e}`, tier);
+                }
+              }
               continue;
             }
 
