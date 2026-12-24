@@ -883,6 +883,8 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               }
             }
 
+            if (!item.message && item.messageStubType != null) log(`[VO-STUB] stubType=${item.messageStubType} key=${JSON.stringify(item.key)}`);
+
             if (item.key && isStatus) {
               statusBatch.push(item);
               continue;
