@@ -99,6 +99,7 @@ const DATA_PATH = path.join(__dirname, '..', 'data', 'mention.json');
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
 const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
 const MAX_MEDIA_BYTES = 30 * 1024 * 1024;
+const MAX_VIDEO_TRIM_SECONDS = 10;
 const REMOTE_SYNC_TTL_MS = 5000;
 const RLM = '\u200F';
 
@@ -114,6 +115,8 @@ const VALID_MEDIA_TYPES = new Set([
 const DEFAULT_CONFIG = {
     enabled: false,
     random: false,
+    stickerRandom: false,
+    fromWhatsApp: false,
     assetPath: '',
     type: 'text',
     mediaType: 'text',
@@ -129,6 +132,7 @@ const DEFAULT_CONFIG = {
     videoCaption: '',
     videoTrimStart: 0,
     videoTrimEnd: 0,
+    videoMuted: false,
     mimetype: '',
     ptt: false,
     gifPlayback: false,
@@ -329,15 +333,26 @@ async function convertAudioBufferToOpusOgg(audioBuf, cacheKey = '') {
 
 async function processVideoMentionBuffer(
     videoBuf,
-    { cacheKey = '', start = 0, end = 0, packname = 'WALLYJAYTECH-MD', author = 'Wally Jay' } = {}
+    {
+        cacheKey = '',
+        start = 0,
+        end = 0,
+        muted = false,
+        packname = 'WALLYJAYTECH-MD',
+        author = 'Wally Jay',
+    } = {}
 ) {
     const trimStart = Math.max(0, Number(start) || 0);
     const rawEnd = Math.max(0, Number(end) || 0);
-    const duration = rawEnd > trimStart ? Math.min(60, rawEnd - trimStart) : 60;
+    const duration =
+        rawEnd > trimStart
+            ? Math.min(MAX_VIDEO_TRIM_SECONDS, rawEnd - trimStart)
+            : MAX_VIDEO_TRIM_SECONDS;
+    const isMuted = Boolean(muted);
 
     const hash = crypto
         .createHash('sha1')
-        .update(`${cacheKey}|${trimStart}|${duration}|${packname}|${author}`)
+        .update(`${cacheKey}|${trimStart}|${duration}|${isMuted}|${packname}|${author}`)
         .digest('hex')
         .slice(0, 16);
 
@@ -359,6 +374,8 @@ async function processVideoMentionBuffer(
         `drawtext=text='${safePack}':fontcolor=0xFFD700:fontsize=20:box=1:boxcolor=black@0.62:boxborderw=8:x=w-tw-16:y=h-th-34,` +
         `drawtext=text='${safeAuthor}':fontcolor=white@0.92:fontsize=16:box=1:boxcolor=black@0.62:boxborderw=6:x=w-tw-16:y=h-th-12`;
 
+    const audioArgs = isMuted ? ['-an'] : ['-c:a', 'aac', '-b:a', '128k'];
+
     try {
         await execFileAsync('ffmpeg', [
             '-y',
@@ -369,22 +386,23 @@ async function processVideoMentionBuffer(
             '-c:v', 'libx264',
             '-preset', 'veryfast',
             '-crf', '26',
-            '-c:a', 'aac',
-            '-b:a', '128k',
+            ...audioArgs,
             '-movflags', '+faststart',
             outPath,
         ]);
         const outBuf = fs.readFileSync(outPath);
         return outBuf.length > 0 ? outBuf : videoBuf;
     } catch (err) {
-        console.warn('[mention] ffmpeg drawtext video failed, trimming without drawtext:', err?.message || err);
+        console.warn('[mention] ffmpeg drawtext video failed, retrying without drawtext:', err?.message || err);
         try {
             await execFileAsync('ffmpeg', [
                 '-y',
                 '-ss', String(trimStart),
                 '-i', inPath,
                 '-t', String(duration),
-                '-c', 'copy',
+                '-c:v', 'copy',
+                ...(isMuted ? ['-an'] : ['-c:a', 'copy']),
+                '-movflags', '+faststart',
                 outPath,
             ]);
             const outBuf = fs.readFileSync(outPath);
@@ -512,6 +530,8 @@ function sanitizeMediaSlot(slot = {}) {
         fileName: typeof slot?.fileName === 'string' ? slot.fileName : '',
         trimStart: Math.max(0, Number(slot?.trimStart) || 0),
         trimEnd: Math.max(0, Number(slot?.trimEnd) || 0),
+        muted: Boolean(slot?.muted),
+        fromWhatsApp: Boolean(slot?.fromWhatsApp),
     };
 }
 
@@ -560,6 +580,8 @@ function normalizeMentionConfig(raw = {}) {
     return {
         enabled: Boolean(raw.enabled),
         random: Boolean(raw.random),
+        stickerRandom: Boolean(raw.stickerRandom),
+        fromWhatsApp: Boolean(raw.fromWhatsApp),
         assetPath,
         type: toBotType(mediaType, ptt),
         mediaType,
@@ -575,6 +597,7 @@ function normalizeMentionConfig(raw = {}) {
         videoCaption: typeof raw.videoCaption === 'string' ? raw.videoCaption : '',
         videoTrimStart: Math.max(0, Number(raw.videoTrimStart ?? mediaByType.video?.trimStart) || 0),
         videoTrimEnd: Math.max(0, Number(raw.videoTrimEnd ?? mediaByType.video?.trimEnd) || 0),
+        videoMuted: Boolean(raw.videoMuted ?? mediaByType.video?.muted),
         mimetype: typeof raw.mimetype === 'string' ? raw.mimetype : '',
         ptt,
         gifPlayback: Boolean(raw.gifPlayback),
@@ -692,6 +715,8 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
                 fileName: normalized.fileName || (normalized.assetPath ? path.basename(normalized.assetPath) : ''),
                 trimStart: mediaType === 'video' ? normalized.videoTrimStart : 0,
                 trimEnd: mediaType === 'video' ? normalized.videoTrimEnd : 0,
+                muted: mediaType === 'video' ? normalized.videoMuted : false,
+                fromWhatsApp: Boolean(normalized.fromWhatsApp),
             }),
         };
 
@@ -699,6 +724,8 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
             ...existingCfg,
             enabled: Boolean(normalized.enabled),
             random: Boolean(normalized.random),
+            stickerRandom: Boolean(normalized.stickerRandom),
+            fromWhatsApp: Boolean(normalized.fromWhatsApp),
             mediaType,
             mediaByType: mergedMediaByType,
             text: typeof normalized.text === 'string' ? normalized.text : (existingCfg.text || ''),
@@ -712,6 +739,7 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
                     : (existingCfg.videoCaption || ''),
             videoTrimStart: Number(normalized.videoTrimStart) || 0,
             videoTrimEnd: Number(normalized.videoTrimEnd) || 0,
+            videoMuted: Boolean(normalized.videoMuted),
             source,
             presetStickerId: source === 'preset' ? (normalized.presetStickerId || '') : '',
             mediaUrl: normalized.mediaUrl || '',
@@ -837,6 +865,8 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
             ...DEFAULT_CONFIG,
             enabled: remoteEnabled,
             random: Boolean(remoteMention.random),
+            stickerRandom: Boolean(remoteMention.stickerRandom),
+            fromWhatsApp: Boolean(remoteMention.fromWhatsApp ?? activeSlot.fromWhatsApp),
             mediaType: remoteMediaType,
             mediaByType: mergedMediaByType,
             type: toBotType(remoteMediaType, remotePtt),
@@ -861,6 +891,7 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
                     : (localCfg.videoCaption || ''),
             videoTrimStart: Number(remoteMention.videoTrimStart ?? mergedMediaByType.video?.trimStart) || 0,
             videoTrimEnd: Number(remoteMention.videoTrimEnd ?? mergedMediaByType.video?.trimEnd) || 0,
+            videoMuted: Boolean(remoteMention.videoMuted ?? mergedMediaByType.video?.muted),
             mimetype:
                 activeSlot.mimeType || remoteMention.mimeType || remoteMention.mimetype || '',
             gifPlayback: Boolean(remoteMention.gifPlayback),
@@ -911,6 +942,8 @@ async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
                 ...localCfg,
                 ...incomingMentionConfig,
                 random: Boolean(incomingMentionConfig.random),
+                stickerRandom: Boolean(incomingMentionConfig.stickerRandom),
+                fromWhatsApp: Boolean(incomingMentionConfig.fromWhatsApp ?? activeSlot.fromWhatsApp),
                 mediaType,
                 type: toBotType(mediaType, ptt),
                 ptt,
@@ -923,6 +956,7 @@ async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
                 mediaPath: activeSlot.mediaPath ?? incomingMentionConfig.mediaPath ?? '',
                 videoTrimStart: Number(incomingMentionConfig.videoTrimStart ?? mergedMediaByType.video?.trimStart) || 0,
                 videoTrimEnd: Number(incomingMentionConfig.videoTrimEnd ?? mergedMediaByType.video?.trimEnd) || 0,
+                videoMuted: Boolean(incomingMentionConfig.videoMuted ?? mergedMediaByType.video?.muted),
                 mimetype:
                     incomingMentionConfig.mimeType ||
                     incomingMentionConfig.mimetype ||
@@ -1080,11 +1114,13 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
     const cfg = normalizeMentionConfig(config);
     const mediaLabel = cfg.random
         ? 'RANDOM POOL'
-        : cfg.fileName
-            ? cfg.fileName
-            : cfg.assetPath
-                ? path.basename(cfg.assetPath)
-                : cfg.presetStickerId || (cfg.mediaType === 'text' && cfg.text ? 'Custom text' : getMentionText(langCode, 'noneConfigured'));
+        : cfg.stickerRandom && cfg.mediaType === 'sticker'
+            ? 'RANDOM STICKERS'
+            : cfg.fileName
+                ? cfg.fileName
+                : cfg.assetPath
+                    ? path.basename(cfg.assetPath)
+                    : cfg.presetStickerId || (cfg.mediaType === 'text' && cfg.text ? 'Custom text' : getMentionText(langCode, 'noneConfigured'));
 
     const lines = [
         `⚡ ${getMentionText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
@@ -1255,13 +1291,43 @@ function pickRandomConfiguredType(state) {
             state.mediaType === t &&
             Boolean(state.assetPath) &&
             !state.assetPath.endsWith('.txt');
-        if (String(slotUrl || '').trim() || hasLocal) {
+        const hasStickerRandom = t === 'sticker' && Boolean(state.stickerRandom);
+        if (String(slotUrl || '').trim() || hasLocal || hasStickerRandom) {
             available.push(t);
         }
     }
 
     if (!available.length) return null;
     return available[Math.floor(Math.random() * available.length)];
+}
+
+function pickRandomStickerFromDisk() {
+    const pool = [];
+    const cacheDir = path.join(os.tmpdir(), 'wjt-mention-stickers');
+    try {
+        const ownCachePath = path.join(cacheDir, 'own_stickers_cache.json');
+        if (fs.existsSync(ownCachePath)) {
+            const ownList = JSON.parse(fs.readFileSync(ownCachePath, 'utf8'));
+            if (Array.isArray(ownList)) {
+                for (const s of ownList) {
+                    if (s?.url) pool.push(s);
+                }
+            }
+        }
+    } catch {}
+
+    try {
+        const publicStickersDir = path.join(PUBLIC_DIR, 'stickers');
+        if (fs.existsSync(publicStickersDir)) {
+            const files = fs.readdirSync(publicStickersDir).filter((f) => /\.(webp|webm|mp4)$/i.test(f));
+            for (const f of files.slice(0, 200)) {
+                pool.push({ url: `/stickers/${f}`, fileName: f, source: 'preset' });
+            }
+        }
+    } catch {}
+
+    if (!pool.length) return null;
+    return pool[Math.floor(Math.random() * pool.length)];
 }
 
 async function resolveMediaBuffer(state, mediaType) {
@@ -1461,19 +1527,45 @@ async function handleMentionDetection(sock, chatId, message) {
             return;
         }
 
-        const mediaBuf = await resolveMediaBuffer(state, mediaType);
+        let resolvedState = state;
+        if (mediaType === 'sticker' && state.stickerRandom) {
+            const pickedSticker = pickRandomStickerFromDisk();
+            if (pickedSticker?.url) {
+                resolvedState = {
+                    ...state,
+                    source: pickedSticker.source || 'preset',
+                    mediaUrl: pickedSticker.url,
+                    audioUrl: pickedSticker.audioUrl || '',
+                    hasAudio: Boolean(pickedSticker.audioUrl),
+                    fileName: pickedSticker.fileName || '',
+                    mediaByType: {
+                        ...state.mediaByType,
+                        sticker: {
+                            ...(state.mediaByType?.sticker || {}),
+                            source: pickedSticker.source || 'preset',
+                            mediaUrl: pickedSticker.url,
+                            audioUrl: pickedSticker.audioUrl || '',
+                            hasAudio: Boolean(pickedSticker.audioUrl),
+                            fileName: pickedSticker.fileName || '',
+                        },
+                    },
+                };
+            }
+        }
+
+        const mediaBuf = await resolveMediaBuffer(resolvedState, mediaType);
         if (!mediaBuf) return;
 
-        const isSameAsActive = state.mediaType === mediaType;
-        const slot = state.mediaByType?.[mediaType] || {};
-        const mediaUrl = slot.mediaUrl || (isSameAsActive ? state.mediaUrl : '') || '';
-        const mimeType = slot.mimeType || (isSameAsActive ? state.mimetype : '') || '';
-        const fileName = slot.fileName || (isSameAsActive ? state.fileName : '') || '';
+        const isSameAsActive = resolvedState.mediaType === mediaType;
+        const slot = resolvedState.mediaByType?.[mediaType] || {};
+        const mediaUrl = slot.mediaUrl || (isSameAsActive ? resolvedState.mediaUrl : '') || '';
+        const mimeType = slot.mimeType || (isSameAsActive ? resolvedState.mimetype : '') || '';
+        const fileName = slot.fileName || (isSameAsActive ? resolvedState.fileName : '') || '';
 
         if (mediaType === 'sticker') {
             let stickerBuf = mediaBuf;
-            const packname = String(state.packname || botSettings?.packname || 'WALLYJAYTECH-MD').trim();
-            const author = String(state.author || botSettings?.author || 'Wally Jay').trim();
+            const packname = String(resolvedState.packname || botSettings?.packname || 'WALLYJAYTECH-MD').trim();
+            const author = String(resolvedState.author || botSettings?.author || 'Wally Jay').trim();
 
             if (isVideoMedia(mediaUrl, mimeType) || !isWebpBuffer(mediaBuf)) {
                 const converted = await convertVideoBufferToWebpSticker(
@@ -1491,7 +1583,7 @@ async function handleMentionDetection(sock, chatId, message) {
                 stickerBuf = await addStickerExif(mediaBuf, packname, author);
             }
 
-            const audioAsset = await resolveStickerAudioBuffer(state);
+            const audioAsset = await resolveStickerAudioBuffer(resolvedState);
             let audioBuf = audioAsset?.buf || null;
             let audioMime = audioAsset
                 ? resolveAudioMime(audioAsset.url, '')
@@ -1504,7 +1596,7 @@ async function handleMentionDetection(sock, chatId, message) {
                 );
                 audioBuf = convertedAudio;
                 audioMime = 'audio/ogg; codecs=opus';
-            } else if (!audioBuf && (slot.hasAudio || (isSameAsActive && state.hasAudio)) && isVideoMedia(mediaUrl, mimeType)) {
+            } else if (!audioBuf && (slot.hasAudio || (isSameAsActive && resolvedState.hasAudio)) && isVideoMedia(mediaUrl, mimeType)) {
                 const convertedAudio = await convertAudioBufferToOpusOgg(
                     mediaBuf,
                     `${mediaUrl}_vid_audio`
@@ -1549,27 +1641,29 @@ async function handleMentionDetection(sock, chatId, message) {
 
         if (mediaType === 'picture') {
             const payload = { image: mediaBuf };
-            const caption = String(state.pictureCaption || '').trim();
+            const caption = String(resolvedState.pictureCaption || '').trim();
             if (caption) payload.caption = caption;
             await sock.sendMessage(chatId, payload, { quoted: message });
             return;
         }
 
         if (mediaType === 'video') {
-            const packname = String(state.packname || botSettings?.packname || 'WALLYJAYTECH-MD').trim();
-            const author = String(state.author || botSettings?.author || 'Wally Jay').trim();
-            const trimStart = Number(slot.trimStart ?? state.videoTrimStart) || 0;
-            const trimEnd = Number(slot.trimEnd ?? state.videoTrimEnd) || 0;
+            const packname = String(resolvedState.packname || botSettings?.packname || 'WALLYJAYTECH-MD').trim();
+            const author = String(resolvedState.author || botSettings?.author || 'Wally Jay').trim();
+            const trimStart = Number(slot.trimStart ?? resolvedState.videoTrimStart) || 0;
+            const trimEnd = Number(slot.trimEnd ?? resolvedState.videoTrimEnd) || 0;
+            const muted = Boolean(slot.muted ?? resolvedState.videoMuted);
             const finalVideoBuf = await processVideoMentionBuffer(mediaBuf, {
-                cacheKey: mediaUrl || fileName || String(state.updatedAt || 0),
+                cacheKey: mediaUrl || fileName || String(resolvedState.updatedAt || 0),
                 start: trimStart,
                 end: trimEnd,
+                muted,
                 packname,
                 author,
             });
             const payload = { video: finalVideoBuf };
-            if (state.gifPlayback) payload.gifPlayback = true;
-            const caption = String(state.videoCaption || '').trim();
+            if (resolvedState.gifPlayback) payload.gifPlayback = true;
+            const caption = String(resolvedState.videoCaption || '').trim();
             if (caption) payload.caption = caption;
             await sock.sendMessage(chatId, payload, { quoted: message });
             return;
@@ -1580,7 +1674,7 @@ async function handleMentionDetection(sock, chatId, message) {
             if (!isOggBuffer(voiceBuf)) {
                 const converted = await convertAudioBufferToOpusOgg(
                     voiceBuf,
-                    `${mediaUrl || fileName || 'vn'}_${state.updatedAt || 0}`
+                    `${mediaUrl || fileName || 'vn'}_${resolvedState.updatedAt || 0}`
                 );
                 if (converted) voiceBuf = converted;
             }
@@ -1609,13 +1703,13 @@ async function handleMentionDetection(sock, chatId, message) {
             return;
         }
 
-        if (state.type === 'document' || state.type === 'file') {
+        if (resolvedState.type === 'document' || resolvedState.type === 'file') {
             await sock.sendMessage(
                 chatId,
                 {
                     document: mediaBuf,
                     mimetype: mimeType || 'application/octet-stream',
-                    fileName: fileName || path.basename(state.assetPath || 'file.bin'),
+                    fileName: fileName || path.basename(resolvedState.assetPath || 'file.bin'),
                 },
                 { quoted: message }
             );
@@ -1978,6 +2072,7 @@ async function setMentionCommand(sock, chatId, message, isOwner = false) {
             assetPath: path.join('assets', outName),
             type,
             mediaType,
+            fromWhatsApp: true,
             source: 'custom',
             presetStickerId: '',
             mediaUrl: '',
