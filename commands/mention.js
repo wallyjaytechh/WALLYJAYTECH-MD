@@ -99,6 +99,7 @@ const DATA_PATH = path.join(__dirname, '..', 'data', 'mention.json');
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
 const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
 const MAX_MEDIA_BYTES = 12 * 1024 * 1024;
+const REMOTE_SYNC_TTL_MS = 5000;
 const RLM = '\u200F';
 
 const VALID_MEDIA_TYPES = new Set([
@@ -645,7 +646,8 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
     }
 
     const localCfg = loadState();
-    if (!force) {
+    const isStale = Date.now() - lastRemoteSyncAt > REMOTE_SYNC_TTL_MS;
+    if (!force && !isStale) {
         return localCfg;
     }
     lastRemoteSyncAt = Date.now();
@@ -799,6 +801,22 @@ async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
             });
             writeConfigDiskOnly(merged);
             lastRemoteSyncAt = Date.now();
+            if (
+                merged.mediaType === 'sticker' &&
+                merged.mediaUrl &&
+                isVideoMedia(merged.mediaUrl, merged.mimetype)
+            ) {
+                fetchMediaBuffer(merged.mediaUrl, merged.updatedAt || 0)
+                    .then((buf) => {
+                        if (buf) {
+                            return convertVideoBufferToWebpSticker(
+                                buf,
+                                merged.mediaUrl || merged.fileName
+                            );
+                        }
+                    })
+                    .catch(() => {});
+            }
             return merged;
         }
     }
