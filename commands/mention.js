@@ -55,6 +55,7 @@ const FALLBACK_TEXT = {
     ownerOnlyTitle: 'ACCESS DENIED', ownerOnlyLine: 'Owner only.',
     alreadyEnabledTitle: 'ALREADY ON', alreadyEnabledLine: 'Mention is already *On*.',
     alreadyDisabledTitle: 'ALREADY OFF', alreadyDisabledLine: 'Mention is already *Off*.',
+    alreadySetTitle: 'ALREADY SET',
     resetLine: 'Mention reset to defaults.',
     usageTitle: 'USAGE', usageLine: 'Use a command below.',
     noQuotedLine: 'Reply to text or media.',
@@ -2074,6 +2075,20 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                 { quoted: message }
             );
         }
+        if (current.random === nextRandom) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getMentionText(langCode, 'alreadySetTitle'),
+                        `${getMentionText(langCode, 'randomPool')}: ${formatBoolWithSign(nextRandom, langCode)}`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdRandom')} ${nextRandom ? offCmd : onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
         const updated = saveState({ ...current, random: nextRandom, updatedAt: Date.now() }, uid);
         return sendMentionUpdatedCard(
             sock,
@@ -2101,6 +2116,20 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                 { quoted: message }
             );
         }
+        if (current.stickerRandom === nextStickerRandom) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getMentionText(langCode, 'alreadySetTitle'),
+                        `${getMentionText(langCode, 'stickerRandom')}: ${formatBoolWithSign(nextStickerRandom, langCode)}`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdStickerRandom')} ${nextStickerRandom ? offCmd : onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
         const updated = saveState({ ...current, stickerRandom: nextStickerRandom, updatedAt: Date.now() }, uid);
         return sendMentionUpdatedCard(
             sock,
@@ -2122,6 +2151,20 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                         getMentionText(langCode, 'usageTitle'),
                         getMentionText(langCode, 'usageLine'),
                         `.${cmd} ${getMentionText(langCode, 'cmdType')} sticker`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
+        if (current.mediaType === nextType) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getMentionText(langCode, 'alreadySetTitle'),
+                        `${getMentionText(langCode, 'type')}: ${nextType.toUpperCase()}`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdType')} text`,
                         langCode
                     ),
                 },
@@ -2176,6 +2219,20 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
             );
         }
         const capKey = current.mediaType === 'picture' ? 'pictureCaption' : 'videoCaption';
+        if ((current[capKey] || '') === captionText) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getMentionText(langCode, 'alreadySetTitle'),
+                        `${getMentionText(langCode, 'caption')}: ${captionText || getMentionText(langCode, 'noneConfigured')}`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdCaption')} <text>`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
         const updated = saveState({ ...current, [capKey]: captionText, updatedAt: Date.now() }, uid);
         return sendMentionUpdatedCard(
             sock,
@@ -2205,6 +2262,20 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
             );
         }
         const cappedEnd = Math.min(end, start + MAX_VIDEO_TRIM_SECONDS);
+        if (current.videoTrimStart === start && current.videoTrimEnd === cappedEnd) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getMentionText(langCode, 'alreadySetTitle'),
+                        `${getMentionText(langCode, 'trim')}: ${start}s-${cappedEnd}s`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdTrim')} 0 10`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
         const videoSlot = sanitizeMediaSlot({
             ...(current.mediaByType?.video || {}),
             trimStart: start,
@@ -2240,6 +2311,20 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                         getMentionText(langCode, 'usageTitle'),
                         getMentionText(langCode, 'usageLine'),
                         `.${cmd} ${getMentionText(langCode, 'cmdMute')} ${onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
+        if (current.videoMuted === nextMuted) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getMentionText(langCode, 'alreadySetTitle'),
+                        `${getMentionText(langCode, 'audio')}: ${nextMuted ? `✕ ${getMentionText(langCode, 'muted')}` : `✓ ${getMentionText(langCode, 'on')}`}`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdMute')} ${nextMuted ? offCmd : onCmd}`,
                         langCode
                     ),
                 },
@@ -2285,6 +2370,20 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                 { quoted: message }
             );
         }
+        if ((current.packname || '') === pack) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getMentionText(langCode, 'alreadySetTitle'),
+                        `Pack: ${pack}`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdPack')} <name>`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
         const updated = saveState({ ...current, packname: pack, updatedAt: Date.now() }, uid);
         return sendMentionUpdatedCard(sock, chatId, message, updated, `Pack: ${pack}`, langCode);
     }
@@ -2299,6 +2398,20 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                         getMentionText(langCode, 'usageTitle'),
                         getMentionText(langCode, 'usageLine'),
                         `.${cmd} ${getMentionText(langCode, 'cmdAuthor')} Wally Jay`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
+        if ((current.author || '') === author) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getMentionText(langCode, 'alreadySetTitle'),
+                        `Author: ${author}`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdAuthor')} <name>`,
                         langCode
                     ),
                 },
@@ -2396,6 +2509,20 @@ async function setMentionCommand(sock, chatId, message, isOwner = false) {
             );
         }
         const capKey = current.mediaType === 'picture' ? 'pictureCaption' : 'videoCaption';
+        if ((current[capKey] || '') === captionText) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getMentionText(langCode, 'alreadySetTitle'),
+                        `${getMentionText(langCode, 'caption')}: ${captionText || getMentionText(langCode, 'noneConfigured')}`,
+                        `.${getMentionText(langCode, 'setCmdName')} ${getMentionText(langCode, 'cmdCaption')} <text>`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
         const updated = saveState({ ...current, [capKey]: captionText, updatedAt: Date.now() }, uid);
         return sendMentionUpdatedCard(
             sock,
