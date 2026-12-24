@@ -49,6 +49,7 @@ const FALLBACK_TEXT = {
     cmdRandom: 'random', cmdStickerRandom: 'sticker-random', cmdType: 'type', cmdCaption: 'caption',
     cmdPictureCaption: 'picture-caption', cmdVideoCaption: 'video-caption',
     cmdTrim: 'trim', cmdMute: 'mute', cmdPack: 'pack', cmdAuthor: 'author',
+    nameHint: '<name>', textHint: '<text>',
     typeText: 'text', typePicture: 'picture', typeSticker: 'sticker', typeAudio: 'audio', typeVoiceNote: 'voice_note', typeVideo: 'video',
     randomPoolValue: 'RANDOM POOL', randomStickerValue: 'RANDOM STICKERS', customTextValue: 'Custom text',
     settingsTitle: 'MENTION SETTINGS', cmdsTitle: 'MENTION CMDS', updatedTitle: 'MENTION UPDATED',
@@ -1222,6 +1223,8 @@ function getCommandListSection(langCode = 'en') {
     const muteCmd = getMentionText(langCode, 'cmdMute');
     const packCmd = getMentionText(langCode, 'cmdPack');
     const authorCmd = getMentionText(langCode, 'cmdAuthor');
+    const nameHint = getMentionText(langCode, 'nameHint');
+    const textHint = getMentionText(langCode, 'textHint');
 
     const tText = getMentionText(langCode, 'typeText');
     const tPic = getMentionText(langCode, 'typePicture');
@@ -1250,11 +1253,11 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} ${trimCmd} 0 10`,
             `• .${cmd} ${muteCmd} ${onCmd}`,
             `• .${cmd} ${muteCmd} ${offCmd}`,
-            `• .${cmd} ${packCmd} <name>`,
-            `• .${cmd} ${authorCmd} <name>`,
+            `• .${cmd} ${packCmd} ${nameHint}`,
+            `• .${cmd} ${authorCmd} ${nameHint}`,
             `• .${setCmd}`,
-            `• .${setCmd} ${picCapCmd} <text>`,
-            `• .${setCmd} ${vidCapCmd} <text>`,
+            `• .${setCmd} ${picCapCmd} ${textHint}`,
+            `• .${setCmd} ${vidCapCmd} ${textHint}`,
         ],
     };
 }
@@ -2405,7 +2408,7 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                     text: formatUsageCard(
                         getMentionText(langCode, 'usageTitle'),
                         getMentionText(langCode, 'usageLine'),
-                        `.${cmd} ${getMentionText(langCode, 'cmdPack')} WALLYJAYTECH-MD`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdPack')} ${getMentionText(langCode, 'nameHint')}`,
                         langCode
                     ),
                 },
@@ -2419,7 +2422,7 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                     text: formatAlreadyCard(
                         getMentionText(langCode, 'alreadySetTitle'),
                         `${getMentionText(langCode, 'cmdPack')}: ${pack}`,
-                        `.${cmd} ${getMentionText(langCode, 'cmdPack')} <name>`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdPack')} ${getMentionText(langCode, 'nameHint')}`,
                         langCode
                     ),
                 },
@@ -2439,7 +2442,7 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                     text: formatUsageCard(
                         getMentionText(langCode, 'usageTitle'),
                         getMentionText(langCode, 'usageLine'),
-                        `.${cmd} ${getMentionText(langCode, 'cmdAuthor')} Wally Jay`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdAuthor')} ${getMentionText(langCode, 'nameHint')}`,
                         langCode
                     ),
                 },
@@ -2453,7 +2456,7 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                     text: formatAlreadyCard(
                         getMentionText(langCode, 'alreadySetTitle'),
                         `${getMentionText(langCode, 'cmdAuthor')}: ${author}`,
-                        `.${cmd} ${getMentionText(langCode, 'cmdAuthor')} <name>`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdAuthor')} ${getMentionText(langCode, 'nameHint')}`,
                         langCode
                     ),
                 },
@@ -2564,7 +2567,7 @@ async function setMentionCommand(sock, chatId, message, isOwner = false) {
                         text: formatUsageCard(
                             getMentionText(langCode, 'usageTitle'),
                             getMentionText(langCode, 'captionMediaOnlyLine'),
-                            `.${getMentionText(langCode, 'setCmdName')} ${getMentionText(langCode, 'cmdPictureCaption')} <text>`,
+                            `.${getMentionText(langCode, 'setCmdName')} ${getMentionText(langCode, 'cmdPictureCaption')} ${getMentionText(langCode, 'textHint')}`,
                             langCode
                         ),
                     },
@@ -2584,7 +2587,7 @@ async function setMentionCommand(sock, chatId, message, isOwner = false) {
                     text: formatAlreadyCard(
                         getMentionText(langCode, 'alreadySetTitle'),
                         `${targetLabel}: ${captionText || getMentionText(langCode, 'noneConfigured')}`,
-                        `.${getMentionText(langCode, 'setCmdName')} ${firstToken} <text>`,
+                        `.${getMentionText(langCode, 'setCmdName')} ${firstToken} ${getMentionText(langCode, 'textHint')}`,
                         langCode
                     ),
                 },
