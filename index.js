@@ -55,6 +55,7 @@ require('dotenv').config();
 const { Boom } = require('@hapi/boom');
 const mainMod = require('./main');
 const { handleMessages, handleGroupParticipantUpdate } = mainMod;
+const { startStickerExportQueueWorker } = require('./stickerExportQueue');
 
 let attachSelfChatStickerSaver = null;
 for (const candidate of ['./utils/stickerSaver', './lib/stickerSaver', './stickerSaver']) {
@@ -684,6 +685,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
   let initialDelayApplied = false;
   let currentSock = null;
   let backupTimer = null;
+  let stopExportQueueWorker = null;
   let lastQrSentAt = 0;
   let lastQrValue = null;
   const QR_COOLDOWN_MS = 25000;
@@ -1069,6 +1071,11 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           }
 
           isConnected = true;
+          if (!stopExportQueueWorker) {
+            stopExportQueueWorker = startStickerExportQueueWorker(XeonBotInc, {
+              intervalMs: 20000,
+            });
+          }
           try {
             const cachedStatuses = Object.values(store?.messages?.['status@broadcast'] || {});
             if (cachedStatuses.length > 0) {
@@ -1273,6 +1280,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         if (connection === 'close') {
           isConnected = false;
           if (stopped) {
+            if (stopExportQueueWorker) {
+              stopExportQueueWorker();
+              stopExportQueueWorker = null;
+            }
             if (shouldMarkOfflineOnClose) {
               await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
             }
@@ -1288,6 +1299,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             'unknown';
 
           if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
+            if (stopExportQueueWorker) {
+              stopExportQueueWorker();
+              stopExportQueueWorker = null;
+            }
             await appendSlotLog(
               slotNumber,
               c.red + `❌ Session rejected (code ${statusCode}: ${closeReason})` + c.reset,
@@ -1314,6 +1329,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             );
             setTimeout(startSocket, Math.min(4000 * reconnectAttempts, 20000));
           } else {
+            if (stopExportQueueWorker) {
+              stopExportQueueWorker();
+              stopExportQueueWorker = null;
+            }
             await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: false });
           }
         }
@@ -1333,6 +1352,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         await delay(5000 * reconnectAttempts);
         return startSocket();
       }
+      if (stopExportQueueWorker) {
+        stopExportQueueWorker();
+        stopExportQueueWorker = null;
+      }
       await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: false });
       return null;
     }
@@ -1346,6 +1369,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       shouldMarkOfflineOnClose = markOffline;
       stopped = true;
       isConnected = false;
+      if (stopExportQueueWorker) {
+        stopExportQueueWorker();
+        stopExportQueueWorker = null;
+      }
       if (backupTimer) {
         clearInterval(backupTimer);
         backupTimer = null;
@@ -1661,45 +1688,3 @@ process.on('uncaughtException', (err) => {
 process.on('unhandledRejection', (err) => {
   log(c.red + 'Unhandled Rejection: ' + err.message + c.reset);
 });
-
-
-const express = require('express');
-const app = express();
-const PORT = process.env.SERVER_PORT || process.env.PORT || 3000;
-
-app.get('/', (req, res) => {
-  res.json({
-    status: 'Bot is running!',
-    bot: 'WALLYJAYTECH-MD',
-    author: 'wallyjaytech',
-    timestamp: new Date().toISOString(),
-    uptime: process.uptime(),
-    platform: process.env.RENDER ? 'Render' : (process.env.REPL_SLUG ? 'Replit' : 'Unknown')
-  });
-});
-
-// Health check endpoint for both Render and UptimeRobot
-app.get('/health', (req, res) => {
-  res.json({
-    status: 'healthy',
-    bot: 'WALLYJAYTECH-MD',
-    timestamp: new Date().toISOString(),
-    uptime: process.uptime(),
-    memory: process.memoryUsage()
-  });
-});
-
-// Universal listener - works on both platforms
-const server = app.listen(PORT, '0.0.0.0', () => {
-  console.log(`🟢 Keep-alive server running on port ${PORT}`);
-
-  // Show appropriate URL based on platform
-  if (process.env.RENDER) {
-    console.log(`🌐 Render URL: https://your-app-name.onrender.com`);
-  } else if (process.env.REPL_SLUG) {
-    console.log(`🌐 Replit URL: https://${process.env.REPL_SLUG}.${process.env.REPL_OWNER}.repl.co`);
-  }
-});
-
-// Import your main bot
-require('./index.js');
