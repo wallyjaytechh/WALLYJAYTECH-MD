@@ -130,6 +130,8 @@ const DEFAULT_CONFIG = {
     ptt: false,
     gifPlayback: false,
     fileName: '',
+    packname: '',
+    author: '',
     updatedAt: 0,
 };
 
@@ -203,15 +205,49 @@ function resolveAudioMime(url = '', mimeType = '') {
     return 'audio/ogg; codecs=opus';
 }
 
-async function convertVideoBufferToWebpSticker(videoBuf, cacheKey = '') {
+async function addStickerExif(webpBuf, packname = 'WALLYJAYTECH-MD', author = 'Wally Jay') {
+    try {
+        const webp = require('node-webpmux');
+        const img = new webp.Image();
+        await img.load(webpBuf);
+
+        const json = {
+            'sticker-pack-id': 'com.wallyjaytech.md.stickers',
+            'sticker-pack-name': String(packname || 'WALLYJAYTECH-MD').trim(),
+            'sticker-pack-publisher': String(author || 'Wally Jay').trim(),
+            emojis: ['✨'],
+        };
+        const exifAttr = Buffer.from([
+            0x49, 0x49, 0x2a, 0x00, 0x08, 0x00, 0x00, 0x00,
+            0x01, 0x00, 0x41, 0x57, 0x07, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x16, 0x00, 0x00, 0x00,
+        ]);
+        const jsonBuff = Buffer.from(JSON.stringify(json), 'utf-8');
+        const exif = Buffer.concat([exifAttr, jsonBuff]);
+        exif.writeUIntLE(jsonBuff.length, 14, 4);
+
+        img.exif = exif;
+        return await img.save(null);
+    } catch (err) {
+        console.warn('[mention] addStickerExif skipped:', err?.message || err);
+        return webpBuf;
+    }
+}
+
+async function convertVideoBufferToWebpSticker(
+    videoBuf,
+    cacheKey = '',
+    packname = 'WALLYJAYTECH-MD',
+    author = 'Wally Jay'
+) {
     const hash = crypto
         .createHash('sha1')
-        .update(cacheKey || videoBuf.subarray(0, 4096))
+        .update(`${cacheKey || ''}|${packname}|${author}` || videoBuf.subarray(0, 4096))
         .digest('hex')
         .slice(0, 16);
     const cacheDir = path.join(os.tmpdir(), 'wjt-mention-stickers');
     fs.mkdirSync(cacheDir, { recursive: true });
-    const outPath = path.join(cacheDir, `${hash}.webp`);
+    const outPath = path.join(cacheDir, `${hash}_exif.webp`);
 
     if (fs.existsSync(outPath)) {
         const cached = fs.readFileSync(outPath);
@@ -234,8 +270,11 @@ async function convertVideoBufferToWebpSticker(videoBuf, cacheKey = '') {
             '-preset', 'default',
             outPath,
         ]);
-        const webpBuf = fs.readFileSync(outPath);
-        return webpBuf.length > 0 ? webpBuf : null;
+        const rawWebp = fs.readFileSync(outPath);
+        if (!rawWebp.length) return null;
+        const withExif = await addStickerExif(rawWebp, packname, author);
+        fs.writeFileSync(outPath, withExif);
+        return withExif;
     } catch (err) {
         console.error('[mention] ffmpeg video->webp failed:', err?.message || err);
         return null;
@@ -461,6 +500,8 @@ function normalizeMentionConfig(raw = {}) {
         ptt,
         gifPlayback: Boolean(raw.gifPlayback),
         fileName: typeof raw.fileName === 'string' ? raw.fileName : '',
+        packname: typeof raw.packname === 'string' ? raw.packname : '',
+        author: typeof raw.author === 'string' ? raw.author : '',
         updatedAt: Number(raw.updatedAt) || 0,
     };
 }
@@ -599,6 +640,8 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
             type: normalized.type || 'text',
             ptt: Boolean(normalized.ptt),
             gifPlayback: Boolean(normalized.gifPlayback),
+            packname: normalized.packname || existingCfg.packname || '',
+            author: normalized.author || existingCfg.author || '',
             updatedAt: incomingTs,
         };
 
@@ -735,6 +778,8 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
                 activeSlot.mimeType || remoteMention.mimeType || remoteMention.mimetype || '',
             gifPlayback: Boolean(remoteMention.gifPlayback),
             fileName: activeSlot.fileName || remoteMention.fileName || '',
+            packname: remoteMention.packname || localCfg.packname || '',
+            author: remoteMention.author || localCfg.author || '',
             assetPath:
                 remoteSource === 'preset' || remoteSource === 'own' || mediaTypeChanged
                     ? ''
@@ -806,12 +851,16 @@ async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
                 merged.mediaUrl &&
                 isVideoMedia(merged.mediaUrl, merged.mimetype)
             ) {
+                const packname = String(merged.packname || botSettings?.packname || 'WALLYJAYTECH-MD').trim();
+                const author = String(merged.author || botSettings?.author || 'Wally Jay').trim();
                 fetchMediaBuffer(merged.mediaUrl, merged.updatedAt || 0)
                     .then((buf) => {
                         if (buf) {
                             return convertVideoBufferToWebpSticker(
                                 buf,
-                                merged.mediaUrl || merged.fileName
+                                merged.mediaUrl || merged.fileName,
+                                packname,
+                                author
                             );
                         }
                     })
@@ -1300,11 +1349,15 @@ async function handleMentionDetection(sock, chatId, message) {
 
         if (mediaType === 'sticker') {
             let stickerBuf = mediaBuf;
+            const packname = String(state.packname || botSettings?.packname || 'WALLYJAYTECH-MD').trim();
+            const author = String(state.author || botSettings?.author || 'Wally Jay').trim();
 
             if (isVideoMedia(mediaUrl, mimeType) || !isWebpBuffer(mediaBuf)) {
                 const converted = await convertVideoBufferToWebpSticker(
                     mediaBuf,
-                    mediaUrl || fileName
+                    mediaUrl || fileName,
+                    packname,
+                    author
                 );
                 if (!converted) {
                     console.warn('[mention] Could not convert Own video to WebP sticker.');
