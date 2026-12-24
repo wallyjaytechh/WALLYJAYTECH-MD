@@ -859,6 +859,20 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               (rJid.endsWith('@g.us') && msgIsGroupStatus) ||
               msgIsChannelStatus;
 
+            const hasViewOnceWrapper = Boolean(
+              item?.message?.viewOnceMessage ||
+              item?.message?.viewOnceMessageV2 ||
+              item?.message?.viewOnceMessageV2Extension ||
+              item?.message?.ephemeralMessage?.message?.viewOnceMessage ||
+              item?.message?.ephemeralMessage?.message?.viewOnceMessageV2 ||
+              item?.message?.ephemeralMessage?.message?.viewOnceMessageV2Extension
+            );
+            if (hasViewOnceWrapper) {
+              log(
+                `[UPSERT-VO] slot=${slotNumber} | remoteJid=${rJid} | isStatus=${isStatus} | key=${JSON.stringify(item.key)} | keys=${JSON.stringify(Object.keys(item.message || {}))}`
+              );
+            }
+
             if (!msgIsChannelStatus) {
               try {
                 Promise.resolve(
