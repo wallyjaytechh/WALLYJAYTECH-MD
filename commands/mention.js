@@ -999,7 +999,6 @@ async function resolveMediaBuffer(state, mediaType) {
     if (mediaUrl) {
         const urlBuf = await fetchMediaBuffer(mediaUrl, state.updatedAt || 0);
         if (urlBuf) return urlBuf;
-        // Do not fall back to an old local preset when an Own sticker URL fails or exceeds 12 MB
         if (source === 'own') return null;
     }
 
@@ -1193,11 +1192,15 @@ async function handleMentionDetection(sock, chatId, message) {
                 : 'audio/ogg; codecs=opus';
 
             if (isVideoMedia(mediaUrl, mimeType) && !isWebpBuffer(mediaBuf)) {
+                const isSmallGif = mediaBuf.length <= 1.2 * 1024 * 1024;
                 const sentVid = await sock.sendMessage(
                     chatId,
                     {
                         video: mediaBuf,
-                        gifPlayback: true,
+                        mimetype: String(mimeType || '').toLowerCase().includes('webm')
+                            ? 'video/webm'
+                            : 'video/mp4',
+                        ...(isSmallGif ? { gifPlayback: true } : {}),
                         caption: String(state.videoCaption || '').trim() || undefined,
                     },
                     { quoted: message }
