@@ -1665,7 +1665,7 @@ process.on('unhandledRejection', (err) => {
 
 const express = require('express');
 const app = express();
-const PORT = process.env.PORT || 3000;
+const PORT = process.env.SERVER_PORT || process.env.PORT || 3000;
 
 app.get('/', (req, res) => {
   res.json({ 
@@ -1694,7 +1694,7 @@ const { handleConvertVideoSticker } = require('./routes/videoStickerConverter');
 app.post('/convert-video-sticker', handleConvertVideoSticker);
 
 // Universal listener - works on both platforms
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`🟢 Keep-alive server running on port ${PORT}`);
   
   // Show appropriate URL based on platform
