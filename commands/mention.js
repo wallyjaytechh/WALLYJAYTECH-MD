@@ -137,6 +137,50 @@ function normalizeToken(val) {
         .trim();
 }
 
+function isVideoMedia(url = '', mimeType = '') {
+    const mime = String(mimeType || '').toLowerCase();
+    if (mime.startsWith('video/')) return true;
+    const clean = String(url || '').split('?')[0].toLowerCase();
+    return /\.(mp4|webm|mov|m4v|3gp)$/.test(clean);
+}
+
+function isWebpBuffer(buf) {
+    return Boolean(
+        Buffer.isBuffer(buf) &&
+            buf.length >= 12 &&
+            buf.toString('ascii', 0, 4) === 'RIFF' &&
+            buf.toString('ascii', 8, 12) === 'WEBP'
+    );
+}
+
+function isCompatibleAudioUrl(url = '', mimeType = '') {
+    const mime = String(mimeType || '').toLowerCase();
+    if (
+        mime.includes('ogg') ||
+        mime.includes('opus') ||
+        mime.includes('mp4') ||
+        mime.includes('m4a') ||
+        mime.includes('mpeg') ||
+        mime.includes('mp3')
+    ) {
+        return true;
+    }
+    const clean = String(url || '').split('?')[0].toLowerCase();
+    return /\.(ogg|opus|m4a|mp4|mp3)$/.test(clean);
+}
+
+function resolveAudioMime(url = '', mimeType = '') {
+    const m = String(mimeType || '').toLowerCase();
+    const clean = String(url || '').split('?')[0].toLowerCase();
+    if (m.includes('mp3') || m.includes('mpeg') || clean.endsWith('.mp3')) {
+        return 'audio/mpeg';
+    }
+    if (m.includes('mp4') || m.includes('m4a') || clean.endsWith('.m4a')) {
+        return 'audio/mp4';
+    }
+    return 'audio/ogg; codecs=opus';
+}
+
 function resolveActiveLang(sock = null, message = null) {
     try {
         const rawSender = message?.key?.participant || message?.key?.remoteJid || '';
@@ -497,7 +541,6 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
     }
 
     const localCfg = loadState();
-    // Zero-egress hot path: normal mentions read local disk only.
     if (!force) {
         return localCfg;
     }
@@ -582,7 +625,8 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
                 typeof remoteMention.videoCaption === 'string'
                     ? remoteMention.videoCaption
                     : (localCfg.videoCaption || ''),
-            mimetype: activeSlot.mimeType || remoteMention.mimeType || remoteMention.mimetype || '',
+            mimetype:
+                activeSlot.mimeType || remoteMention.mimeType || remoteMention.mimetype || '',
             gifPlayback: Boolean(remoteMention.gifPlayback),
             fileName: activeSlot.fileName || remoteMention.fileName || '',
             assetPath:
@@ -603,7 +647,6 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
     return localCfg;
 }
 
-// Call from your Pterodactyl push-sync handler on "bot_controls_mention" so saves apply immediately.
 async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
     if (sock?.slotMeta?.userId) {
         activeUserId = sock.slotMeta.userId;
@@ -631,6 +674,12 @@ async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
                 mediaType,
                 type: toBotType(mediaType, ptt),
                 ptt,
+                mimetype:
+                    incomingMentionConfig.mimeType ||
+                    incomingMentionConfig.mimetype ||
+                    activeSlot.mimeType ||
+                    localCfg.mimetype ||
+                    '',
                 audioUrl: resolvedAudioUrl,
                 hasAudio: Boolean(
                     incomingMentionConfig.hasAudio || activeSlot.hasAudio || resolvedAudioUrl
@@ -952,16 +1001,18 @@ async function resolveStickerAudioBuffer(state) {
         slot.audioUrl,
         state.audioUrl,
         deriveStickerAudioUrl(mediaUrl, presetId),
-    ].filter(Boolean);
+    ].filter((u) => u && isCompatibleAudioUrl(u));
 
     for (const candidateUrl of candidates) {
         const buf = await fetchMediaBuffer(candidateUrl, 0);
-        if (buf && buf.length) return buf;
+        if (buf && buf.length > 1024) {
+            return { buf, url: candidateUrl };
+        }
     }
 
     const fileName = slot.fileName || state.fileName || '';
     const baseName = fileName
-        ? fileName.replace(/\.webp$/i, '')
+        ? fileName.replace(/\.(webp|webm|mp4)$/i, '')
         : presetId
             ? (presetId.startsWith('wjt_') ? presetId : `wjt_${presetId}`)
             : '';
@@ -971,7 +1022,9 @@ async function resolveStickerAudioBuffer(state) {
             const localAudio = resolveLocalAssetBuffer(
                 path.join('assets', 'stickers', `${baseName}.${ext}`)
             );
-            if (localAudio) return localAudio;
+            if (localAudio && localAudio.length > 1024) {
+                return { buf: localAudio, url: `${baseName}.${ext}` };
+            }
         }
     }
 
@@ -986,9 +1039,12 @@ async function tryRelayAudioSticker(
     audioBuf,
     audioMime = 'audio/ogg; codecs=opus'
 ) {
+    if (!isWebpBuffer(stickerBuf)) return false;
     if (
         typeof sock?.relayMessage !== 'function' ||
-        typeof prepareWAMessageMedia !== 'function'
+        typeof prepareWAMessageMedia !== 'function' ||
+        typeof generateWAMessageFromContent !== 'function' ||
+        !sock?.user?.id
     ) {
         return false;
     }
@@ -1006,23 +1062,17 @@ async function tryRelayAudioSticker(
     const audioMessage = audioMedia?.audioMessage;
     if (!stickerMessage || !audioMessage) return false;
 
-    stickerMessage.audioMessage = audioMessage;
+    const messageContent = proto?.Message?.fromObject
+        ? proto.Message.fromObject({
+              stickerMessage: { ...stickerMessage, audioMessage },
+          })
+        : { stickerMessage: { ...stickerMessage, audioMessage } };
 
-    const audioStickerMessage = {
-        message: { stickerMessage },
-    };
-
-    if (typeof generateWAMessageFromContent === 'function' && sock?.user?.id && proto?.Message?.fromObject) {
-        const waMsg = generateWAMessageFromContent(
-            chatId,
-            proto.Message.fromObject({ audioStickerMessage }),
-            { userJid: sock.user.id, quoted: quotedMsg }
-        );
-        await sock.relayMessage(chatId, waMsg.message, { messageId: waMsg.key.id });
-        return true;
-    }
-
-    await sock.relayMessage(chatId, { audioStickerMessage }, { quoted: quotedMsg });
+    const waMsg = generateWAMessageFromContent(chatId, messageContent, {
+        userJid: sock.user.id,
+        quoted: quotedMsg,
+    });
+    await sock.relayMessage(chatId, waMsg.message, { messageId: waMsg.key.id });
     return true;
 }
 
@@ -1113,12 +1163,40 @@ async function handleMentionDetection(sock, chatId, message) {
         if (!mediaBuf) return;
 
         const slot = state.mediaByType?.[mediaType] || {};
-        const mimeType = slot.mimeType || state.mimetype;
-        const fileName = slot.fileName || state.fileName;
+        const mediaUrl = slot.mediaUrl || state.mediaUrl || '';
+        const mimeType = slot.mimeType || state.mimetype || '';
+        const fileName = slot.fileName || state.fileName || '';
 
         if (mediaType === 'sticker') {
-            const audioBuf = await resolveStickerAudioBuffer(state);
-            if (audioBuf && audioBuf.length) {
+            const audioAsset = await resolveStickerAudioBuffer(state);
+            const audioBuf = audioAsset?.buf || null;
+            const audioMime = audioAsset
+                ? resolveAudioMime(audioAsset.url, '')
+                : 'audio/ogg; codecs=opus';
+
+            // Manual Own video uploads are raw video containers, not WebP stickers.
+            // Send as a video/GIF reply so WhatsApp doesn't throw "Can't view sticker information".
+            if (isVideoMedia(mediaUrl, mimeType) && !isWebpBuffer(mediaBuf)) {
+                const sentVid = await sock.sendMessage(
+                    chatId,
+                    {
+                        video: mediaBuf,
+                        gifPlayback: true,
+                        caption: String(state.videoCaption || '').trim() || undefined,
+                    },
+                    { quoted: message }
+                );
+                if (audioBuf) {
+                    await sock.sendMessage(
+                        chatId,
+                        { audio: audioBuf, mimetype: audioMime, ptt: false },
+                        { quoted: sentVid || message }
+                    );
+                }
+                return;
+            }
+
+            if (audioBuf && isWebpBuffer(mediaBuf)) {
                 try {
                     const relayed = await tryRelayAudioSticker(
                         sock,
@@ -1126,7 +1204,7 @@ async function handleMentionDetection(sock, chatId, message) {
                         message,
                         mediaBuf,
                         audioBuf,
-                        'audio/ogg; codecs=opus'
+                        audioMime
                     );
                     if (relayed) return;
                 } catch (relayErr) {
@@ -1142,14 +1220,10 @@ async function handleMentionDetection(sock, chatId, message) {
                 { sticker: mediaBuf },
                 { quoted: message }
             );
-            if (audioBuf && audioBuf.length) {
+            if (audioBuf) {
                 await sock.sendMessage(
                     chatId,
-                    {
-                        audio: audioBuf,
-                        mimetype: 'audio/ogg; codecs=opus',
-                        ptt: false,
-                    },
+                    { audio: audioBuf, mimetype: audioMime, ptt: false },
                     { quoted: sentSticker || message }
                 );
             }
