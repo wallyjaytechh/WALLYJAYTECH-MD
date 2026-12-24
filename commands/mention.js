@@ -75,7 +75,7 @@ const FALLBACK_TEXT = {
     unsupportedLine: 'Unsupported media. Reply to text, sticker, image, video, audio, or document.',
     emptyTextLine: 'Quoted text message is empty.',
     downloadFailLine: 'Failed to download quoted media.',
-    tooLargeLine: 'File too large. Max size is 12 MB.',
+    tooLargeLine: 'File too large. Max size is 30 MB.',
     saveFailLine: 'Failed to save mention media.',
     mediaUpdatedLine: 'Mention reply media updated successfully.',
 };
@@ -98,7 +98,7 @@ try {
 const DATA_PATH = path.join(__dirname, '..', 'data', 'mention.json');
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
 const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
-const MAX_MEDIA_BYTES = 12 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 30 * 1024 * 1024;
 const REMOTE_SYNC_TTL_MS = 5000;
 const RLM = '\u200F';
 
@@ -113,6 +113,7 @@ const VALID_MEDIA_TYPES = new Set([
 
 const DEFAULT_CONFIG = {
     enabled: false,
+    random: false,
     assetPath: '',
     type: 'text',
     mediaType: 'text',
@@ -126,6 +127,8 @@ const DEFAULT_CONFIG = {
     text: '',
     pictureCaption: '',
     videoCaption: '',
+    videoTrimStart: 0,
+    videoTrimEnd: 0,
     mimetype: '',
     ptt: false,
     gifPlayback: false,
@@ -295,7 +298,7 @@ async function convertAudioBufferToOpusOgg(audioBuf, cacheKey = '') {
 
     if (fs.existsSync(outPath)) {
         const cached = fs.readFileSync(outPath);
-        if (cached.length > 1024) return cached;
+        if (cached.length > 512) return cached;
     }
 
     const inPath = path.join(cacheDir, `${hash}_in_audio`);
@@ -309,15 +312,86 @@ async function convertAudioBufferToOpusOgg(audioBuf, cacheKey = '') {
             '-b:a', '64k',
             '-ac', '1',
             '-ar', '48000',
+            '-application', 'voip',
             '-avoid_negative_ts', 'make_zero',
             '-f', 'ogg',
             outPath,
         ]);
         const oggBuf = fs.readFileSync(outPath);
-        return oggBuf.length > 1024 ? oggBuf : null;
+        return oggBuf.length > 512 ? oggBuf : null;
     } catch (err) {
         console.error('[mention] ffmpeg audio->ogg failed:', err?.message || err);
         return null;
+    } finally {
+        try { fs.unlinkSync(inPath); } catch {}
+    }
+}
+
+async function processVideoMentionBuffer(
+    videoBuf,
+    { cacheKey = '', start = 0, end = 0, packname = 'WALLYJAYTECH-MD', author = 'Wally Jay' } = {}
+) {
+    const trimStart = Math.max(0, Number(start) || 0);
+    const rawEnd = Math.max(0, Number(end) || 0);
+    const duration = rawEnd > trimStart ? Math.min(60, rawEnd - trimStart) : 60;
+
+    const hash = crypto
+        .createHash('sha1')
+        .update(`${cacheKey}|${trimStart}|${duration}|${packname}|${author}`)
+        .digest('hex')
+        .slice(0, 16);
+
+    const cacheDir = path.join(os.tmpdir(), 'wjt-mention-videos');
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const outPath = path.join(cacheDir, `${hash}.mp4`);
+
+    if (fs.existsSync(outPath)) {
+        const cached = fs.readFileSync(outPath);
+        if (cached.length > 0) return cached;
+    }
+
+    const inPath = path.join(cacheDir, `${hash}_in.mp4`);
+    fs.writeFileSync(inPath, videoBuf);
+
+    const safePack = String(packname || 'WALLYJAYTECH-MD').replace(/[:'\\]/g, '');
+    const safeAuthor = String(author || 'Wally Jay').replace(/[:'\\]/g, '');
+    const wmFilter =
+        `drawtext=text='${safePack}':fontcolor=0xFFD700:fontsize=20:box=1:boxcolor=black@0.62:boxborderw=8:x=w-tw-16:y=h-th-34,` +
+        `drawtext=text='${safeAuthor}':fontcolor=white@0.92:fontsize=16:box=1:boxcolor=black@0.62:boxborderw=6:x=w-tw-16:y=h-th-12`;
+
+    try {
+        await execFileAsync('ffmpeg', [
+            '-y',
+            '-ss', String(trimStart),
+            '-i', inPath,
+            '-t', String(duration),
+            '-vf', wmFilter,
+            '-c:v', 'libx264',
+            '-preset', 'veryfast',
+            '-crf', '26',
+            '-c:a', 'aac',
+            '-b:a', '128k',
+            '-movflags', '+faststart',
+            outPath,
+        ]);
+        const outBuf = fs.readFileSync(outPath);
+        return outBuf.length > 0 ? outBuf : videoBuf;
+    } catch (err) {
+        console.warn('[mention] ffmpeg drawtext video failed, trimming without drawtext:', err?.message || err);
+        try {
+            await execFileAsync('ffmpeg', [
+                '-y',
+                '-ss', String(trimStart),
+                '-i', inPath,
+                '-t', String(duration),
+                '-c', 'copy',
+                outPath,
+            ]);
+            const outBuf = fs.readFileSync(outPath);
+            return outBuf.length > 0 ? outBuf : videoBuf;
+        } catch {
+            return videoBuf;
+        }
     } finally {
         try { fs.unlinkSync(inPath); } catch {}
     }
@@ -436,6 +510,8 @@ function sanitizeMediaSlot(slot = {}) {
         mediaPath: typeof slot?.mediaPath === 'string' ? slot.mediaPath : '',
         mimeType: typeof slot?.mimeType === 'string' ? slot.mimeType : '',
         fileName: typeof slot?.fileName === 'string' ? slot.fileName : '',
+        trimStart: Math.max(0, Number(slot?.trimStart) || 0),
+        trimEnd: Math.max(0, Number(slot?.trimEnd) || 0),
     };
 }
 
@@ -483,6 +559,7 @@ function normalizeMentionConfig(raw = {}) {
 
     return {
         enabled: Boolean(raw.enabled),
+        random: Boolean(raw.random),
         assetPath,
         type: toBotType(mediaType, ptt),
         mediaType,
@@ -496,6 +573,8 @@ function normalizeMentionConfig(raw = {}) {
         text: typeof raw.text === 'string' ? raw.text : '',
         pictureCaption: typeof raw.pictureCaption === 'string' ? raw.pictureCaption : '',
         videoCaption: typeof raw.videoCaption === 'string' ? raw.videoCaption : '',
+        videoTrimStart: Math.max(0, Number(raw.videoTrimStart ?? mediaByType.video?.trimStart) || 0),
+        videoTrimEnd: Math.max(0, Number(raw.videoTrimEnd ?? mediaByType.video?.trimEnd) || 0),
         mimetype: typeof raw.mimetype === 'string' ? raw.mimetype : '',
         ptt,
         gifPlayback: Boolean(raw.gifPlayback),
@@ -611,12 +690,15 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
                 mediaPath: normalized.mediaPath || '',
                 mimeType: normalized.mimetype || '',
                 fileName: normalized.fileName || (normalized.assetPath ? path.basename(normalized.assetPath) : ''),
+                trimStart: mediaType === 'video' ? normalized.videoTrimStart : 0,
+                trimEnd: mediaType === 'video' ? normalized.videoTrimEnd : 0,
             }),
         };
 
         const mentionConfigPayload = {
             ...existingCfg,
             enabled: Boolean(normalized.enabled),
+            random: Boolean(normalized.random),
             mediaType,
             mediaByType: mergedMediaByType,
             text: typeof normalized.text === 'string' ? normalized.text : (existingCfg.text || ''),
@@ -628,6 +710,8 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
                 typeof normalized.videoCaption === 'string'
                     ? normalized.videoCaption
                     : (existingCfg.videoCaption || ''),
+            videoTrimStart: Number(normalized.videoTrimStart) || 0,
+            videoTrimEnd: Number(normalized.videoTrimEnd) || 0,
             source,
             presetStickerId: source === 'preset' ? (normalized.presetStickerId || '') : '',
             mediaUrl: normalized.mediaUrl || '',
@@ -752,6 +836,7 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
         const normalizedRemote = normalizeMentionConfig({
             ...DEFAULT_CONFIG,
             enabled: remoteEnabled,
+            random: Boolean(remoteMention.random),
             mediaType: remoteMediaType,
             mediaByType: mergedMediaByType,
             type: toBotType(remoteMediaType, remotePtt),
@@ -774,6 +859,8 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
                 typeof remoteMention.videoCaption === 'string'
                     ? remoteMention.videoCaption
                     : (localCfg.videoCaption || ''),
+            videoTrimStart: Number(remoteMention.videoTrimStart ?? mergedMediaByType.video?.trimStart) || 0,
+            videoTrimEnd: Number(remoteMention.videoTrimEnd ?? mergedMediaByType.video?.trimEnd) || 0,
             mimetype:
                 activeSlot.mimeType || remoteMention.mimeType || remoteMention.mimetype || '',
             gifPlayback: Boolean(remoteMention.gifPlayback),
@@ -823,6 +910,7 @@ async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
             const merged = normalizeMentionConfig({
                 ...localCfg,
                 ...incomingMentionConfig,
+                random: Boolean(incomingMentionConfig.random),
                 mediaType,
                 type: toBotType(mediaType, ptt),
                 ptt,
@@ -833,6 +921,8 @@ async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
                     incomingMentionConfig.hasAudio || activeSlot.hasAudio || resolvedAudioUrl
                 ),
                 mediaPath: activeSlot.mediaPath ?? incomingMentionConfig.mediaPath ?? '',
+                videoTrimStart: Number(incomingMentionConfig.videoTrimStart ?? mergedMediaByType.video?.trimStart) || 0,
+                videoTrimEnd: Number(incomingMentionConfig.videoTrimEnd ?? mergedMediaByType.video?.trimEnd) || 0,
                 mimetype:
                     incomingMentionConfig.mimeType ||
                     incomingMentionConfig.mimetype ||
@@ -988,15 +1078,17 @@ function getCommandListSection(langCode = 'en') {
 
 function formatStatusCard(config, includeCommands = false, langCode = 'en') {
     const cfg = normalizeMentionConfig(config);
-    const mediaLabel = cfg.fileName
-        ? cfg.fileName
-        : cfg.assetPath
-            ? path.basename(cfg.assetPath)
-            : cfg.presetStickerId || (cfg.mediaType === 'text' && cfg.text ? 'Custom text' : getMentionText(langCode, 'noneConfigured'));
+    const mediaLabel = cfg.random
+        ? 'RANDOM POOL'
+        : cfg.fileName
+            ? cfg.fileName
+            : cfg.assetPath
+                ? path.basename(cfg.assetPath)
+                : cfg.presetStickerId || (cfg.mediaType === 'text' && cfg.text ? 'Custom text' : getMentionText(langCode, 'noneConfigured'));
 
     const lines = [
         `⚡ ${getMentionText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
-        `🎯 ${getMentionText(langCode, 'type')}: ${cfg.mediaType.toUpperCase()}`,
+        `🎯 ${getMentionText(langCode, 'type')}: ${cfg.random ? 'RANDOM' : cfg.mediaType.toUpperCase()}`,
         `📎 ${getMentionText(langCode, 'media')}: ${mediaLabel}`,
     ];
 
@@ -1128,7 +1220,7 @@ async function fetchMediaBuffer(url, version = 0) {
     }
 
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
+    const timeout = setTimeout(() => controller.abort(), 25000);
     try {
         const res = await fetch(targetUrl, {
             signal: controller.signal,
@@ -1149,10 +1241,34 @@ async function fetchMediaBuffer(url, version = 0) {
     }
 }
 
+function pickRandomConfiguredType(state) {
+    const available = [];
+    if (String(state.text || '').trim()) {
+        available.push('text');
+    }
+
+    for (const t of ['picture', 'sticker', 'audio', 'voice_note', 'video']) {
+        const slotUrl =
+            state.mediaByType?.[t]?.mediaUrl ||
+            (state.mediaType === t ? state.mediaUrl : '');
+        const hasLocal =
+            state.mediaType === t &&
+            Boolean(state.assetPath) &&
+            !state.assetPath.endsWith('.txt');
+        if (String(slotUrl || '').trim() || hasLocal) {
+            available.push(t);
+        }
+    }
+
+    if (!available.length) return null;
+    return available[Math.floor(Math.random() * available.length)];
+}
+
 async function resolveMediaBuffer(state, mediaType) {
     const slot = state.mediaByType?.[mediaType] || {};
-    const source = normalizeSource(slot.source || state.source);
-    const mediaUrl = slot.mediaUrl || state.mediaUrl || '';
+    const isSameAsActive = state.mediaType === mediaType;
+    const source = normalizeSource(slot.source || (isSameAsActive ? state.source : 'custom'));
+    const mediaUrl = slot.mediaUrl || (isSameAsActive ? state.mediaUrl : '') || '';
 
     if (source === 'preset' && mediaType === 'sticker') {
         const localPreset = resolvePresetStickerBuffer(mediaUrl);
@@ -1165,32 +1281,33 @@ async function resolveMediaBuffer(state, mediaType) {
         if (source === 'own') return null;
     }
 
-    if (source === 'own') return null;
+    if (source === 'own' || !isSameAsActive) return null;
 
     return resolveLocalAssetBuffer(state.assetPath);
 }
 
 async function resolveStickerAudioBuffer(state) {
     const slot = state.mediaByType?.sticker || {};
-    const source = normalizeSource(slot.source || state.source);
-    const mediaUrl = slot.mediaUrl || state.mediaUrl || '';
-    const presetId = slot.presetStickerId || state.presetStickerId || '';
+    const isSameAsActive = state.mediaType === 'sticker';
+    const source = normalizeSource(slot.source || (isSameAsActive ? state.source : 'custom'));
+    const mediaUrl = slot.mediaUrl || (isSameAsActive ? state.mediaUrl : '') || '';
+    const presetId = slot.presetStickerId || (isSameAsActive ? state.presetStickerId : '') || '';
     const candidates = [
         slot.audioUrl,
-        state.audioUrl,
+        isSameAsActive ? state.audioUrl : '',
         source === 'preset' ? deriveStickerAudioUrl(mediaUrl, presetId) : '',
     ].filter((u) => u && isCompatibleAudioUrl(u));
 
     for (const candidateUrl of candidates) {
         const buf = await fetchMediaBuffer(candidateUrl, 0);
-        if (buf && buf.length > 1024) {
+        if (buf && buf.length > 512) {
             return { buf, url: candidateUrl };
         }
     }
 
     if (source === 'own') return null;
 
-    const fileName = slot.fileName || state.fileName || '';
+    const fileName = slot.fileName || (isSameAsActive ? state.fileName : '') || '';
     const baseName = fileName
         ? fileName.replace(/\.(webp|webm|mp4)$/i, '')
         : presetId
@@ -1202,7 +1319,7 @@ async function resolveStickerAudioBuffer(state) {
             const localAudio = resolveLocalAssetBuffer(
                 path.join('assets', 'stickers', `${baseName}.${ext}`)
             );
-            if (localAudio && localAudio.length > 1024) {
+            if (localAudio && localAudio.length > 512) {
                 return { buf: localAudio, url: `${baseName}.${ext}` };
             }
         }
@@ -1254,43 +1371,6 @@ async function tryRelayAudioSticker(
     });
     await sock.relayMessage(chatId, waMsg.message, { messageId: waMsg.key.id });
     return true;
-}
-
-async function handleStickerExportPayload(sock, payload) {
-    const digits = String(payload?.ownerNumber || '').replace(/\D/g, '');
-    if (!digits || digits.length < 7) return { sent: 0 };
-    const jid = `${digits}@s.whatsapp.net`;
-
-    const list = Array.isArray(payload?.stickers) ? payload.stickers.slice(0, 50) : [];
-    const packname = String(payload?.packname || botSettings?.packname || 'WALLYJAYTECH-MD').trim();
-    const author = String(payload?.author || botSettings?.author || 'Wally Jay').trim();
-
-    let sent = 0;
-    for (const item of list) {
-        if (!item?.url) continue;
-        const buf = await fetchMediaBuffer(item.url, 0);
-        if (!buf || !buf.length) continue;
-
-        let stickerBuf = buf;
-        if (isVideoMedia(item.url, item.mimeType) || !isWebpBuffer(buf)) {
-            const converted = await convertVideoBufferToWebpSticker(
-                buf,
-                item.url || item.fileName,
-                packname,
-                author
-            );
-            if (!converted) continue;
-            stickerBuf = converted;
-        } else {
-            stickerBuf = await addStickerExif(buf, packname, author);
-        }
-
-        await sock.sendMessage(jid, { sticker: stickerBuf });
-        sent += 1;
-        await new Promise((r) => setTimeout(r, 1200));
-    }
-
-    return { sent };
 }
 
 async function handleMentionDetection(sock, chatId, message) {
@@ -1363,7 +1443,12 @@ async function handleMentionDetection(sock, chatId, message) {
 
         if (!isBotMentioned) return;
 
-        const mediaType = state.mediaType || toDashboardMediaType(state.type, state.ptt);
+        let mediaType = state.mediaType || toDashboardMediaType(state.type, state.ptt);
+        if (state.random) {
+            const picked = pickRandomConfiguredType(state);
+            if (!picked) return;
+            mediaType = picked;
+        }
 
         if (mediaType === 'text') {
             let textToSend = typeof state.text === 'string' ? state.text.trim() : '';
@@ -1379,10 +1464,11 @@ async function handleMentionDetection(sock, chatId, message) {
         const mediaBuf = await resolveMediaBuffer(state, mediaType);
         if (!mediaBuf) return;
 
+        const isSameAsActive = state.mediaType === mediaType;
         const slot = state.mediaByType?.[mediaType] || {};
-        const mediaUrl = slot.mediaUrl || state.mediaUrl || '';
-        const mimeType = slot.mimeType || state.mimetype || '';
-        const fileName = slot.fileName || state.fileName || '';
+        const mediaUrl = slot.mediaUrl || (isSameAsActive ? state.mediaUrl : '') || '';
+        const mimeType = slot.mimeType || (isSameAsActive ? state.mimetype : '') || '';
+        const fileName = slot.fileName || (isSameAsActive ? state.fileName : '') || '';
 
         if (mediaType === 'sticker') {
             let stickerBuf = mediaBuf;
@@ -1418,7 +1504,7 @@ async function handleMentionDetection(sock, chatId, message) {
                 );
                 audioBuf = convertedAudio;
                 audioMime = 'audio/ogg; codecs=opus';
-            } else if (!audioBuf && (slot.hasAudio || state.hasAudio) && isVideoMedia(mediaUrl, mimeType)) {
+            } else if (!audioBuf && (slot.hasAudio || (isSameAsActive && state.hasAudio)) && isVideoMedia(mediaUrl, mimeType)) {
                 const convertedAudio = await convertAudioBufferToOpusOgg(
                     mediaBuf,
                     `${mediaUrl}_vid_audio`
@@ -1470,7 +1556,18 @@ async function handleMentionDetection(sock, chatId, message) {
         }
 
         if (mediaType === 'video') {
-            const payload = { video: mediaBuf };
+            const packname = String(state.packname || botSettings?.packname || 'WALLYJAYTECH-MD').trim();
+            const author = String(state.author || botSettings?.author || 'Wally Jay').trim();
+            const trimStart = Number(slot.trimStart ?? state.videoTrimStart) || 0;
+            const trimEnd = Number(slot.trimEnd ?? state.videoTrimEnd) || 0;
+            const finalVideoBuf = await processVideoMentionBuffer(mediaBuf, {
+                cacheKey: mediaUrl || fileName || String(state.updatedAt || 0),
+                start: trimStart,
+                end: trimEnd,
+                packname,
+                author,
+            });
+            const payload = { video: finalVideoBuf };
             if (state.gifPlayback) payload.gifPlayback = true;
             const caption = String(state.videoCaption || '').trim();
             if (caption) payload.caption = caption;
@@ -1479,11 +1576,19 @@ async function handleMentionDetection(sock, chatId, message) {
         }
 
         if (mediaType === 'voice_note') {
+            let voiceBuf = mediaBuf;
+            if (!isOggBuffer(voiceBuf)) {
+                const converted = await convertAudioBufferToOpusOgg(
+                    voiceBuf,
+                    `${mediaUrl || fileName || 'vn'}_${state.updatedAt || 0}`
+                );
+                if (converted) voiceBuf = converted;
+            }
             await sock.sendMessage(
                 chatId,
                 {
-                    audio: mediaBuf,
-                    mimetype: mimeType || 'audio/ogg; codecs=opus',
+                    audio: voiceBuf,
+                    mimetype: 'audio/ogg; codecs=opus',
                     ptt: true,
                 },
                 { quoted: message }
@@ -1496,7 +1601,7 @@ async function handleMentionDetection(sock, chatId, message) {
                 chatId,
                 {
                     audio: mediaBuf,
-                    mimetype: mimeType || 'audio/mpeg',
+                    mimetype: resolveAudioMime(mediaUrl || fileName, mimeType || 'audio/mpeg'),
                     ptt: false,
                 },
                 { quoted: message }
@@ -1927,7 +2032,6 @@ module.exports = {
     forceSyncMentionNow,
     buildStyledMessage,
     formatStatusCard,
-    handleStickerExportPayload,
     handleMentionDetection,
     mentionToggleCommand,
     setMentionCommand,
