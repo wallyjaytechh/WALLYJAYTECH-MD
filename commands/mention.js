@@ -53,8 +53,8 @@ const FALLBACK_TEXT = {
     caption: 'Caption', trim: 'Trim', audio: 'Audio', muted: 'Muted', noneConfigured: 'None',
     on: 'On', off: 'Off', onSign: '✓', offSign: '✕',
     ownerOnlyTitle: 'ACCESS DENIED', ownerOnlyLine: 'Owner only.',
-    alreadyEnabledTitle: 'ALREADY ON', alreadyEnabledLine: 'Mention is already On.',
-    alreadyDisabledTitle: 'ALREADY OFF', alreadyDisabledLine: 'Mention is already Off.',
+    alreadyEnabledTitle: 'ALREADY ON', alreadyEnabledLine: 'Mention is already *On*.',
+    alreadyDisabledTitle: 'ALREADY OFF', alreadyDisabledLine: 'Mention is already *Off*.',
     resetLine: 'Mention reset to defaults.',
     usageTitle: 'USAGE', usageLine: 'Use a command below.',
     noQuotedLine: 'Reply to text or media.',
@@ -1053,15 +1053,69 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
     return applyRtlDirection(fullMessage, rtl);
 }
 
+function wrapLine(text, maxLen = 36) {
+    const clean = String(text || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return [''];
+    if (clean.length <= maxLen) return [clean];
+
+    const words = clean.split(' ');
+    const lines = [];
+    let current = '';
+
+    for (const word of words) {
+        if (word.length > maxLen) {
+            if (current) {
+                lines.push(current);
+                current = '';
+            }
+            for (let i = 0; i < word.length; i += maxLen) {
+                lines.push(word.slice(i, i + maxLen));
+            }
+            continue;
+        }
+        const candidate = current ? `${current} ${word}` : word;
+        if (candidate.length <= maxLen) {
+            current = candidate;
+        } else {
+            lines.push(current);
+            current = word;
+        }
+    }
+    if (current) lines.push(current);
+    return lines;
+}
+
+function pushWrappedField(lines, icon, label, value, maxLen = 36) {
+    const prefix = `${icon} ${label}: `;
+    const chunks = wrapLine(value, Math.max(12, maxLen - prefix.length));
+    lines.push(`${prefix}${chunks[0]}`);
+    for (let i = 1; i < chunks.length; i++) {
+        lines.push(chunks[i]);
+    }
+}
+
 function formatBoolWithSign(isOn, langCode = 'en') {
-    return isOn
+    const sign = isOn
+        ? (getMentionText(langCode, 'onSign') || '✓')
+        : (getMentionText(langCode, 'offSign') || '✕');
+    const word = isOn
         ? getMentionText(langCode, 'on')
         : getMentionText(langCode, 'off');
+    return `${sign} ${word}`;
 }
 
 function formatAlreadyCard(title, statusLine, tipLine, langCode = 'en') {
     return buildStyledMessage(
-        [{ title: title.toUpperCase(), lines: [statusLine, '', `Tip: ${tipLine}`] }],
+        [
+            {
+                title: `⚠️ ${title}`,
+                lines: [
+                    ...wrapLine(statusLine, 36),
+                    '',
+                    ...wrapLine(`Tip: ${tipLine}`, 36),
+                ],
+            },
+        ],
         null,
         null,
         langCode
@@ -1070,7 +1124,15 @@ function formatAlreadyCard(title, statusLine, tipLine, langCode = 'en') {
 
 function formatUsageCard(title, detailLine, syntaxLine, langCode = 'en') {
     return buildStyledMessage(
-        [{ title: title.toUpperCase(), lines: [detailLine, `• ${syntaxLine}`] }],
+        [
+            {
+                title: `⚠️ ${title}`,
+                lines: [
+                    ...wrapLine(detailLine, 36),
+                    ...wrapLine(`• ${syntaxLine}`, 36),
+                ],
+            },
+        ],
         null,
         null,
         langCode
@@ -1143,16 +1205,20 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
                 ? cfg.videoCaption || getMentionText(langCode, 'noneConfigured')
                 : getMentionText(langCode, 'noneConfigured');
 
-    const lines = [
-        `• ${getMentionText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
-        `• ${getMentionText(langCode, 'randomPool')}: ${formatBoolWithSign(cfg.random, langCode)}`,
-        `• ${getMentionText(langCode, 'stickerRandom')}: ${formatBoolWithSign(cfg.stickerRandom, langCode)}`,
-        `• ${getMentionText(langCode, 'type')}: ${cfg.random ? 'RANDOM' : cfg.mediaType.toUpperCase()}`,
-        `• ${getMentionText(langCode, 'media')}: ${mediaLabel}`,
-        `• ${getMentionText(langCode, 'caption')}: ${activeCaption}`,
-        `• ${getMentionText(langCode, 'trim')}: ${cfg.videoTrimStart}s-${cfg.videoTrimEnd || MAX_VIDEO_TRIM_SECONDS}s`,
-        `• ${getMentionText(langCode, 'audio')}: ${cfg.videoMuted ? getMentionText(langCode, 'muted') : getMentionText(langCode, 'on')}`,
-    ];
+    const lines = [];
+    pushWrappedField(lines, '⚡', getMentionText(langCode, 'status'), formatBoolWithSign(cfg.enabled, langCode));
+    pushWrappedField(lines, '🎲', getMentionText(langCode, 'randomPool'), formatBoolWithSign(cfg.random, langCode));
+    pushWrappedField(lines, '🃏', getMentionText(langCode, 'stickerRandom'), formatBoolWithSign(cfg.stickerRandom, langCode));
+    pushWrappedField(lines, '🎯', getMentionText(langCode, 'type'), cfg.random ? 'RANDOM' : cfg.mediaType.toUpperCase());
+    pushWrappedField(lines, '📎', getMentionText(langCode, 'media'), mediaLabel);
+    pushWrappedField(lines, '💬', getMentionText(langCode, 'caption'), activeCaption);
+    pushWrappedField(lines, '✂️', getMentionText(langCode, 'trim'), `${cfg.videoTrimStart}s-${cfg.videoTrimEnd || MAX_VIDEO_TRIM_SECONDS}s`);
+    pushWrappedField(
+        lines,
+        cfg.videoMuted ? '🔇' : '🔊',
+        getMentionText(langCode, 'audio'),
+        cfg.videoMuted ? `✕ ${getMentionText(langCode, 'muted')}` : `✓ ${getMentionText(langCode, 'on')}`
+    );
 
     const sections = [{ title: getMentionText(langCode, 'settingsTitle'), lines }];
     if (includeCommands) sections.push(getCommandListSection(langCode));
@@ -1160,23 +1226,24 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
 }
 
 function sendMentionUpdatedCard(sock, chatId, message, updated, lineText, langCode) {
+    const lines = [];
+    pushWrappedField(lines, '⚡', getMentionText(langCode, 'status'), formatBoolWithSign(updated.enabled, langCode));
+    pushWrappedField(lines, '🎲', getMentionText(langCode, 'randomPool'), formatBoolWithSign(updated.random, langCode));
+    pushWrappedField(lines, '🃏', getMentionText(langCode, 'stickerRandom'), formatBoolWithSign(updated.stickerRandom, langCode));
+    pushWrappedField(lines, '🎯', getMentionText(langCode, 'type'), updated.mediaType.toUpperCase());
+
     return sock.sendMessage(
         chatId,
         {
             text: buildStyledMessage(
                 [
                     {
-                        title: getMentionText(langCode, 'updatedTitle'),
-                        lines: [lineText],
+                        title: `✓ ${getMentionText(langCode, 'updatedTitle')}`,
+                        lines: wrapLine(lineText, 36),
                     },
                     {
                         title: getMentionText(langCode, 'settingsTitle'),
-                        lines: [
-                            `• ${getMentionText(langCode, 'status')}: ${formatBoolWithSign(updated.enabled, langCode)}`,
-                            `• ${getMentionText(langCode, 'randomPool')}: ${formatBoolWithSign(updated.random, langCode)}`,
-                            `• ${getMentionText(langCode, 'stickerRandom')}: ${formatBoolWithSign(updated.stickerRandom, langCode)}`,
-                            `• ${getMentionText(langCode, 'type')}: ${updated.mediaType.toUpperCase()}`,
-                        ],
+                        lines,
                     },
                 ],
                 null,
@@ -1909,7 +1976,7 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
             chatId,
             {
                 text: buildStyledMessage(
-                    [{ title: getMentionText(langCode, 'ownerOnlyTitle'), lines: [getMentionText(langCode, 'ownerOnlyLine')] }],
+                    [{ title: `⚠️ ${getMentionText(langCode, 'ownerOnlyTitle')}`, lines: wrapLine(getMentionText(langCode, 'ownerOnlyLine'), 36) }],
                     null,
                     null,
                     langCode
@@ -2197,7 +2264,7 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
             chatId,
             message,
             updated,
-            `${getMentionText(langCode, 'audio')}: ${nextMuted ? getMentionText(langCode, 'muted') : getMentionText(langCode, 'on')}`,
+            `${getMentionText(langCode, 'audio')}: ${nextMuted ? `✕ ${getMentionText(langCode, 'muted')}` : `✓ ${getMentionText(langCode, 'on')}`}`,
             langCode
         );
     }
@@ -2289,7 +2356,7 @@ async function setMentionCommand(sock, chatId, message, isOwner = false) {
             chatId,
             {
                 text: buildStyledMessage(
-                    [{ title: getMentionText(langCode, 'ownerOnlyTitle'), lines: [getMentionText(langCode, 'ownerOnlyLine')] }],
+                    [{ title: `⚠️ ${getMentionText(langCode, 'ownerOnlyTitle')}`, lines: wrapLine(getMentionText(langCode, 'ownerOnlyLine'), 36) }],
                     null,
                     null,
                     langCode
