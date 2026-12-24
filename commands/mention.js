@@ -69,7 +69,7 @@ const FALLBACK_TEXT = {
     unsupportedLine: 'Unsupported media. Reply to text, sticker, image, video, audio, or document.',
     emptyTextLine: 'Quoted text message is empty.',
     downloadFailLine: 'Failed to download quoted media.',
-    tooLargeLine: 'File too large. Max size is 5 MB.',
+    tooLargeLine: 'File too large. Max size is 12 MB.',
     saveFailLine: 'Failed to save mention media.',
     mediaUpdatedLine: 'Mention reply media updated successfully.',
 };
@@ -92,7 +92,7 @@ try {
 const DATA_PATH = path.join(__dirname, '..', 'data', 'mention.json');
 const ASSETS_DIR = path.join(__dirname, '..', 'assets');
 const PUBLIC_DIR = path.join(__dirname, '..', '..', 'public');
-const MAX_MEDIA_BYTES = 5 * 1024 * 1024;
+const MAX_MEDIA_BYTES = 12 * 1024 * 1024;
 const RLM = '\u200F';
 
 const VALID_MEDIA_TYPES = new Set([
@@ -135,6 +135,12 @@ function normalizeToken(val) {
         .replace(/[\u0300-\u036f]/g, '')
         .toLowerCase()
         .trim();
+}
+
+function normalizeSource(val) {
+    if (val === 'own') return 'own';
+    if (val === 'preset') return 'preset';
+    return 'custom';
 }
 
 function isVideoMedia(url = '', mimeType = '') {
@@ -280,7 +286,7 @@ function toDashboardMediaType(type, ptt = false) {
 }
 
 function sanitizeMediaSlot(slot = {}) {
-    const source = slot?.source === 'preset' ? 'preset' : 'custom';
+    const source = normalizeSource(slot?.source);
     const rawUrl = typeof slot?.mediaUrl === 'string' ? slot.mediaUrl.trim() : '';
     const mediaUrl = rawUrl.startsWith('blob:') ? '' : rawUrl;
     const rawAudioUrl = typeof slot?.audioUrl === 'string' ? slot.audioUrl.trim() : '';
@@ -326,7 +332,7 @@ function normalizeMentionConfig(raw = {}) {
     let type = typeof raw.type === 'string' ? raw.type : 'text';
     const ptt = Boolean(raw.ptt) || raw.mediaType === 'voice_note';
     const mediaType = toDashboardMediaType(raw.mediaType || type, ptt);
-    const source = raw.source === 'preset' ? 'preset' : 'custom';
+    const source = normalizeSource(raw.source);
 
     if (assetPath.endsWith('assets/mention_default.webp')) {
         assetPath = '';
@@ -404,10 +410,11 @@ async function deleteSupabaseStorageObject(mediaPath) {
     if (!cleanPath) return;
     const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
     if (!supabaseUrl || !supabaseKey) return;
+    const bucket = cleanPath.includes('/vid_') ? 'stickers' : 'mention-media';
 
     try {
         await fetch(
-            `${supabaseUrl}/storage/v1/object/mention-media/${encodeURIComponent(cleanPath)}`,
+            `${supabaseUrl}/storage/v1/object/${bucket}/${encodeURIComponent(cleanPath)}`,
             {
                 method: 'DELETE',
                 headers: {
@@ -453,12 +460,13 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
 
         const mediaType = normalized.mediaType || toDashboardMediaType(normalized.type, normalized.ptt);
         const slotAudioUrl = normalized.audioUrl || '';
+        const source = normalizeSource(normalized.source);
         const mergedMediaByType = {
             ...normalizeMediaByType(existingCfg.mediaByType),
             ...normalizeMediaByType(normalized.mediaByType),
             [mediaType]: sanitizeMediaSlot({
-                source: normalized.source || 'custom',
-                presetStickerId: normalized.source === 'preset' ? (normalized.presetStickerId || '') : '',
+                source,
+                presetStickerId: source === 'preset' ? (normalized.presetStickerId || '') : '',
                 mediaUrl: normalized.mediaUrl || '',
                 audioUrl: slotAudioUrl,
                 hasAudio: Boolean(normalized.hasAudio || slotAudioUrl),
@@ -482,15 +490,15 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
                 typeof normalized.videoCaption === 'string'
                     ? normalized.videoCaption
                     : (existingCfg.videoCaption || ''),
-            source: normalized.source || 'custom',
-            presetStickerId: normalized.source === 'preset' ? (normalized.presetStickerId || '') : '',
+            source,
+            presetStickerId: source === 'preset' ? (normalized.presetStickerId || '') : '',
             mediaUrl: normalized.mediaUrl || '',
             audioUrl: slotAudioUrl,
             hasAudio: Boolean(normalized.hasAudio || slotAudioUrl),
             mediaPath: normalized.mediaPath || '',
             mimeType: normalized.mimetype || '',
             fileName: normalized.fileName || (normalized.assetPath ? path.basename(normalized.assetPath) : ''),
-            assetPath: normalized.assetPath || '',
+            assetPath: source === 'own' ? '' : (normalized.assetPath || ''),
             type: normalized.type || 'text',
             ptt: Boolean(normalized.ptt),
             gifPlayback: Boolean(normalized.gifPlayback),
@@ -590,13 +598,13 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
             Boolean(remoteMention.ptt)
         );
         const remotePtt = remoteMediaType === 'voice_note' || Boolean(remoteMention.ptt);
-        const remoteSource = remoteMention.source === 'preset' ? 'preset' : 'custom';
-        const mediaTypeChanged = remoteMediaType !== localCfg.mediaType;
         const mergedMediaByType = {
             ...normalizeMediaByType(localCfg.mediaByType),
             ...normalizeMediaByType(remoteMention.mediaByType),
         };
         const activeSlot = mergedMediaByType[remoteMediaType] || {};
+        const remoteSource = normalizeSource(activeSlot.source || remoteMention.source);
+        const mediaTypeChanged = remoteMediaType !== localCfg.mediaType;
         const resolvedAudioUrl =
             activeSlot.audioUrl ?? remoteMention.audioUrl ?? localCfg.audioUrl ?? '';
 
@@ -607,9 +615,9 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
             mediaByType: mergedMediaByType,
             type: toBotType(remoteMediaType, remotePtt),
             ptt: remotePtt,
-            source: activeSlot.source || remoteSource,
+            source: remoteSource,
             presetStickerId:
-                (activeSlot.source || remoteSource) === 'preset'
+                remoteSource === 'preset'
                     ? (activeSlot.presetStickerId || remoteMention.presetStickerId || '')
                     : '',
             mediaUrl: activeSlot.mediaUrl ?? remoteMention.mediaUrl ?? '',
@@ -630,7 +638,7 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
             gifPlayback: Boolean(remoteMention.gifPlayback),
             fileName: activeSlot.fileName || remoteMention.fileName || '',
             assetPath:
-                remoteSource === 'preset' || mediaTypeChanged
+                remoteSource === 'preset' || remoteSource === 'own' || mediaTypeChanged
                     ? ''
                     : (remoteMention.assetPath || localCfg.assetPath || ''),
             updatedAt: remoteTs || Date.now(),
@@ -666,6 +674,7 @@ async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
                 ...normalizeMediaByType(incomingMentionConfig.mediaByType),
             };
             const activeSlot = mergedMediaByType[mediaType] || {};
+            const source = normalizeSource(activeSlot.source || incomingMentionConfig.source);
             const resolvedAudioUrl =
                 incomingMentionConfig.audioUrl ?? activeSlot.audioUrl ?? localCfg.audioUrl ?? '';
             const merged = normalizeMentionConfig({
@@ -674,16 +683,21 @@ async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
                 mediaType,
                 type: toBotType(mediaType, ptt),
                 ptt,
+                source,
+                mediaUrl: activeSlot.mediaUrl ?? incomingMentionConfig.mediaUrl ?? '',
+                audioUrl: resolvedAudioUrl,
+                hasAudio: Boolean(
+                    incomingMentionConfig.hasAudio || activeSlot.hasAudio || resolvedAudioUrl
+                ),
+                mediaPath: activeSlot.mediaPath ?? incomingMentionConfig.mediaPath ?? '',
                 mimetype:
                     incomingMentionConfig.mimeType ||
                     incomingMentionConfig.mimetype ||
                     activeSlot.mimeType ||
                     localCfg.mimetype ||
                     '',
-                audioUrl: resolvedAudioUrl,
-                hasAudio: Boolean(
-                    incomingMentionConfig.hasAudio || activeSlot.hasAudio || resolvedAudioUrl
-                ),
+                fileName: activeSlot.fileName || incomingMentionConfig.fileName || '',
+                assetPath: source === 'own' ? '' : (incomingMentionConfig.assetPath || ''),
                 mediaByType: mergedMediaByType,
                 updatedAt: incomingTs,
             });
@@ -974,7 +988,7 @@ async function fetchMediaBuffer(url, version = 0) {
 
 async function resolveMediaBuffer(state, mediaType) {
     const slot = state.mediaByType?.[mediaType] || {};
-    const source = slot.source || state.source || 'custom';
+    const source = normalizeSource(slot.source || state.source);
     const mediaUrl = slot.mediaUrl || state.mediaUrl || '';
 
     if (source === 'preset' && mediaType === 'sticker') {
@@ -985,22 +999,24 @@ async function resolveMediaBuffer(state, mediaType) {
     if (mediaUrl) {
         const urlBuf = await fetchMediaBuffer(mediaUrl, state.updatedAt || 0);
         if (urlBuf) return urlBuf;
+        // Do not fall back to an old local preset when an Own sticker URL fails or exceeds 12 MB
+        if (source === 'own') return null;
     }
 
-    const localBuf = resolveLocalAssetBuffer(state.assetPath);
-    if (localBuf) return localBuf;
+    if (source === 'own') return null;
 
-    return null;
+    return resolveLocalAssetBuffer(state.assetPath);
 }
 
 async function resolveStickerAudioBuffer(state) {
     const slot = state.mediaByType?.sticker || {};
+    const source = normalizeSource(slot.source || state.source);
     const mediaUrl = slot.mediaUrl || state.mediaUrl || '';
     const presetId = slot.presetStickerId || state.presetStickerId || '';
     const candidates = [
         slot.audioUrl,
         state.audioUrl,
-        deriveStickerAudioUrl(mediaUrl, presetId),
+        source === 'preset' ? deriveStickerAudioUrl(mediaUrl, presetId) : '',
     ].filter((u) => u && isCompatibleAudioUrl(u));
 
     for (const candidateUrl of candidates) {
@@ -1009,6 +1025,8 @@ async function resolveStickerAudioBuffer(state) {
             return { buf, url: candidateUrl };
         }
     }
+
+    if (source === 'own') return null;
 
     const fileName = slot.fileName || state.fileName || '';
     const baseName = fileName
@@ -1174,8 +1192,6 @@ async function handleMentionDetection(sock, chatId, message) {
                 ? resolveAudioMime(audioAsset.url, '')
                 : 'audio/ogg; codecs=opus';
 
-            // Manual Own video uploads are raw video containers, not WebP stickers.
-            // Send as a video/GIF reply so WhatsApp doesn't throw "Can't view sticker information".
             if (isVideoMedia(mediaUrl, mimeType) && !isWebpBuffer(mediaBuf)) {
                 const sentVid = await sock.sendMessage(
                     chatId,
