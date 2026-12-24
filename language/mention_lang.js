@@ -11,6 +11,7 @@ const MENTION_I18N = {
     en: {
         cmdName: 'mention', setCmdName: 'setmention', cmdOn: 'on', cmdOff: 'off', cmdStatus: 'status', cmdReset: 'reset',
         cmdRandom: 'random', cmdStickerRandom: 'sticker-random', cmdType: 'type', cmdCaption: 'caption',
+        cmdPictureCaption: 'picture-caption', cmdVideoCaption: 'video-caption',
         cmdTrim: 'trim', cmdMute: 'mute', cmdPack: 'pack', cmdAuthor: 'author',
         settingsTitle: 'MENTION SETTINGS', cmdsTitle: 'MENTION CMDS', updatedTitle: 'MENTION UPDATED',
         status: 'Status', randomPool: 'Random', stickerRandom: 'Sticker Random', type: 'Type', media: 'Media',
@@ -34,6 +35,7 @@ const MENTION_I18N = {
     ha: {
         cmdName: 'ambato', setCmdName: 'saita_ambato', cmdOn: 'kunna', cmdOff: 'kashe', cmdStatus: 'matsayi', cmdReset: 'sake_saiti',
         cmdRandom: 'bazuwar', cmdStickerRandom: 'sitika_bazuwar', cmdType: 'naui', cmdCaption: 'rubutu',
+        cmdPictureCaption: 'rubutun_hoto', cmdVideoCaption: 'rubutun_bidiyo',
         cmdTrim: 'yanke', cmdMute: 'kashe_murya', cmdPack: 'fakiti', cmdAuthor: 'marubuci',
         settingsTitle: 'SAITIN AMBATO', cmdsTitle: 'UMARNIN AMBATO', updatedTitle: 'AN SABUNTA AMBATO',
         status: 'Matsayi', randomPool: 'Bazuwar', stickerRandom: 'Sitika Bazuwar', type: 'Naui', media: 'Kafofi',
@@ -57,6 +59,7 @@ const MENTION_I18N = {
     yo: {
         cmdName: 'ìdárúkọ', setCmdName: 'tò_ìdárúkọ', cmdOn: 'tan', cmdOff: 'pa', cmdStatus: 'ipò', cmdReset: 'túntò',
         cmdRandom: 'àìdákejì', cmdStickerRandom: 'stika_àìdákejì', cmdType: 'irú', cmdCaption: 'àkọlé',
+        cmdPictureCaption: 'àkọlé_fọ́tò', cmdVideoCaption: 'àkọlé_fídíò',
         cmdTrim: 'gé', cmdMute: 'dákẹ́', cmdPack: 'àpò', cmdAuthor: 'òǹkọ̀wé',
         settingsTitle: 'ÈTÒ ÌDÁRÚKỌ', cmdsTitle: 'ÀṢẸ ÌDÁRÚKỌ', updatedTitle: 'ÌDÁRÚKỌ TÚNTÒ',
         status: 'Ipò', randomPool: 'Àìdákejì', stickerRandom: 'Stika Àìdákejì', type: 'Irú', media: 'Mẹ́díà',
@@ -80,6 +83,7 @@ const MENTION_I18N = {
     ig: {
         cmdName: 'nkọwapụta', setCmdName: 'tọọ_nkọwapụta', cmdOn: 'gbanye', cmdOff: 'gbanyụọ', cmdStatus: 'ọnọdụ', cmdReset: 'tọgharịa',
         cmdRandom: 'nsọpụta', cmdStickerRandom: 'stika_nsọpụta', cmdType: 'ụdị', cmdCaption: 'nkọwa',
+        cmdPictureCaption: 'nkọwa_foto', cmdVideoCaption: 'nkọwa_vidio',
         cmdTrim: 'belata', cmdMute: 'gbachi_olu', cmdPack: 'ngwugwu', cmdAuthor: 'onye_dere',
         settingsTitle: 'NTỌALA NKỌWAPỤTA', cmdsTitle: 'IWU NKỌWAPỤTA', updatedTitle: 'EMELITEWOLA',
         status: 'Ọnọdụ', randomPool: 'Nsọpụta', stickerRandom: 'Stika Nsọpụta', type: 'Ụdị', media: 'Mgbasa',
@@ -103,6 +107,7 @@ const MENTION_I18N = {
     fr: {
         cmdName: 'mention', setCmdName: 'setmention', cmdOn: 'activer', cmdOff: 'désactiver', cmdStatus: 'statut', cmdReset: 'réinitialiser',
         cmdRandom: 'aléatoire', cmdStickerRandom: 'sticker_aléatoire', cmdType: 'type', cmdCaption: 'légende',
+        cmdPictureCaption: 'légende_image', cmdVideoCaption: 'légende_vidéo',
         cmdTrim: 'couper', cmdMute: 'muet', cmdPack: 'pack', cmdAuthor: 'auteur',
         settingsTitle: 'RÉGLAGES MENTION', cmdsTitle: 'CMDS MENTION', updatedTitle: 'MENTION MIS À JOUR',
         status: 'État', randomPool: 'Aléatoire', stickerRandom: 'Sticker Aléatoire', type: 'Type', media: 'Média',
@@ -126,6 +131,7 @@ const MENTION_I18N = {
     de: {
         cmdName: 'mention', setCmdName: 'setmention', cmdOn: 'an', cmdOff: 'aus', cmdStatus: 'status', cmdReset: 'zurücksetzen',
         cmdRandom: 'zufällig', cmdStickerRandom: 'sticker_zufällig', cmdType: 'typ', cmdCaption: 'text',
+        cmdPictureCaption: 'bild_text', cmdVideoCaption: 'video_text',
         cmdTrim: 'kürzen', cmdMute: 'stumm', cmdPack: 'paket', cmdAuthor: 'autor',
         settingsTitle: 'MENTION-EINSTELLUNGEN', cmdsTitle: 'MENTION-BEFEHLE', updatedTitle: 'MENTION AKTUALISIERT',
         status: 'Status', randomPool: 'Zufall', stickerRandom: 'Sticker-Zufall', type: 'Typ', media: 'Medien',
@@ -149,6 +155,7 @@ const MENTION_I18N = {
     ar: {
         cmdName: 'إشارة', setCmdName: 'تعيين_إشارة', cmdOn: 'تشغيل', cmdOff: 'إيقاف', cmdStatus: 'حالة', cmdReset: 'إعادة_ضبط',
         cmdRandom: 'عشوائي', cmdStickerRandom: 'ملصق_عشوائي', cmdType: 'نوع', cmdCaption: 'تعليق',
+        cmdPictureCaption: 'تعليق_صورة', cmdVideoCaption: 'تعليق_فيديو',
         cmdTrim: 'قص', cmdMute: 'كتم', cmdPack: 'حزمة', cmdAuthor: 'مؤلف',
         settingsTitle: 'إعدادات الإشارة', cmdsTitle: 'أوامر الإشارة', updatedTitle: 'تم التحديث',
         status: 'الحالة', randomPool: 'عشوائي', stickerRandom: 'ملصق عشوائي', type: 'النوع', media: 'الوسائط',
@@ -172,6 +179,7 @@ const MENTION_I18N = {
     zh: {
         cmdName: '提及', setCmdName: '设置提及', cmdOn: '开启', cmdOff: '关闭', cmdStatus: '状态', cmdReset: '重置',
         cmdRandom: '随机', cmdStickerRandom: '随机贴纸', cmdType: '类型', cmdCaption: '文案',
+        cmdPictureCaption: '图片文案', cmdVideoCaption: '视频文案',
         cmdTrim: '裁剪', cmdMute: '静音', cmdPack: '包名', cmdAuthor: '作者',
         settingsTitle: '提及设置', cmdsTitle: '提及命令', updatedTitle: '已更新',
         status: '状态', randomPool: '随机', stickerRandom: '随机贴纸', type: '类型', media: '媒体',
@@ -195,6 +203,7 @@ const MENTION_I18N = {
     hi: {
         cmdName: 'उल्लेख', setCmdName: 'सेट_उल्लेख', cmdOn: 'चालू', cmdOff: 'बंद', cmdStatus: 'स्थिति', cmdReset: 'रीसेट',
         cmdRandom: 'रैंडम', cmdStickerRandom: 'रैंडम_स्टिकर', cmdType: 'प्रकार', cmdCaption: 'कैप्शन',
+        cmdPictureCaption: 'फ़ोटो_कैप्शन', cmdVideoCaption: 'वीडियो_कैप्शन',
         cmdTrim: 'काटें', cmdMute: 'मूक', cmdPack: 'पैक', cmdAuthor: 'लेखक',
         settingsTitle: 'उल्लेख सेटिंग्स', cmdsTitle: 'उल्लेख कमांड्स', updatedTitle: 'अपडेट हुआ',
         status: 'स्थिति', randomPool: 'रैंडम', stickerRandom: 'रैंडम स्टिकर', type: 'प्रकार', media: 'मीडिया',
@@ -218,6 +227,7 @@ const MENTION_I18N = {
     es: {
         cmdName: 'mención', setCmdName: 'setmention', cmdOn: 'activar', cmdOff: 'desactivar', cmdStatus: 'estado', cmdReset: 'restablecer',
         cmdRandom: 'aleatorio', cmdStickerRandom: 'sticker_aleatorio', cmdType: 'tipo', cmdCaption: 'pie',
+        cmdPictureCaption: 'pie_imagen', cmdVideoCaption: 'pie_video',
         cmdTrim: 'recortar', cmdMute: 'silenciar', cmdPack: 'pack', cmdAuthor: 'autor',
         settingsTitle: 'AJUSTES MENCIÓN', cmdsTitle: 'CMDS MENCIÓN', updatedTitle: 'MENCIÓN ACTUALIZADA',
         status: 'Estado', randomPool: 'Aleatorio', stickerRandom: 'Sticker Aleatorio', type: 'Tipo', media: 'Medio',
@@ -241,6 +251,7 @@ const MENTION_I18N = {
     pt: {
         cmdName: 'menção', setCmdName: 'setmention', cmdOn: 'ativar', cmdOff: 'desativar', cmdStatus: 'status', cmdReset: 'redefinir',
         cmdRandom: 'aleatório', cmdStickerRandom: 'figurinha_aleatória', cmdType: 'tipo', cmdCaption: 'legenda',
+        cmdPictureCaption: 'legenda_imagem', cmdVideoCaption: 'legenda_vídeo',
         cmdTrim: 'cortar', cmdMute: 'mudo', cmdPack: 'pacote', cmdAuthor: 'autor',
         settingsTitle: 'CONFIG MENÇÃO', cmdsTitle: 'CMDS MENÇÃO', updatedTitle: 'MENÇÃO ATUALIZADA',
         status: 'Status', randomPool: 'Aleatório', stickerRandom: 'Figurinha Aleatória', type: 'Tipo', media: 'Mídia',
@@ -264,6 +275,7 @@ const MENTION_I18N = {
     ru: {
         cmdName: 'упоминание', setCmdName: 'setmention', cmdOn: 'вкл', cmdOff: 'выкл', cmdStatus: 'статус', cmdReset: 'сброс',
         cmdRandom: 'случайно', cmdStickerRandom: 'стикер_случайно', cmdType: 'тип', cmdCaption: 'подпись',
+        cmdPictureCaption: 'подпись_фото', cmdVideoCaption: 'подпись_видео',
         cmdTrim: 'обрезка', cmdMute: 'без_звука', cmdPack: 'пак', cmdAuthor: 'автор',
         settingsTitle: 'НАСТРОЙКИ УПОМИНАНИЯ', cmdsTitle: 'КОМАНДЫ УПОМИНАНИЯ', updatedTitle: 'ОБНОВЛЕНО',
         status: 'Статус', randomPool: 'Случайно', stickerRandom: 'Стикер Случайно', type: 'Тип', media: 'Медиа',
@@ -287,6 +299,7 @@ const MENTION_I18N = {
     ur: {
         cmdName: 'مینشن', setCmdName: 'setmention', cmdOn: 'آن', cmdOff: 'آف', cmdStatus: 'حالت', cmdReset: 'ری_سیٹ',
         cmdRandom: 'بے_ترتیب', cmdStickerRandom: 'اسٹیکر_بے_ترتیب', cmdType: 'قسم', cmdCaption: 'کیپشن',
+        cmdPictureCaption: 'تصویر_کیپشن', cmdVideoCaption: 'ویڈیو_کیپشن',
         cmdTrim: 'ٹرم', cmdMute: 'خاموش', cmdPack: 'پیک', cmdAuthor: 'مصنف',
         settingsTitle: 'مینشن سیٹنگز', cmdsTitle: 'مینشن کمانڈز', updatedTitle: 'اپڈیٹ ہو گیا',
         status: 'حالت', randomPool: 'بے ترتیب', stickerRandom: 'بے ترتیب اسٹیکر', type: 'قسم', media: 'میڈیا',
@@ -310,6 +323,7 @@ const MENTION_I18N = {
     bn: {
         cmdName: 'মেনশন', setCmdName: 'setmention', cmdOn: 'চালু', cmdOff: 'বন্ধ', cmdStatus: 'অবস্থা', cmdReset: 'রিসেট',
         cmdRandom: 'র‍্যান্ডম', cmdStickerRandom: 'র‍্যান্ডম_স্টিকার', cmdType: 'ধরন', cmdCaption: 'ক্যাপশন',
+        cmdPictureCaption: 'ছবি_ক্যাপশন', cmdVideoCaption: 'ভিডিও_ক্যাপশন',
         cmdTrim: 'ট্রিম', cmdMute: 'মিউট', cmdPack: 'প্যাক', cmdAuthor: 'লেখক',
         settingsTitle: 'মেনশন সেটিংস', cmdsTitle: 'মেনশন কমান্ডস', updatedTitle: 'আপডেট হয়েছে',
         status: 'অবস্থা', randomPool: 'র‍্যান্ডম', stickerRandom: 'র‍্যান্ডম স্টিকার', type: 'ধরন', media: 'মিডিয়া',
@@ -333,6 +347,7 @@ const MENTION_I18N = {
     pcm: {
         cmdName: 'mention', setCmdName: 'setmention', cmdOn: 'on', cmdOff: 'off', cmdStatus: 'status', cmdReset: 'reset',
         cmdRandom: 'random', cmdStickerRandom: 'sticker-random', cmdType: 'type', cmdCaption: 'caption',
+        cmdPictureCaption: 'picture-caption', cmdVideoCaption: 'video-caption',
         cmdTrim: 'trim', cmdMute: 'mute', cmdPack: 'pack', cmdAuthor: 'author',
         settingsTitle: 'MENTION SETTINGS', cmdsTitle: 'MENTION CMDS', updatedTitle: 'MENTION UPDATED',
         status: 'Status', randomPool: 'Random', stickerRandom: 'Sticker Random', type: 'Type', media: 'Media',
@@ -356,6 +371,7 @@ const MENTION_I18N = {
     it: {
         cmdName: 'menzione', setCmdName: 'setmention', cmdOn: 'attiva', cmdOff: 'disattiva', cmdStatus: 'stato', cmdReset: 'ripristina',
         cmdRandom: 'casuale', cmdStickerRandom: 'sticker_casuale', cmdType: 'tipo', cmdCaption: 'didascalia',
+        cmdPictureCaption: 'didascalia_foto', cmdVideoCaption: 'didascalia_video',
         cmdTrim: 'taglia', cmdMute: 'muto', cmdPack: 'pacchetto', cmdAuthor: 'autore',
         settingsTitle: 'IMPOSTAZIONI MENZIONE', cmdsTitle: 'CMDS MENZIONE', updatedTitle: 'MENZIONE AGGIORNATA',
         status: 'Stato', randomPool: 'Casuale', stickerRandom: 'Sticker Casuale', type: 'Tipo', media: 'Media',
@@ -379,6 +395,7 @@ const MENTION_I18N = {
     id: {
         cmdName: 'penyebutan', setCmdName: 'setmention', cmdOn: 'aktif', cmdOff: 'mati', cmdStatus: 'status', cmdReset: 'reset',
         cmdRandom: 'acak', cmdStickerRandom: 'stiker_acak', cmdType: 'tipe', cmdCaption: 'teks',
+        cmdPictureCaption: 'teks_gambar', cmdVideoCaption: 'teks_video',
         cmdTrim: 'potong', cmdMute: 'bisu', cmdPack: 'paket', cmdAuthor: 'penulis',
         settingsTitle: 'PENGATURAN MENTION', cmdsTitle: 'PERINTAH MENTION', updatedTitle: 'MENTION DIPERBARUI',
         status: 'Status', randomPool: 'Acak', stickerRandom: 'Stiker Acak', type: 'Tipe', media: 'Media',
@@ -402,6 +419,7 @@ const MENTION_I18N = {
     ja: {
         cmdName: 'メンション', setCmdName: 'setmention', cmdOn: 'オン', cmdOff: 'オフ', cmdStatus: '状態', cmdReset: 'リセット',
         cmdRandom: 'ランダム', cmdStickerRandom: 'ランダムステッカー', cmdType: '種類', cmdCaption: 'キャプション',
+        cmdPictureCaption: '画像キャプション', cmdVideoCaption: '動画キャプション',
         cmdTrim: 'トリム', cmdMute: 'ミュート', cmdPack: 'パック', cmdAuthor: '作成者',
         settingsTitle: 'メンション設定', cmdsTitle: 'メンションコマンド', updatedTitle: '更新完了',
         status: '状態', randomPool: 'ランダム', stickerRandom: 'ランダムステッカー', type: '種類', media: 'メディア',
@@ -425,6 +443,7 @@ const MENTION_I18N = {
     sw: {
         cmdName: 'kutaja', setCmdName: 'setmention', cmdOn: 'washa', cmdOff: 'zima', cmdStatus: 'hali', cmdReset: 'weka_upya',
         cmdRandom: 'nasibu', cmdStickerRandom: 'stika_nasibu', cmdType: 'aina', cmdCaption: 'maelezo',
+        cmdPictureCaption: 'maelezo_picha', cmdVideoCaption: 'maelezo_video',
         cmdTrim: 'punguza', cmdMute: 'nyamazisha', cmdPack: 'kifurushi', cmdAuthor: 'mwandishi',
         settingsTitle: 'MIPANGILIO KUTAJA', cmdsTitle: 'AMRI ZA KUTAJA', updatedTitle: 'IMESASISHWA',
         status: 'Hali', randomPool: 'Nasibu', stickerRandom: 'Stika Nasibu', type: 'Aina', media: 'Midia',
@@ -448,6 +467,7 @@ const MENTION_I18N = {
     tr: {
         cmdName: 'bahsetme', setCmdName: 'setmention', cmdOn: 'aç', cmdOff: 'kapat', cmdStatus: 'durum', cmdReset: 'sıfırla',
         cmdRandom: 'rastgele', cmdStickerRandom: 'rastgele_çıkartma', cmdType: 'tür', cmdCaption: 'açıklama',
+        cmdPictureCaption: 'resim_açıklama', cmdVideoCaption: 'video_açıklama',
         cmdTrim: 'kırp', cmdMute: 'sessiz', cmdPack: 'paket', cmdAuthor: 'yazar',
         settingsTitle: 'BAHSETME AYARLARI', cmdsTitle: 'BAHSETME KOMUTLARI', updatedTitle: 'GÜNCELLENDİ',
         status: 'Durum', randomPool: 'Rastgele', stickerRandom: 'Rastgele Çıkartma', type: 'Tür', media: 'Medya',
@@ -471,6 +491,7 @@ const MENTION_I18N = {
     ko: {
         cmdName: '멘션', setCmdName: 'setmention', cmdOn: '켬', cmdOff: '끔', cmdStatus: '상태', cmdReset: '초기화',
         cmdRandom: '랜덤', cmdStickerRandom: '랜덤스티커', cmdType: '유형', cmdCaption: '설명',
+        cmdPictureCaption: '사진_설명', cmdVideoCaption: '동영상_설명',
         cmdTrim: '자르기', cmdMute: '음소거', cmdPack: '팩', cmdAuthor: '작성자',
         settingsTitle: '멘션 설정', cmdsTitle: '멘션 명령어', updatedTitle: '업데이트됨',
         status: '상태', randomPool: '랜덤', stickerRandom: '랜덤 스티커', type: '유형', media: '미디어',
@@ -494,6 +515,7 @@ const MENTION_I18N = {
     vi: {
         cmdName: 'nhắcđến', setCmdName: 'setmention', cmdOn: 'bật', cmdOff: 'tắt', cmdStatus: 'trạngthái', cmdReset: 'đặtlại',
         cmdRandom: 'ngẫunhiên', cmdStickerRandom: 'nhãndán_ngẫunhiên', cmdType: 'loại', cmdCaption: 'chúthích',
+        cmdPictureCaption: 'chúthích_ảnh', cmdVideoCaption: 'chúthích_video',
         cmdTrim: 'cắt', cmdMute: 'tắt_tiếng', cmdPack: 'gói', cmdAuthor: 'tácgiả',
         settingsTitle: 'CÀI ĐẶT NHẮC ĐẾN', cmdsTitle: 'LỆNH NHẮC ĐẾN', updatedTitle: 'ĐÃ CẬP NHẬT',
         status: 'Trạng thái', randomPool: 'Ngẫu nhiên', stickerRandom: 'Nhãn dán ngẫu nhiên', type: 'Loại', media: 'Phương tiện',
@@ -517,6 +539,7 @@ const MENTION_I18N = {
     ta: {
         cmdName: 'குறிப்பிடு', setCmdName: 'setmention', cmdOn: 'ஆன்', cmdOff: 'ஆஃப்', cmdStatus: 'நிலை', cmdReset: 'மீட்டமை',
         cmdRandom: 'சீரற்ற', cmdStickerRandom: 'சீரற்ற_ஸ்டிக்கர்', cmdType: 'வகை', cmdCaption: 'தலைப்பு',
+        cmdPictureCaption: 'பட_தலைப்பு', cmdVideoCaption: 'வீடியோ_தலைப்பு',
         cmdTrim: 'வெட்டு', cmdMute: 'ஒலியடக்கு', cmdPack: 'தொகுப்பு', cmdAuthor: 'ஆசிரியர்',
         settingsTitle: 'குறிப்பிடு அமைப்புகள்', cmdsTitle: 'குறிப்பிடு கட்டளைகள்', updatedTitle: 'புதுப்பிக்கப்பட்டது',
         status: 'நிலை', randomPool: 'சீரற்ற', stickerRandom: 'சீரற்ற ஸ்டிக்கர்', type: 'வகை', media: 'மீடியா',
@@ -581,6 +604,8 @@ function getLocalizedSubcommandMap(langCode = 'en') {
     reg('sticker-random', [d.cmdStickerRandom, en.cmdStickerRandom, 'sticker-random', 'stickerrandom', 'random-sticker', 'randomsticker']);
     reg('type', [d.cmdType, en.cmdType, 'type', 'mediatype']);
     reg('caption', [d.cmdCaption, en.cmdCaption, 'caption']);
+    reg('picture-caption', [d.cmdPictureCaption, en.cmdPictureCaption, 'picture-caption', 'picturecaption', 'pic-caption', 'piccaption', 'img-caption', 'imgcaption']);
+    reg('video-caption', [d.cmdVideoCaption, en.cmdVideoCaption, 'video-caption', 'videocaption', 'vid-caption', 'vidcaption']);
     reg('trim', [d.cmdTrim, en.cmdTrim, 'trim']);
     reg('mute', [d.cmdMute, en.cmdMute, 'mute']);
     reg('pack', [d.cmdPack, en.cmdPack, 'pack', 'packname']);
@@ -596,6 +621,8 @@ function getLocalizedSubcommandMap(langCode = 'en') {
             ['sticker-random', entry.cmdStickerRandom],
             ['type', entry.cmdType],
             ['caption', entry.cmdCaption],
+            ['picture-caption', entry.cmdPictureCaption],
+            ['video-caption', entry.cmdVideoCaption],
             ['trim', entry.cmdTrim],
             ['mute', entry.cmdMute],
             ['pack', entry.cmdPack],
