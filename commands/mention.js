@@ -243,14 +243,14 @@ async function convertAudioBufferToOpusOgg(audioBuf, cacheKey = '') {
         .slice(0, 16);
     const cacheDir = path.join(os.tmpdir(), 'wjt-mention-stickers');
     fs.mkdirSync(cacheDir, { recursive: true });
-    const outPath = path.join(cacheDir, `${hash}.ogg`);
+    const outPath = path.join(cacheDir, `${hash}_v2.ogg`);
 
     if (fs.existsSync(outPath)) {
         const cached = fs.readFileSync(outPath);
         if (cached.length > 1024) return cached;
     }
 
-    const inPath = path.join(cacheDir, `${hash}_in_audio.webm`);
+    const inPath = path.join(cacheDir, `${hash}_in_audio`);
     fs.writeFileSync(inPath, audioBuf);
     try {
         await execFileAsync('ffmpeg', [
@@ -261,6 +261,8 @@ async function convertAudioBufferToOpusOgg(audioBuf, cacheKey = '') {
             '-b:a', '64k',
             '-ac', '1',
             '-ar', '48000',
+            '-avoid_negative_ts', 'make_zero',
+            '-f', 'ogg',
             outPath,
         ]);
         const oggBuf = fs.readFileSync(outPath);
@@ -1285,16 +1287,18 @@ async function handleMentionDetection(sock, chatId, message) {
                 stickerBuf = converted;
             }
 
+            const isOwnSticker = normalizeSource(slot.source || state.source) === 'own';
             const audioAsset = await resolveStickerAudioBuffer(state);
             let audioBuf = audioAsset?.buf || null;
             let audioMime = audioAsset
                 ? resolveAudioMime(audioAsset.url, '')
                 : 'audio/ogg; codecs=opus';
 
-            if (audioBuf && /\.webm(\?|$)/i.test(String(audioAsset?.url || ''))) {
+            if (isOwnSticker && (audioBuf || slot.hasAudio || state.hasAudio)) {
+                const sourceAudioBuf = audioBuf || mediaBuf;
                 const convertedAudio = await convertAudioBufferToOpusOgg(
-                    audioBuf,
-                    audioAsset.url
+                    sourceAudioBuf,
+                    audioAsset?.url || `${mediaUrl}_audio`
                 );
                 audioBuf = convertedAudio;
                 audioMime = 'audio/ogg; codecs=opus';
