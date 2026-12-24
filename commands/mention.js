@@ -1726,6 +1726,9 @@ async function handleMentionDetection(sock, chatId, message) {
         const msg = unwrapMessage(message.message);
 
         const contexts = [
+            message.message?.extendedTextMessage?.contextInfo,
+            message.message?.imageMessage?.contextInfo,
+            message.message?.videoMessage?.contextInfo,
             msg.extendedTextMessage?.contextInfo,
             msg.imageMessage?.contextInfo,
             msg.videoMessage?.contextInfo,
@@ -1742,6 +1745,9 @@ async function handleMentionDetection(sock, chatId, message) {
             if (Array.isArray(c.mentionedJid)) {
                 mentioned.push(...c.mentionedJid);
             }
+        }
+        if (Array.isArray(message.message?.extendedTextMessage?.mentionedJid)) {
+            mentioned.push(...message.message.extendedTextMessage.mentionedJid);
         }
         if (Array.isArray(msg.extendedTextMessage?.mentionedJid)) {
             mentioned.push(...msg.extendedTextMessage.mentionedJid);
@@ -1764,24 +1770,43 @@ async function handleMentionDetection(sock, chatId, message) {
             }
         }
 
-        if (!isBotMentioned) {
-            const rawText = String(
-                msg.conversation ||
-                msg.extendedTextMessage?.text ||
-                msg.imageMessage?.caption ||
-                msg.videoMessage?.caption ||
-                msg.documentMessage?.caption ||
-                ''
-            );
-            if (rawText) {
-                const compact = rawText.replace(/\s+/g, '');
-                for (const num of botNums) {
-                    const re = new RegExp(`@${num}\\b`);
-                    if (re.test(compact)) {
-                        isBotMentioned = true;
-                        break;
-                    }
+        const rawText = String(
+            msg.conversation ||
+            msg.extendedTextMessage?.text ||
+            msg.imageMessage?.caption ||
+            msg.videoMessage?.caption ||
+            msg.documentMessage?.caption ||
+            ''
+        );
+
+        if (!isBotMentioned && rawText) {
+            const compact = rawText.replace(/\s+/g, '');
+            for (const num of botNums) {
+                const re = new RegExp(`@${num}\\b`);
+                if (re.test(compact)) {
+                    isBotMentioned = true;
+                    break;
                 }
+            }
+        }
+
+        // Group "mention all" / @all / @everyone / bulk tag-all support
+        if (!isBotMentioned && String(chatId || '').endsWith('@g.us')) {
+            const hasMentionAllKeyword = /(?:^|\s)@(?:all|everyone|here)\b/i.test(rawText);
+
+            let isBulkGroupMention = false;
+            if (mentioned.length >= 3 && typeof sock?.groupMetadata === 'function') {
+                try {
+                    const meta = await sock.groupMetadata(chatId);
+                    const totalParticipants = (meta?.participants || []).length;
+                    if (totalParticipants > 0 && mentioned.length >= totalParticipants - 1) {
+                        isBulkGroupMention = true;
+                    }
+                } catch {}
+            }
+
+            if (hasMentionAllKeyword || isBulkGroupMention) {
+                isBotMentioned = true;
             }
         }
 
