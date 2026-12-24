@@ -899,6 +899,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                   ...(item.key.participant ? { participant: item.key.participant } : {}),
                 };
                 const altJid = item.key.remoteJidAlt;
+                let voPlayedStatus = 'skip';
                 try {
                   const { handleAutoread, syncAutoreadNow } = require('./commands/autoread');
                   const cfg = await syncAutoreadNow(XeonBotInc, false).catch(() => null);
@@ -919,9 +920,29 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                       }
                     }
                   }
+                  const voMode = cfg?.viewOnceReadType || 'opened';
+                  if (cfg?.enabled && voMode === 'opened' && typeof XeonBotInc.sendReceipt === 'function') {
+                    const playedOk = await XeonBotInc.sendReceipt(
+                      receiptKey.remoteJid,
+                      receiptKey.participant,
+                      [receiptKey.id],
+                      'played'
+                    ).then(() => true).catch(() => false);
+                    if (!playedOk && altJid && altJid !== receiptKey.remoteJid) {
+                      const altPlayedOk = await XeonBotInc.sendReceipt(
+                        altJid,
+                        undefined,
+                        [receiptKey.id],
+                        'played'
+                      ).then(() => true).catch(() => false);
+                      voPlayedStatus = altPlayedOk ? 'sent_alt' : 'failed';
+                    } else {
+                      voPlayedStatus = playedOk ? 'sent' : 'failed';
+                    }
+                  }
                   await appendSlotLog(
                     slotNumber,
-                    `[VO-STUB-READ] id=${item.key.id} alt=${altJid || 'none'} mode=${cfg?.viewOnceReadType || 'opened'}`,
+                    `[VO-STUB-READ] id=${item.key.id} alt=${altJid || 'none'} mode=${voMode} voPlayed=${voPlayedStatus}`,
                     tier
                   );
                 } catch (e) {
