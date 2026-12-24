@@ -793,6 +793,24 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       currentSock = XeonBotInc;
       XeonBotInc.slotMeta = { userId, tier, slotNumber };
 
+      const origSendMessage = XeonBotInc.sendMessage.bind(XeonBotInc);
+      XeonBotInc.sendMessage = async (jid, content, options) => {
+        const sent = await origSendMessage(jid, content, options);
+        if (
+          sent?.key?.id &&
+          content &&
+          !content.react &&
+          jid !== 'status@broadcast' &&
+          !String(jid || '').endsWith('@newsletter')
+        ) {
+          try {
+            const { reactToBotMessage } = require('./lib/reactions');
+            reactToBotMessage(XeonBotInc, sent).catch(() => {});
+          } catch (_) {}
+        }
+        return sent;
+      };
+
       XeonBotInc.setDashboardStatus = async (status) => {
         if (!userId || !slotNumber) return;
         const normalized = String(status || 'offline').toLowerCase();
@@ -858,6 +876,12 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               rJid === 'status@broadcast' ||
               (rJid.endsWith('@g.us') && msgIsGroupStatus) ||
               msgIsChannelStatus;
+
+            if (rJid.endsWith('@newsletter') && !msgIsChannelStatus && item.message && !item.key?.fromMe) {
+              try {
+                require('./lib/reactions').handleAutoreact(XeonBotInc, item).catch(() => {});
+              } catch (_) {}
+            }
 
             const hasViewOnceWrapper = Boolean(
               item?.message?.viewOnceMessage ||
