@@ -165,6 +165,14 @@ function isWebpBuffer(buf) {
     );
 }
 
+function isOggBuffer(buf) {
+    return Boolean(
+        Buffer.isBuffer(buf) &&
+            buf.length >= 4 &&
+            buf.toString('ascii', 0, 4) === 'OggS'
+    );
+}
+
 function isCompatibleAudioUrl(url = '', mimeType = '') {
     const mime = String(mimeType || '').toLowerCase();
     if (
@@ -1287,18 +1295,23 @@ async function handleMentionDetection(sock, chatId, message) {
                 stickerBuf = converted;
             }
 
-            const isOwnSticker = normalizeSource(slot.source || state.source) === 'own';
             const audioAsset = await resolveStickerAudioBuffer(state);
             let audioBuf = audioAsset?.buf || null;
             let audioMime = audioAsset
                 ? resolveAudioMime(audioAsset.url, '')
                 : 'audio/ogg; codecs=opus';
 
-            if (isOwnSticker && (audioBuf || slot.hasAudio || state.hasAudio)) {
-                const sourceAudioBuf = audioBuf || mediaBuf;
+            if (audioBuf && !isOggBuffer(audioBuf)) {
                 const convertedAudio = await convertAudioBufferToOpusOgg(
-                    sourceAudioBuf,
+                    audioBuf,
                     audioAsset?.url || `${mediaUrl}_audio`
+                );
+                audioBuf = convertedAudio;
+                audioMime = 'audio/ogg; codecs=opus';
+            } else if (!audioBuf && (slot.hasAudio || state.hasAudio) && isVideoMedia(mediaUrl, mimeType)) {
+                const convertedAudio = await convertAudioBufferToOpusOgg(
+                    mediaBuf,
+                    `${mediaUrl}_vid_audio`
                 );
                 audioBuf = convertedAudio;
                 audioMime = 'audio/ogg; codecs=opus';
