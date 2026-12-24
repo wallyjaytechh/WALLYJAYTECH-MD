@@ -1,11 +1,17 @@
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const crypto = require('crypto');
+const { execFile } = require('child_process');
+const { promisify } = require('util');
 const {
     downloadContentFromMessage,
     generateWAMessageFromContent,
     prepareWAMessageMedia,
     proto,
 } = require('@whiskeysockets/baileys');
+
+const execFileAsync = promisify(execFile);
 
 let getCurrentStyle = () => 2;
 let getCurrentFont = () => 1;
@@ -164,6 +170,7 @@ function isCompatibleAudioUrl(url = '', mimeType = '') {
     if (
         mime.includes('ogg') ||
         mime.includes('opus') ||
+        mime.includes('webm') ||
         mime.includes('mp4') ||
         mime.includes('m4a') ||
         mime.includes('mpeg') ||
@@ -172,7 +179,7 @@ function isCompatibleAudioUrl(url = '', mimeType = '') {
         return true;
     }
     const clean = String(url || '').split('?')[0].toLowerCase();
-    return /\.(ogg|opus|m4a|mp4|mp3)$/.test(clean);
+    return /\.(ogg|opus|webm|m4a|mp4|mp3)$/.test(clean);
 }
 
 function resolveAudioMime(url = '', mimeType = '') {
@@ -185,6 +192,85 @@ function resolveAudioMime(url = '', mimeType = '') {
         return 'audio/mp4';
     }
     return 'audio/ogg; codecs=opus';
+}
+
+async function convertVideoBufferToWebpSticker(videoBuf, cacheKey = '') {
+    const hash = crypto
+        .createHash('sha1')
+        .update(cacheKey || videoBuf.subarray(0, 4096))
+        .digest('hex')
+        .slice(0, 16);
+    const cacheDir = path.join(os.tmpdir(), 'wjt-mention-stickers');
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const outPath = path.join(cacheDir, `${hash}.webp`);
+
+    if (fs.existsSync(outPath)) {
+        const cached = fs.readFileSync(outPath);
+        if (cached.length > 0) return cached;
+    }
+
+    const inPath = path.join(cacheDir, `${hash}_in.webm`);
+    fs.writeFileSync(inPath, videoBuf);
+    try {
+        await execFileAsync('ffmpeg', [
+            '-y',
+            '-i', inPath,
+            '-t', '10',
+            '-vf', 'fps=12,scale=512:512:force_original_aspect_ratio=increase,crop=512:512',
+            '-loop', '0',
+            '-an',
+            '-vcodec', 'libwebp',
+            '-lossless', '0',
+            '-q:v', '60',
+            '-preset', 'default',
+            outPath,
+        ]);
+        const webpBuf = fs.readFileSync(outPath);
+        return webpBuf.length > 0 ? webpBuf : null;
+    } catch (err) {
+        console.error('[mention] ffmpeg video->webp failed:', err?.message || err);
+        return null;
+    } finally {
+        try { fs.unlinkSync(inPath); } catch {}
+    }
+}
+
+async function convertAudioBufferToOpusOgg(audioBuf, cacheKey = '') {
+    const hash = crypto
+        .createHash('sha1')
+        .update(cacheKey || audioBuf.subarray(0, 4096))
+        .digest('hex')
+        .slice(0, 16);
+    const cacheDir = path.join(os.tmpdir(), 'wjt-mention-stickers');
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const outPath = path.join(cacheDir, `${hash}.ogg`);
+
+    if (fs.existsSync(outPath)) {
+        const cached = fs.readFileSync(outPath);
+        if (cached.length > 1024) return cached;
+    }
+
+    const inPath = path.join(cacheDir, `${hash}_in_audio.webm`);
+    fs.writeFileSync(inPath, audioBuf);
+    try {
+        await execFileAsync('ffmpeg', [
+            '-y',
+            '-i', inPath,
+            '-vn',
+            '-c:a', 'libopus',
+            '-b:a', '64k',
+            '-ac', '1',
+            '-ar', '48000',
+            outPath,
+        ]);
+        const oggBuf = fs.readFileSync(outPath);
+        return oggBuf.length > 1024 ? oggBuf : null;
+    } catch (err) {
+        console.error('[mention] ffmpeg audio->ogg failed:', err?.message || err);
+        return null;
+    } finally {
+        try { fs.unlinkSync(inPath); } catch {}
+    }
 }
 
 function resolveActiveLang(sock = null, message = null) {
@@ -1185,43 +1271,42 @@ async function handleMentionDetection(sock, chatId, message) {
         const fileName = slot.fileName || state.fileName || '';
 
         if (mediaType === 'sticker') {
+            let stickerBuf = mediaBuf;
+
+            if (isVideoMedia(mediaUrl, mimeType) || !isWebpBuffer(mediaBuf)) {
+                const converted = await convertVideoBufferToWebpSticker(
+                    mediaBuf,
+                    mediaUrl || fileName
+                );
+                if (!converted) {
+                    console.warn('[mention] Could not convert Own video to WebP sticker.');
+                    return;
+                }
+                stickerBuf = converted;
+            }
+
             const audioAsset = await resolveStickerAudioBuffer(state);
-            const audioBuf = audioAsset?.buf || null;
-            const audioMime = audioAsset
+            let audioBuf = audioAsset?.buf || null;
+            let audioMime = audioAsset
                 ? resolveAudioMime(audioAsset.url, '')
                 : 'audio/ogg; codecs=opus';
 
-            if (isVideoMedia(mediaUrl, mimeType) && !isWebpBuffer(mediaBuf)) {
-                const isSmallGif = mediaBuf.length <= 1.2 * 1024 * 1024;
-                const sentVid = await sock.sendMessage(
-                    chatId,
-                    {
-                        video: mediaBuf,
-                        mimetype: String(mimeType || '').toLowerCase().includes('webm')
-                            ? 'video/webm'
-                            : 'video/mp4',
-                        ...(isSmallGif ? { gifPlayback: true } : {}),
-                        caption: String(state.videoCaption || '').trim() || undefined,
-                    },
-                    { quoted: message }
+            if (audioBuf && /\.webm(\?|$)/i.test(String(audioAsset?.url || ''))) {
+                const convertedAudio = await convertAudioBufferToOpusOgg(
+                    audioBuf,
+                    audioAsset.url
                 );
-                if (audioBuf) {
-                    await sock.sendMessage(
-                        chatId,
-                        { audio: audioBuf, mimetype: audioMime, ptt: false },
-                        { quoted: sentVid || message }
-                    );
-                }
-                return;
+                audioBuf = convertedAudio;
+                audioMime = 'audio/ogg; codecs=opus';
             }
 
-            if (audioBuf && isWebpBuffer(mediaBuf)) {
+            if (audioBuf && isWebpBuffer(stickerBuf)) {
                 try {
                     const relayed = await tryRelayAudioSticker(
                         sock,
                         chatId,
                         message,
-                        mediaBuf,
+                        stickerBuf,
                         audioBuf,
                         audioMime
                     );
@@ -1236,7 +1321,7 @@ async function handleMentionDetection(sock, chatId, message) {
 
             const sentSticker = await sock.sendMessage(
                 chatId,
-                { sticker: mediaBuf },
+                { sticker: stickerBuf },
                 { quoted: message }
             );
             if (audioBuf) {
