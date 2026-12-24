@@ -136,6 +136,14 @@ const isAutoreactCommandForActiveLang = (t, s) =>
     (normTok(t) === 'areact' && ['en', 'pcm'].includes(resolveActiveLangCode(s)));
 const isMentionCommandForActiveLang = (t, s) => isLangScopedCmd(t, s, 'mention', mentionLangMod);
 
+function isSetMentionCommandForActiveLang(rawFirstToken, senderId) {
+    const n = normTok(rawFirstToken);
+    if (!n) return false;
+    const lang = resolveActiveLangCode(senderId);
+    const exp = mentionLangMod?.getMentionText?.(lang, 'setCmdName');
+    return Boolean(exp && normTok(exp) === n) || (n === 'setmention' && ['en', 'pcm'].includes(lang));
+}
+
 const { unlimitedChipsCommand, buyChipsCommand, addChipsCommand, checkBalanceCommand, resetChipsCommand, viewTransactionsCommand } = require('./commands/chipsystem');
 const { coinflipCommand, coinstatsCommand, coindailyCommand, coinleaderboardCommand, coinhelpCommand } = require('./commands/coinflip');
 const { saveStatusCommand } = require('./commands/simplestatus');
@@ -177,7 +185,7 @@ const { handleAntitagCommand, handleTagDetection } = require('./commands/antitag
 const { Antilink } = require('./lib/antilink');
 const mentionMod = require('./commands/mention');
 const { handleMentionDetection, mentionToggleCommand, setMentionCommand } = mentionMod;
-const syncMentionNow = mentionMod.syncMentionNow || mentionMod.syncMentionFromSupabaseIfAvailable || null;
+const syncMentionNow = mentionMod.syncMentionFromSupabaseIfAvailable || mentionMod.syncMentionNow || null;
 const memeCommand = require('./commands/meme');
 const tagCommand = require('./commands/tag');
 const tagNotAdminCommand = require('./commands/tagnotadmin');
@@ -283,6 +291,7 @@ const commandAliases = {
     autostatus: ['autostatus', 'matakin_kai', 'ìṣàfihàn', 'ọ̀kwa_ọnọdụ', 'statutauto', 'حالة_تلقائية', '自动状态', 'ऑटोस्टेटस', 'estadoauto', 'statusauto', 'автостатус', 'آٹو_اسٹیٹس', 'অটোস্ট্যাটাস', 'statoauto', 'statusotomatis', '自動ステータス', 'haliotomatiki', 'otodurum', '자동상태', 'tựđộngtin', 'தானியங்கிநிலை'],
     autoreact: ['areact', 'autoreact', 'amayar_martani', 'fèsì_àkójọ', 'nzaghachi_akpaaka', 'autoreaction', 'autoreaktion', 'تفاعل_تلقائي', '自动回应', 'ऑटोरिएक्ट', 'autoreaccion', 'autoreacao', 'автореакция', 'آٹو_ری_ایکشن', 'অটোপ্রতিক্রিয়া', 'autoreazione', 'reaksiotomatis', '自動リアクション', 'itikiaoto', 'ototepki', '자동반응', 'tựđộngthảcảm', 'தானியங்கிஎதிர்வினை'],
     mention: ['mention', 'ambato', 'ìdárúkọ', 'nkọwapụta', 'mentionner', 'erwähnung', 'إشارة', '提及', 'उल्लेख', 'mención', 'menção', 'упоминание', 'مینشن', 'মেনশন', 'menzione', 'penyebutan', 'メンション', 'kutaja', 'bahsetme', '멘션', 'nhắcđến', 'குறிப்பிடு'],
+    setmention: ['setmention', 'saita_ambato', 'tò_ìdárúkọ', 'tọọ_nkọwapụta', 'تعيين_إشارة', '设置提及', 'सेट_उल्लेख'],
 };
 
 function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
@@ -314,6 +323,10 @@ function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
     if (canonicalCommand === 'mention') {
         const exp = normTok(mentionLangMod?.getMentionText?.(lang, 'cmdName'));
         return Boolean(exp && n === exp) || (n === 'mention' && (lang === 'en' || lang === 'pcm'));
+    }
+    if (canonicalCommand === 'setmention') {
+        const exp = normTok(mentionLangMod?.getMentionText?.(lang, 'setCmdName'));
+        return Boolean(exp && n === exp) || (n === 'setmention' && (lang === 'en' || lang === 'pcm'));
     }
     return true;
 }
@@ -490,6 +503,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
         const isAutostatusAlias = isAutostatusCommandForActiveLang(rawFirstToken, senderId);
         const isAutoreactAlias = isAutoreactCommandForActiveLang(rawFirstToken, senderId);
         const isMentionAlias = isMentionCommandForActiveLang(rawFirstToken, senderId);
+        const isSetMentionAlias = isSetMentionCommandForActiveLang(rawFirstToken, senderId);
 
         const resolvedCommand = isAutoreadAlias
             ? 'autoread'
@@ -503,9 +517,11 @@ async function handleSingleMessage(sock, message, type, printLog) {
                             ? 'autostatus'
                             : isAutoreactAlias
                                 ? 'autoreact'
-                                : isMentionAlias
-                                    ? 'mention'
-                                    : resolveCommand(rawFirstToken, senderId);
+                                : isSetMentionAlias
+                                    ? 'setmention'
+                                    : isMentionAlias
+                                        ? 'mention'
+                                        : resolveCommand(rawFirstToken, senderId);
         const args = rawText.replace(/^[^\s]*\s?/, '');
         const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
 
@@ -540,7 +556,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
         const adminCommands = ['.mute', '.unmute', '.promote', '.demote', '.kick', '.tagall', '.tagnotadmin', '.hidetag', '.antilink', '.antitag', '.setgdesc', '.setgname', '.setgpp'];
         const isAdminCommand = adminCommands.some((c) => userMessage.startsWith(c));
         const ownerCommands = ['.mode', '.autostatus', '.autostatusreact', '.ban', '.unban', '.antidelete', '.cleartmp', '.tempfile', '.setpp', '.clearsession', '.areact', '.autoreact', '.autotyping', '.autorecord', '.autorecordtype', '.autoread', '.pmblocker', '.mention', '.setmention'];
-        const isOwnerCommand = ownerCommands.some((c) => userMessage.startsWith(c));
+        const isOwnerCommand = isSetMentionAlias || ownerCommands.some((c) => userMessage.startsWith(c));
 
         let isSenderAdmin = false, isBotAdmin = false;
         if (isGroup && isAdminCommand) {
@@ -723,7 +739,10 @@ async function handleSingleMessage(sock, message, type, printLog) {
                 await mentionToggleCommand(sock, chatId, message, split, isOwnerOrSudoCheck);
                 commandExecuted = true; break;
             }
-            case userMessage === '.setmention': await setMentionCommand(sock, chatId, message, isOwnerOrSudoCheck); commandExecuted = true; break;
+            case isSetMentionAlias:
+            case userMessage === '.setmention' || userMessage.startsWith('.setmention '):
+                await setMentionCommand(sock, chatId, message, isOwnerOrSudoCheck);
+                commandExecuted = true; break;
             case userMessage.startsWith('.blur'): await blurCommand(sock, chatId, message, quotedMsgCtx); break;
             case userMessage.startsWith('.welcome'):
                 if (!isGroup) { await sock.sendMessage(chatId, { text: '*This command can only be used in groups.*', ...channelInfo }, { quoted: message }); break; }
