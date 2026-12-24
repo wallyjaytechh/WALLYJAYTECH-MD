@@ -597,6 +597,9 @@ function getCommandListSection(langCode = 'en') {
     const voiceCmd = getAutoreadText(langCode, 'cmdVoicenote');
     const playedCmd = getAutoreadText(langCode, 'cmdPlayed');
     const unplayedCmd = getAutoreadText(langCode, 'cmdUnplayed');
+    const viewOnceCmd = getAutoreadText(langCode, 'cmdViewonce');
+    const openedCmd = getAutoreadText(langCode, 'cmdOpened');
+    const unopenedCmd = getAutoreadText(langCode, 'cmdUnopened');
     const allCmd = getAutoreadText(langCode, 'cmdAll');
     const groupsCmd = getAutoreadText(langCode, 'cmdGroups');
     const dmsCmd = getAutoreadText(langCode, 'cmdDms');
@@ -619,8 +622,8 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} ${viewedCmd}`,
             `• .${cmd} ${voiceCmd} ${playedCmd}`,
             `• .${cmd} ${voiceCmd} ${unplayedCmd}`,
-            `• .${cmd} viewonce opened`,
-            `• .${cmd} viewonce unopened`,
+            `• .${cmd} ${viewOnceCmd} ${openedCmd}`,
+            `• .${cmd} ${viewOnceCmd} ${unopenedCmd}`,
             `• .${cmd} ${allCmd}`,
             `• .${cmd} ${groupsCmd}`,
             `• .${cmd} ${dmsCmd}`,
@@ -652,8 +655,11 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
         cfg.voiceNoteReadType === 'unplayed'
             ? getAutoreadText(langCode, 'unplayed')
             : getAutoreadText(langCode, 'played');
+    const viewOnceHeading = getAutoreadText(langCode, 'viewOnceLabel');
     const viewOnceLabel =
-        cfg.viewOnceReadType === 'unopened' ? 'Unopened' : 'Opened';
+        cfg.viewOnceReadType === 'unopened'
+            ? getAutoreadText(langCode, 'unopened')
+            : getAutoreadText(langCode, 'opened');
     const filterLabel =
         cfg.filterType === 'exclude'
             ? getAutoreadText(langCode, 'exclude')
@@ -670,7 +676,7 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
         `⚡ ${getAutoreadText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
         `👁️ ${getAutoreadText(langCode, 'style')}: ${styleLabel}`,
         `🎙️ ${voiceNoteHeading}: ${voiceNoteLabel}`,
-        `🔒 View Once: ${viewOnceLabel}`,
+        `🔒 ${viewOnceHeading}: ${viewOnceLabel}`,
         `🌐 ${getAutoreadText(langCode, 'allChats')}: ${formatBoolWithSign(cfg.allChats, langCode)}`,
         `👥 ${getAutoreadText(langCode, 'groups')}: ${formatBoolWithSign(cfg.groups, langCode)}`,
         `💬 ${getAutoreadText(langCode, 'dms')}: ${formatBoolWithSign(cfg.dms, langCode)}`,
@@ -1264,7 +1270,10 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
 
     if (first === 'viewonce' || first === 'vo') {
         const nextType = second === 'unopened' ? 'unopened' : 'opened';
-        const displayValue = nextType === 'unopened' ? 'Unopened' : 'Opened';
+        const displayValue =
+            nextType === 'unopened'
+                ? getAutoreadText(langCode, 'unopened')
+                : getAutoreadText(langCode, 'opened');
         if (current.viewOnceReadType === nextType) {
             await sock.sendMessage(
                 chatId,
