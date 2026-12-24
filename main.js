@@ -470,6 +470,8 @@ async function handleSingleMessage(sock, message, type, printLog) {
             }
             if (isGroup) {
                 await handleTagDetection(sock, chatId, message, senderId);
+            }
+            if (chatId !== 'status@broadcast') {
                 await handleMentionDetection(sock, chatId, message);
             }
             if (rawMessageText.trim()) {
@@ -921,7 +923,8 @@ async function handleSingleMessage(sock, message, type, printLog) {
             case userMessage.startsWith('.checkplan'): await checkplanCommand(sock, chatId, message); commandExecuted = true; break;
             default:
                 if (userMessage && chatId !== 'status@broadcast') await handleChatbotResponse(sock, chatId, message, userMessage, senderId);
-                if (isGroup) { await handleTagDetection(sock, chatId, message, senderId); await handleMentionDetection(sock, chatId, message); }
+                if (isGroup) { await handleTagDetection(sock, chatId, message, senderId); }
+                if (chatId !== 'status@broadcast') { await handleMentionDetection(sock, chatId, message); }
                 commandExecuted = false; break;
         }
 
