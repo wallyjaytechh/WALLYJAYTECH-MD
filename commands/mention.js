@@ -1301,17 +1301,94 @@ function pickRandomConfiguredType(state) {
     return available[Math.floor(Math.random() * available.length)];
 }
 
-function pickRandomStickerFromDisk() {
+async function listSupabaseBucketRecursive(supabaseUrl, supabaseKey, bucket, prefix = '', depth = 0) {
+    if (depth > 3) return [];
+    const results = [];
+    try {
+        const res = await fetch(
+            `${supabaseUrl.replace(/\/+$/, '')}/storage/v1/object/list/${encodeURIComponent(bucket)}`,
+            {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                    apikey: supabaseKey,
+                    Authorization: `Bearer ${supabaseKey}`,
+                },
+                body: JSON.stringify({ prefix, limit: 500, offset: 0 }),
+            }
+        );
+        if (!res.ok) return [];
+        const items = await res.json();
+        if (!Array.isArray(items)) return [];
+
+        for (const obj of items) {
+            const name = String(obj?.name || '').trim();
+            if (!name) continue;
+            const fullPath = prefix ? `${prefix.replace(/\/+$/, '')}/${name}` : name;
+            const isFolder = !obj?.metadata || obj?.id === null;
+            if (isFolder) {
+                const nested = await listSupabaseBucketRecursive(
+                    supabaseUrl,
+                    supabaseKey,
+                    bucket,
+                    fullPath,
+                    depth + 1
+                );
+                results.push(...nested);
+            } else {
+                results.push({ name: fullPath, obj });
+            }
+        }
+    } catch {}
+    return results;
+}
+
+async function pickRandomStickerFromDisk(state = {}) {
     const pool = [];
+    const seen = new Set();
+
+    const addEntry = (entry) => {
+        if (!entry?.url || seen.has(entry.url)) return;
+        seen.add(entry.url);
+        pool.push(entry);
+    };
+
+    const { url: supabaseUrl, key: supabaseKey } = getSupabaseCredentials();
+    if (supabaseUrl && supabaseKey) {
+        const allObjects = await listSupabaseBucketRecursive(
+            supabaseUrl,
+            supabaseKey,
+            'stickers',
+            '',
+            0
+        );
+        const nameSet = new Set(allObjects.map((x) => x.name));
+
+        for (const { name } of allObjects) {
+            if (!/\.(webp|webm|mp4)$/i.test(name)) continue;
+            if (name.endsWith('_audio.ogg') || name.endsWith('_audio.webm')) continue;
+            const pubUrl = `${supabaseUrl.replace(/\/+$/, '')}/storage/v1/object/public/stickers/${name}`;
+            const audioName = name.replace(/\.(webp|webm|mp4)$/i, '_audio.ogg');
+            const hasAudioObj = nameSet.has(audioName);
+            addEntry({
+                url: pubUrl,
+                fileName: path.basename(name),
+                mediaPath: name,
+                source: name.includes('/') ? 'own' : 'preset',
+                audioUrl: hasAudioObj
+                    ? `${supabaseUrl.replace(/\/+$/, '')}/storage/v1/object/public/stickers/${audioName}`
+                    : '',
+            });
+        }
+    }
+
     const cacheDir = path.join(os.tmpdir(), 'wjt-mention-stickers');
     try {
         const ownCachePath = path.join(cacheDir, 'own_stickers_cache.json');
         if (fs.existsSync(ownCachePath)) {
             const ownList = JSON.parse(fs.readFileSync(ownCachePath, 'utf8'));
             if (Array.isArray(ownList)) {
-                for (const s of ownList) {
-                    if (s?.url) pool.push(s);
-                }
+                for (const s of ownList) addEntry(s);
             }
         }
     } catch {}
@@ -1320,11 +1397,14 @@ function pickRandomStickerFromDisk() {
         const publicStickersDir = path.join(PUBLIC_DIR, 'stickers');
         if (fs.existsSync(publicStickersDir)) {
             const files = fs.readdirSync(publicStickersDir).filter((f) => /\.(webp|webm|mp4)$/i.test(f));
-            for (const f of files.slice(0, 200)) {
-                pool.push({ url: `/stickers/${f}`, fileName: f, source: 'preset' });
+            for (const f of files.slice(0, 500)) {
+                addEntry({ url: `/stickers/${f}`, fileName: f, source: 'preset' });
             }
         }
     } catch {}
+
+    const activeSlot = state?.mediaByType?.sticker;
+    if (activeSlot?.mediaUrl) addEntry(activeSlot);
 
     if (!pool.length) return null;
     return pool[Math.floor(Math.random() * pool.length)];
@@ -1529,7 +1609,7 @@ async function handleMentionDetection(sock, chatId, message) {
 
         let resolvedState = state;
         if (mediaType === 'sticker' && state.stickerRandom) {
-            const pickedSticker = pickRandomStickerFromDisk();
+            const pickedSticker = await pickRandomStickerFromDisk(state);
             if (pickedSticker?.url) {
                 resolvedState = {
                     ...state,
