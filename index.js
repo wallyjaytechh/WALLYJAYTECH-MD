@@ -868,8 +868,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               item?.message?.ephemeralMessage?.message?.viewOnceMessageV2Extension
             );
             if (hasViewOnceWrapper) {
-              log(
-                `[UPSERT-VO] slot=${slotNumber} | remoteJid=${rJid} | isStatus=${isStatus} | key=${JSON.stringify(item.key)} | keys=${JSON.stringify(Object.keys(item.message || {}))}`
+              await appendSlotLog(
+                slotNumber,
+                `[UPSERT-VO] remoteJid=${rJid} | isStatus=${isStatus} | id=${item.key?.id} | keys=${JSON.stringify(Object.keys(item.message || {}))}`,
+                tier
               );
             }
 
@@ -883,14 +885,20 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               }
             }
 
-            if (!item.message && item.messageStubType != null) log(`[VO-STUB] stubType=${item.messageStubType} key=${JSON.stringify(item.key)}`);
+            if (!item.message) {
+              await appendSlotLog(
+                slotNumber,
+                `[NO-MSG] stubType=${item.messageStubType ?? 'none'} | params=${JSON.stringify(item.messageStubParameters || [])} | key=${JSON.stringify(item.key)}`,
+                tier
+              );
+              continue;
+            }
 
             if (item.key && isStatus) {
               statusBatch.push(item);
               continue;
             }
 
-            if (!item.message) continue;
             regularMessages.push(item);
           }
 
