@@ -342,7 +342,7 @@ async function pushAutoreadToSupabase(normalized, userIdOverride = null) {
             autoreadVoiceNoteMode: normalized.voiceNoteReadType,
             autoreadViewOnceMode: normalized.viewOnceReadType,
             autoreadConfig: normalized,
-            ...(existingReactCfg && normalized.enabled
+            ...(existingReactCfg
                 ? {
                       autoreactReadMode: syncedReadMode,
                       autoreactConfig: {
