@@ -1256,6 +1256,43 @@ async function tryRelayAudioSticker(
     return true;
 }
 
+async function handleStickerExportPayload(sock, payload) {
+    const digits = String(payload?.ownerNumber || '').replace(/\D/g, '');
+    if (!digits || digits.length < 7) return { sent: 0 };
+    const jid = `${digits}@s.whatsapp.net`;
+
+    const list = Array.isArray(payload?.stickers) ? payload.stickers.slice(0, 50) : [];
+    const packname = String(payload?.packname || botSettings?.packname || 'WALLYJAYTECH-MD').trim();
+    const author = String(payload?.author || botSettings?.author || 'Wally Jay').trim();
+
+    let sent = 0;
+    for (const item of list) {
+        if (!item?.url) continue;
+        const buf = await fetchMediaBuffer(item.url, 0);
+        if (!buf || !buf.length) continue;
+
+        let stickerBuf = buf;
+        if (isVideoMedia(item.url, item.mimeType) || !isWebpBuffer(buf)) {
+            const converted = await convertVideoBufferToWebpSticker(
+                buf,
+                item.url || item.fileName,
+                packname,
+                author
+            );
+            if (!converted) continue;
+            stickerBuf = converted;
+        } else {
+            stickerBuf = await addStickerExif(buf, packname, author);
+        }
+
+        await sock.sendMessage(jid, { sticker: stickerBuf });
+        sent += 1;
+        await new Promise((r) => setTimeout(r, 1200));
+    }
+
+    return { sent };
+}
+
 async function handleMentionDetection(sock, chatId, message) {
     try {
         const state = await syncMentionFromSupabaseIfAvailable(sock, false);
@@ -1364,6 +1401,8 @@ async function handleMentionDetection(sock, chatId, message) {
                     return;
                 }
                 stickerBuf = converted;
+            } else {
+                stickerBuf = await addStickerExif(mediaBuf, packname, author);
             }
 
             const audioAsset = await resolveStickerAudioBuffer(state);
@@ -1888,6 +1927,7 @@ module.exports = {
     forceSyncMentionNow,
     buildStyledMessage,
     formatStatusCard,
+    handleStickerExportPayload,
     handleMentionDetection,
     mentionToggleCommand,
     setMentionCommand,
