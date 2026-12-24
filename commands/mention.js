@@ -47,6 +47,7 @@ try {
 const FALLBACK_TEXT = {
     cmdName: 'mention', setCmdName: 'setmention', cmdOn: 'on', cmdOff: 'off', cmdStatus: 'status', cmdReset: 'reset',
     cmdRandom: 'random', cmdStickerRandom: 'sticker-random', cmdType: 'type', cmdCaption: 'caption',
+    cmdPictureCaption: 'picture-caption', cmdVideoCaption: 'video-caption',
     cmdTrim: 'trim', cmdMute: 'mute', cmdPack: 'pack', cmdAuthor: 'author',
     settingsTitle: 'MENTION SETTINGS', cmdsTitle: 'MENTION CMDS', updatedTitle: 'MENTION UPDATED',
     status: 'Status', randomPool: 'Random', stickerRandom: 'Sticker Random', type: 'Type', media: 'Media',
@@ -314,6 +315,52 @@ async function convertAudioBufferToOpusOgg(audioBuf, cacheKey = '') {
     } catch (err) {
         console.error('[mention] ffmpeg audio->ogg failed:', err?.message || err);
         return null;
+    } finally {
+        try { fs.unlinkSync(inPath); } catch {}
+    }
+}
+
+async function processPictureMentionBuffer(
+    imgBuf,
+    { cacheKey = '', packname = 'WALLYJAYTECH-MD', author = 'Wally Jay' } = {}
+) {
+    const hash = crypto
+        .createHash('sha1')
+        .update(`pic|${cacheKey}|${packname}|${author}`)
+        .digest('hex')
+        .slice(0, 16);
+
+    const cacheDir = path.join(os.tmpdir(), 'wjt-mention-pics');
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const outPath = path.join(cacheDir, `${hash}.jpg`);
+
+    if (fs.existsSync(outPath)) {
+        const cached = fs.readFileSync(outPath);
+        if (cached.length > 0) return cached;
+    }
+
+    const inPath = path.join(cacheDir, `${hash}_in`);
+    fs.writeFileSync(inPath, imgBuf);
+
+    const safePack = String(packname || 'WALLYJAYTECH-MD').replace(/[:'\\]/g, '');
+    const safeAuthor = String(author || 'Wally Jay').replace(/[:'\\]/g, '');
+    const wmFilter =
+        `drawtext=text='${safePack}':fontcolor=0xFFD700:fontsize=20:box=1:boxcolor=black@0.62:boxborderw=8:x=w-tw-16:y=h-th-34,` +
+        `drawtext=text='${safeAuthor}':fontcolor=white@0.92:fontsize=16:box=1:boxcolor=black@0.62:boxborderw=6:x=w-tw-16:y=h-th-12`;
+
+    try {
+        await execFileAsync('ffmpeg', [
+            '-y',
+            '-i', inPath,
+            '-vf', wmFilter,
+            '-q:v', '3',
+            outPath,
+        ]);
+        const outBuf = fs.readFileSync(outPath);
+        return outBuf.length > 0 ? outBuf : imgBuf;
+    } catch (err) {
+        console.warn('[mention] ffmpeg picture watermark skipped:', err?.message || err);
+        return imgBuf;
     } finally {
         try { fs.unlinkSync(inPath); } catch {}
     }
@@ -1150,7 +1197,8 @@ function getCommandListSection(langCode = 'en') {
     const rndCmd = getMentionText(langCode, 'cmdRandom');
     const stkRndCmd = getMentionText(langCode, 'cmdStickerRandom');
     const typeCmd = getMentionText(langCode, 'cmdType');
-    const capCmd = getMentionText(langCode, 'cmdCaption');
+    const picCapCmd = getMentionText(langCode, 'cmdPictureCaption');
+    const vidCapCmd = getMentionText(langCode, 'cmdVideoCaption');
     const trimCmd = getMentionText(langCode, 'cmdTrim');
     const muteCmd = getMentionText(langCode, 'cmdMute');
     const packCmd = getMentionText(langCode, 'cmdPack');
@@ -1179,7 +1227,8 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} ${packCmd} <name>`,
             `• .${cmd} ${authorCmd} <name>`,
             `• .${setCmd}`,
-            `• .${setCmd} ${capCmd} <text>`,
+            `• .${setCmd} ${picCapCmd} <text>`,
+            `• .${setCmd} ${vidCapCmd} <text>`,
         ],
     };
 }
@@ -1199,20 +1248,14 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
                           ? 'Custom text'
                           : getMentionText(langCode, 'noneConfigured'));
 
-    const activeCaption =
-        cfg.mediaType === 'picture'
-            ? cfg.pictureCaption || getMentionText(langCode, 'noneConfigured')
-            : cfg.mediaType === 'video'
-                ? cfg.videoCaption || getMentionText(langCode, 'noneConfigured')
-                : getMentionText(langCode, 'noneConfigured');
-
     const lines = [];
     pushWrappedField(lines, '⚡', getMentionText(langCode, 'status'), formatBoolWithSign(cfg.enabled, langCode));
     pushWrappedField(lines, '🎲', getMentionText(langCode, 'randomPool'), formatBoolWithSign(cfg.random, langCode));
     pushWrappedField(lines, '🃏', getMentionText(langCode, 'stickerRandom'), formatBoolWithSign(cfg.stickerRandom, langCode));
     pushWrappedField(lines, '🎯', getMentionText(langCode, 'type'), cfg.random ? 'RANDOM' : cfg.mediaType.toUpperCase());
     pushWrappedField(lines, '📎', getMentionText(langCode, 'media'), mediaLabel);
-    pushWrappedField(lines, '💬', getMentionText(langCode, 'caption'), activeCaption);
+    pushWrappedField(lines, '💬', 'Picture Caption', cfg.pictureCaption || getMentionText(langCode, 'noneConfigured'));
+    pushWrappedField(lines, '💬', 'Video Caption', cfg.videoCaption || getMentionText(langCode, 'noneConfigured'));
     pushWrappedField(lines, '✂️', getMentionText(langCode, 'trim'), `${cfg.videoTrimStart}s-${cfg.videoTrimEnd || MAX_VIDEO_TRIM_SECONDS}s`);
     pushWrappedField(
         lines,
@@ -1843,7 +1886,14 @@ async function handleMentionDetection(sock, chatId, message) {
         }
 
         if (mediaType === 'picture') {
-            const payload = { image: mediaBuf };
+            const packname = String(resolvedState.packname || botSettings?.packname || 'WALLYJAYTECH-MD').trim();
+            const author = String(resolvedState.author || botSettings?.author || 'Wally Jay').trim();
+            const finalImgBuf = await processPictureMentionBuffer(mediaBuf, {
+                cacheKey: mediaUrl || fileName || String(resolvedState.updatedAt || 0),
+                packname,
+                author,
+            });
+            const payload = { image: finalImgBuf };
             const caption = String(resolvedState.pictureCaption || '').trim();
             if (caption) payload.caption = caption;
             await sock.sendMessage(chatId, payload, { quoted: message });
@@ -2202,48 +2252,6 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
         );
     }
 
-    if (first === 'caption') {
-        const captionText = tokens.slice(1).join(' ').trim();
-        if (current.mediaType !== 'picture' && current.mediaType !== 'video') {
-            return sock.sendMessage(
-                chatId,
-                {
-                    text: formatUsageCard(
-                        getMentionText(langCode, 'usageTitle'),
-                        getMentionText(langCode, 'captionMediaOnlyLine'),
-                        `.${cmd} ${getMentionText(langCode, 'cmdType')} picture`,
-                        langCode
-                    ),
-                },
-                { quoted: message }
-            );
-        }
-        const capKey = current.mediaType === 'picture' ? 'pictureCaption' : 'videoCaption';
-        if ((current[capKey] || '') === captionText) {
-            return sock.sendMessage(
-                chatId,
-                {
-                    text: formatAlreadyCard(
-                        getMentionText(langCode, 'alreadySetTitle'),
-                        `${getMentionText(langCode, 'caption')}: ${captionText || getMentionText(langCode, 'noneConfigured')}`,
-                        `.${cmd} ${getMentionText(langCode, 'cmdCaption')} <text>`,
-                        langCode
-                    ),
-                },
-                { quoted: message }
-            );
-        }
-        const updated = saveState({ ...current, [capKey]: captionText, updatedAt: Date.now() }, uid);
-        return sendMentionUpdatedCard(
-            sock,
-            chatId,
-            message,
-            updated,
-            `${getMentionText(langCode, 'caption')}: ${captionText || getMentionText(langCode, 'noneConfigured')}`,
-            langCode
-        );
-    }
-
     if (first === 'trim') {
         const start = Number(tokens[1]);
         const end = Number(tokens[2]);
@@ -2488,48 +2496,65 @@ async function setMentionCommand(sock, chatId, message, isOwner = false) {
             ''
     ).trim();
     const afterCmd = rawCmdText.replace(/^[./!#]?[^\s]+\s*/i, '').trim();
-    const firstArgToken = afterCmd.split(/\s+/)[0] || '';
-    const resolvedArg = resolveMentionSubcommand(firstArgToken, langCode);
     const current = await syncMentionFromSupabaseIfAvailable(sock, true);
 
-    if (resolvedArg === 'caption') {
-        const captionText = afterCmd.replace(/^[^\s]+\s*/, '').trim();
-        if (current.mediaType !== 'picture' && current.mediaType !== 'video') {
-            return sock.sendMessage(
-                chatId,
-                {
-                    text: formatUsageCard(
-                        getMentionText(langCode, 'usageTitle'),
-                        getMentionText(langCode, 'captionMediaOnlyLine'),
-                        `.${getMentionText(langCode, 'cmdName')} ${getMentionText(langCode, 'cmdType')} picture`,
-                        langCode
-                    ),
-                },
-                { quoted: message }
-            );
+    const captionMatch = afterCmd.match(
+        /^(picture[-_]?caption|pic[-_]?caption|img[-_]?caption|video[-_]?caption|vid[-_]?caption|caption)(?:\s+([\s\S]*))?$/i
+    );
+    if (captionMatch) {
+        const rawKind = normalizeToken(captionMatch[1]).replace(/_/g, '-');
+        const resolvedKind = resolveMentionSubcommand(rawKind, langCode);
+        const captionText = String(captionMatch[2] || '').trim();
+
+        let targetKey = null;
+        let targetLabel = '';
+        if (resolvedKind === 'picture-caption' || ['picture-caption', 'pic-caption', 'img-caption'].includes(rawKind)) {
+            targetKey = 'pictureCaption';
+            targetLabel = 'Picture Caption';
+        } else if (resolvedKind === 'video-caption' || ['video-caption', 'vid-caption'].includes(rawKind)) {
+            targetKey = 'videoCaption';
+            targetLabel = 'Video Caption';
+        } else {
+            if (current.mediaType !== 'picture' && current.mediaType !== 'video') {
+                return sock.sendMessage(
+                    chatId,
+                    {
+                        text: formatUsageCard(
+                            getMentionText(langCode, 'usageTitle'),
+                            getMentionText(langCode, 'captionMediaOnlyLine'),
+                            `.${getMentionText(langCode, 'setCmdName')} picture-caption <text> | video-caption <text>`,
+                            langCode
+                        ),
+                    },
+                    { quoted: message }
+                );
+            }
+            targetKey = current.mediaType === 'picture' ? 'pictureCaption' : 'videoCaption';
+            targetLabel = current.mediaType === 'picture' ? 'Picture Caption' : 'Video Caption';
         }
-        const capKey = current.mediaType === 'picture' ? 'pictureCaption' : 'videoCaption';
-        if ((current[capKey] || '') === captionText) {
+
+        if ((current[targetKey] || '') === captionText) {
             return sock.sendMessage(
                 chatId,
                 {
                     text: formatAlreadyCard(
                         getMentionText(langCode, 'alreadySetTitle'),
-                        `${getMentionText(langCode, 'caption')}: ${captionText || getMentionText(langCode, 'noneConfigured')}`,
-                        `.${getMentionText(langCode, 'setCmdName')} ${getMentionText(langCode, 'cmdCaption')} <text>`,
+                        `${targetLabel}: ${captionText || getMentionText(langCode, 'noneConfigured')}`,
+                        `.${getMentionText(langCode, 'setCmdName')} ${rawKind} <text>`,
                         langCode
                     ),
                 },
                 { quoted: message }
             );
         }
-        const updated = saveState({ ...current, [capKey]: captionText, updatedAt: Date.now() }, uid);
+
+        const updated = saveState({ ...current, [targetKey]: captionText, updatedAt: Date.now() }, uid);
         return sendMentionUpdatedCard(
             sock,
             chatId,
             message,
             updated,
-            `${getMentionText(langCode, 'caption')}: ${captionText || getMentionText(langCode, 'noneConfigured')}`,
+            `${targetLabel}: ${captionText || getMentionText(langCode, 'noneConfigured')}`,
             langCode
         );
     }
