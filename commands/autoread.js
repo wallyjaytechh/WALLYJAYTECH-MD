@@ -754,16 +754,42 @@ function matchesFilter(senderNumber, cfg) {
     return !numberMatchesList(senderNumber, cfg.excludeNumbers);
 }
 
+function unwrapAutoreadMessage(rawMessage) {
+    let m = rawMessage;
+    for (let i = 0; i < 6 && m && typeof m === 'object'; i++) {
+        if (m.ephemeralMessage?.message) m = m.ephemeralMessage.message;
+        else if (m.viewOnceMessage?.message) m = m.viewOnceMessage.message;
+        else if (m.viewOnceMessageV2?.message) m = m.viewOnceMessageV2.message;
+        else if (m.viewOnceMessageV2Extension?.message) m = m.viewOnceMessageV2Extension.message;
+        else if (m.documentWithCaptionMessage?.message) m = m.documentWithCaptionMessage.message;
+        else break;
+    }
+    return m || {};
+}
+
+function isViewOnceMessage(msg) {
+    const raw = msg?.message;
+    if (!raw || typeof raw !== 'object') return false;
+    const outer = raw.ephemeralMessage?.message || raw;
+    if (
+        outer.viewOnceMessage ||
+        outer.viewOnceMessageV2 ||
+        outer.viewOnceMessageV2Extension
+    ) {
+        return true;
+    }
+    const unwrapped = unwrapAutoreadMessage(raw);
+    return Boolean(
+        unwrapped?.imageMessage?.viewOnce ||
+        unwrapped?.videoMessage?.viewOnce ||
+        unwrapped?.audioMessage?.viewOnce
+    );
+}
+
 function isVoiceNoteMessage(msg) {
-    const m = msg?.message;
-    if (!m) return false;
-    const audio =
-        m.audioMessage ||
-        m.ephemeralMessage?.message?.audioMessage ||
-        m.viewOnceMessage?.message?.audioMessage ||
-        m.viewOnceMessageV2?.message?.audioMessage ||
-        null;
-    return Boolean(audio && audio.ptt);
+    if (isViewOnceMessage(msg)) return false;
+    const unwrapped = unwrapAutoreadMessage(msg?.message);
+    return Boolean(unwrapped?.audioMessage && unwrapped.audioMessage.ptt);
 }
 
 function markStoreVoiceNotePlayed(remoteJid, msgId) {
@@ -828,6 +854,34 @@ async function sendPlayedReceiptIfVoiceNote(sock, msg, remoteJid, cfg) {
     } catch (e) {}
 }
 
+async function sendReadReceiptForMessage(sock, msg, remoteJid, cleanKey) {
+    const participant = msg.key?.participant || undefined;
+    const msgId = msg.key?.id;
+    const isViewOnce = isViewOnceMessage(msg);
+
+    let sent = false;
+    if (typeof sock.readMessages === 'function') {
+        try {
+            await sock.readMessages([isViewOnce ? cleanKey : msg.key]);
+            sent = true;
+        } catch (_) {}
+    }
+
+    if (typeof sock.sendReceipt === 'function') {
+        try {
+            await sock.sendReceipt(remoteJid, participant, [msgId], 'read');
+            sent = true;
+        } catch (_) {}
+    }
+
+    if (!sent && typeof sock.readMessages === 'function') {
+        await sock.readMessages([msg.key]);
+        sent = true;
+    }
+
+    return sent;
+}
+
 async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
     try {
         if (!sock || !msg?.key || msg.key.fromMe) return false;
@@ -886,18 +940,8 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
                 await sock.sendReceipt(remoteJid, undefined, [msg.key.id], 'read');
             }
         } else {
-            if (typeof sock.sendReceipt === 'function') {
-                await sock.sendReceipt(
-                    remoteJid,
-                    msg.key.participant || undefined,
-                    [msg.key.id],
-                    'read'
-                );
-            } else if (typeof sock.readMessages === 'function') {
-                await sock.readMessages([msg.key]);
-            } else {
-                return false;
-            }
+            const readSent = await sendReadReceiptForMessage(sock, msg, remoteJid, cleanKey);
+            if (!readSent) return false;
         }
 
         await sendPlayedReceiptIfVoiceNote(sock, msg, remoteJid, cfg);
