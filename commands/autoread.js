@@ -104,6 +104,7 @@ const DEFAULT_CONFIG = {
     style: 'viewed',
     markViewed: true,
     voiceNoteReadType: 'played',
+    viewOnceReadType: 'opened',
     allChats: true,
     groups: true,
     dms: true,
@@ -170,6 +171,25 @@ function normalizeVoiceNoteReadType(raw = {}) {
     return 'played';
 }
 
+function normalizeViewOnceReadType(raw = {}) {
+    const candidate =
+        raw.viewOnceReadType ??
+        raw.viewOnceMode ??
+        raw.autoreadViewOnceMode ??
+        '';
+    const normalized = String(candidate || '').toLowerCase().trim();
+    if (
+        normalized === 'unopened' ||
+        normalized === 'not_opened' ||
+        normalized === 'notopened' ||
+        normalized === 'unread_view_once' ||
+        raw.markViewOnceOpened === false
+    ) {
+        return 'unopened';
+    }
+    return 'opened';
+}
+
 function normalizeAutoreadConfig(raw = {}) {
     const filterType =
         raw.filterType === 'exclude'
@@ -200,6 +220,7 @@ function normalizeAutoreadConfig(raw = {}) {
             : 'viewed';
 
     const voiceNoteReadType = normalizeVoiceNoteReadType(raw);
+    const viewOnceReadType = normalizeViewOnceReadType(raw);
 
     let allChats = typeof raw.allChats === 'boolean' ? raw.allChats : true;
     let groups = typeof raw.groups === 'boolean' ? raw.groups : true;
@@ -233,6 +254,7 @@ function normalizeAutoreadConfig(raw = {}) {
         style,
         markViewed: style === 'viewed',
         voiceNoteReadType,
+        viewOnceReadType,
         allChats,
         groups,
         dms,
@@ -318,6 +340,7 @@ async function pushAutoreadToSupabase(normalized, userIdOverride = null) {
             autoread: normalized.enabled,
             autoreadStyle: normalized.style,
             autoreadVoiceNoteMode: normalized.voiceNoteReadType,
+            autoreadViewOnceMode: normalized.viewOnceReadType,
             autoreadConfig: normalized,
             ...(existingReactCfg && normalized.enabled
                 ? {
@@ -431,6 +454,12 @@ async function syncAutoreadFromSupabaseIfAvailable(sock = null, force = false) {
                 remoteAr.voiceNoteMode ??
                 localCfg.voiceNoteReadType ??
                 'played',
+            viewOnceReadType:
+                remoteControls.autoreadViewOnceMode ??
+                remoteAr.viewOnceReadType ??
+                remoteAr.viewOnceMode ??
+                localCfg.viewOnceReadType ??
+                'opened',
         });
 
         if (JSON.stringify(localCfg) !== JSON.stringify(normalizedRemote)) {
@@ -590,6 +619,8 @@ function getCommandListSection(langCode = 'en') {
             `• .${cmd} ${viewedCmd}`,
             `• .${cmd} ${voiceCmd} ${playedCmd}`,
             `• .${cmd} ${voiceCmd} ${unplayedCmd}`,
+            `• .${cmd} viewonce opened`,
+            `• .${cmd} viewonce unopened`,
             `• .${cmd} ${allCmd}`,
             `• .${cmd} ${groupsCmd}`,
             `• .${cmd} ${dmsCmd}`,
@@ -621,6 +652,8 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
         cfg.voiceNoteReadType === 'unplayed'
             ? getAutoreadText(langCode, 'unplayed')
             : getAutoreadText(langCode, 'played');
+    const viewOnceLabel =
+        cfg.viewOnceReadType === 'unopened' ? 'Unopened' : 'Opened';
     const filterLabel =
         cfg.filterType === 'exclude'
             ? getAutoreadText(langCode, 'exclude')
@@ -637,6 +670,7 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en', clea
         `⚡ ${getAutoreadText(langCode, 'status')}: ${formatBoolWithSign(cfg.enabled, langCode)}`,
         `👁️ ${getAutoreadText(langCode, 'style')}: ${styleLabel}`,
         `🎙️ ${voiceNoteHeading}: ${voiceNoteLabel}`,
+        `🔒 View Once: ${viewOnceLabel}`,
         `🌐 ${getAutoreadText(langCode, 'allChats')}: ${formatBoolWithSign(cfg.allChats, langCode)}`,
         `👥 ${getAutoreadText(langCode, 'groups')}: ${formatBoolWithSign(cfg.groups, langCode)}`,
         `💬 ${getAutoreadText(langCode, 'dms')}: ${formatBoolWithSign(cfg.dms, langCode)}`,
@@ -854,28 +888,49 @@ async function sendPlayedReceiptIfVoiceNote(sock, msg, remoteJid, cfg) {
     } catch (e) {}
 }
 
-async function sendReadReceiptForMessage(sock, msg, remoteJid, cleanKey) {
+async function sendReadReceiptForMessage(sock, msg, remoteJid, cleanKey, cfg) {
     const participant = msg.key?.participant || undefined;
     const msgId = msg.key?.id;
     const isViewOnce = isViewOnceMessage(msg);
 
+    if (isViewOnce) {
+        process.stderr.write(
+            `[AUTOREAD-VO] key=${JSON.stringify(msg.key)} | msgKeys=${JSON.stringify(Object.keys(msg.message || {}))} | voMode=${cfg.viewOnceReadType || 'opened'}\n`
+        );
+    }
+
     let sent = false;
     if (typeof sock.readMessages === 'function') {
         try {
-            await sock.readMessages([isViewOnce ? cleanKey : msg.key]);
+            await sock.readMessages([msg.key]);
             sent = true;
-        } catch (_) {}
+            if (isViewOnce) process.stderr.write(`[AUTOREAD-VO] readMessages OK\n`);
+        } catch (err) {
+            if (isViewOnce) process.stderr.write(`[AUTOREAD-VO] readMessages ERR: ${err?.message || err}\n`);
+        }
     }
 
     if (typeof sock.sendReceipt === 'function') {
         try {
             await sock.sendReceipt(remoteJid, participant, [msgId], 'read');
             sent = true;
-        } catch (_) {}
+            if (isViewOnce) process.stderr.write(`[AUTOREAD-VO] sendReceipt(read) OK\n`);
+        } catch (err) {
+            if (isViewOnce) process.stderr.write(`[AUTOREAD-VO] sendReceipt(read) ERR: ${err?.message || err}\n`);
+        }
+
+        if (isViewOnce && (cfg.viewOnceReadType || 'opened') === 'opened') {
+            try {
+                await sock.sendReceipt(remoteJid, participant, [msgId], 'played');
+                process.stderr.write(`[AUTOREAD-VO] sendReceipt(played) OK\n`);
+            } catch (err) {
+                process.stderr.write(`[AUTOREAD-VO] sendReceipt(played) ERR: ${err?.message || err}\n`);
+            }
+        }
     }
 
     if (!sent && typeof sock.readMessages === 'function') {
-        await sock.readMessages([msg.key]);
+        await sock.readMessages([cleanKey]);
         sent = true;
     }
 
@@ -895,13 +950,30 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
 
         if (!cfg.enabled) return false;
 
+        const isViewOnce = isViewOnceMessage(msg);
         const isChannel = remoteJid.endsWith('@newsletter');
 
         if (!isChannel) {
-            if (!matchesChatTarget(remoteJid, cfg)) return false;
+            if (!matchesChatTarget(remoteJid, cfg)) {
+                if (isViewOnce) {
+                    process.stderr.write(`[AUTOREAD-VO] skipped by chat filter | remoteJid=${remoteJid} | mode=${cfg.mode}\n`);
+                }
+                return false;
+            }
 
             const senderNumber = await extractSenderNumber(sock, msg, remoteJid);
-            if (!matchesFilter(senderNumber, cfg)) return false;
+            if (!matchesFilter(senderNumber, cfg)) {
+                if (isViewOnce) {
+                    process.stderr.write(`[AUTOREAD-VO] skipped by number filter | sender=${senderNumber}\n`);
+                }
+                return false;
+            }
+        }
+
+        if (isViewOnce) {
+            process.stderr.write(
+                `[AUTOREAD-VO] entered | remoteJid=${remoteJid} | style=${cfg.style} | voMode=${cfg.viewOnceReadType}\n`
+            );
         }
 
         const ts = Number(
@@ -940,7 +1012,7 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
                 await sock.sendReceipt(remoteJid, undefined, [msg.key.id], 'read');
             }
         } else {
-            const readSent = await sendReadReceiptForMessage(sock, msg, remoteJid, cleanKey);
+            const readSent = await sendReadReceiptForMessage(sock, msg, remoteJid, cleanKey, cfg);
             if (!readSent) return false;
         }
 
@@ -967,6 +1039,7 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
 
         return true;
     } catch (e) {
+        process.stderr.write(`[AUTOREAD-VO] outer error: ${e?.message || e}\n`);
         return false;
     }
 }
@@ -1178,6 +1251,39 @@ async function autoreadCommand(sock, chatId, message, args = [], userArgs = []) 
             {
                 ...current,
                 voiceNoteReadType: nextType,
+            },
+            uid
+        );
+        await sock.sendMessage(
+            chatId,
+            { text: formatStatusCard(updated, false, langCode) },
+            { quoted: message }
+        );
+        return;
+    }
+
+    if (first === 'viewonce' || first === 'vo') {
+        const nextType = second === 'unopened' ? 'unopened' : 'opened';
+        const displayValue = nextType === 'unopened' ? 'Unopened' : 'Opened';
+        if (current.viewOnceReadType === nextType) {
+            await sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getAutoreadText(langCode, 'alreadySetTitle'),
+                        `*${displayValue}*`,
+                        `.${cmd} ${statusCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+            return;
+        }
+        const updated = saveAutoreadConfig(
+            {
+                ...current,
+                viewOnceReadType: nextType,
             },
             uid
         );
