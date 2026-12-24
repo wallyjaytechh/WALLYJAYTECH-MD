@@ -1668,7 +1668,7 @@ const app = express();
 const PORT = process.env.SERVER_PORT || process.env.PORT || 3000;
 
 app.get('/', (req, res) => {
-  res.json({ 
+  res.json({
     status: 'Bot is running!',
     bot: 'WALLYJAYTECH-MD',
     author: 'wallyjaytech',
@@ -1680,7 +1680,7 @@ app.get('/', (req, res) => {
 
 // Health check endpoint for both Render and UptimeRobot
 app.get('/health', (req, res) => {
-  res.json({ 
+  res.json({
     status: 'healthy',
     bot: 'WALLYJAYTECH-MD',
     timestamp: new Date().toISOString(),
@@ -1689,14 +1689,10 @@ app.get('/health', (req, res) => {
   });
 });
 
-app.use(express.json({ limit: '35mb' }));
-const { handleConvertVideoSticker } = require('./routes/videoStickerConverter');
-app.post('/convert-video-sticker', handleConvertVideoSticker);
-
 // Universal listener - works on both platforms
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`🟢 Keep-alive server running on port ${PORT}`);
-  
+
   // Show appropriate URL based on platform
   if (process.env.RENDER) {
     console.log(`🌐 Render URL: https://your-app-name.onrender.com`);
