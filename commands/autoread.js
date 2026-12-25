@@ -512,14 +512,9 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
             }
         } else if (styleId === 2) {
             if (rtl) {
-                fullMessage +=
-                    `${RLI}◈──────────────────────◈${PDI}\n` +
-                    `${RLI}*${section.title}*${PDI}\n` +
-                    `${RLI}◈──────────────────────◈${PDI}\n\n`;
-                for (const line of safeLines) {
-                    fullMessage += `${RLI}▤ ${line}${PDI}\n`;
-                }
-                fullMessage += `${RLI}◈──────────────────────◈${PDI}\n\n`;
+                fullMessage += `◈──────────────────────◈\n*${section.title}*\n◈──────────────────────◈\n\n`;
+                for (const line of safeLines) fullMessage += `▤ ${line}\n`;
+                fullMessage += `◈──────────────────────◈\n\n`;
             } else {
                 fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
                 for (const line of safeLines) fullMessage += `▤ ${line}\n`;
@@ -527,14 +522,9 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
             }
         } else if (styleId === 3) {
             if (rtl) {
-                fullMessage +=
-                    `${RLI}╗══════════════════╔${PDI}\n` +
-                    `${RLI}║ *${section.title}*${PDI}\n` +
-                    `${RLI}║ ══════════════════${PDI}\n`;
-                for (const line of safeLines) {
-                    fullMessage += `${RLI}║ ${line}${PDI}\n`;
-                }
-                fullMessage += `${RLI}╝══════════════════╚${PDI}\n\n`;
+                fullMessage += `╗══════════════════╔\n║ *${section.title}*\n║ ══════════════════\n`;
+                for (const line of safeLines) fullMessage += `║ ${line}\n`;
+                fullMessage += `╝══════════════════╚\n\n`;
             } else {
                 fullMessage += `╔══════════════════╗\n║ *${section.title}*\n║ ══════════════════\n`;
                 for (const line of safeLines) fullMessage += `║ ${line}\n`;
@@ -572,7 +562,7 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
             }
         } else if (styleId === 7) {
             if (rtl) {
-                fullMessage += `❥❥❥══════════════════╗\n✧  *${section.title}*\n❥❥❥══════════════════╝\n`;
+                fullMessage += `${RLI}╗══════════════════❥❥❥${PDI}\n✧  *${section.title}*\n${RLI}╝══════════════════❥❥❥${PDI}\n`;
                 for (const line of safeLines) fullMessage += `✧  ${line}\n`;
                 fullMessage += `\n`;
             } else {
@@ -593,11 +583,11 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
             : `╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
     } else if (styleId === 2 || !styleId) {
         fullMessage += rtl
-            ? `${RLI}◈──────────────────────◈${PDI}\n${RLI}*WALLYJAYTECH-MD*${PDI}\n${RLI}◈──────────────────────◈${PDI}`
+            ? `◈──────────────────────◈\n*WALLYJAYTECH-MD*\n◈──────────────────────◈`
             : `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
     } else if (styleId === 3) {
         fullMessage += rtl
-            ? `${RLI}╗══════════════════╔${PDI}\n${RLI}║ *WALLYJAYTECH-MD*${PDI}\n${RLI}╝══════════════════╚${PDI}`
+            ? `╗══════════════════╔\n║ *WALLYJAYTECH-MD*\n╝══════════════════╚`
             : `╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
     } else if (styleId === 4) {
         fullMessage += rtl
@@ -613,7 +603,7 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
             : `╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n╰──────────────✌︎㋡`;
     } else if (styleId === 7) {
         fullMessage += rtl
-            ? `❥❥❥══════════════════╗\n✧  *WALLYJAYTECH-MD*\n❥❥❥══════════════════╝`
+            ? `${RLI}╗══════════════════❥❥❥${PDI}\n✧  *WALLYJAYTECH-MD*\n${RLI}╝══════════════════❥❥❥${PDI}`
             : `╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`;
     } else fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
 
