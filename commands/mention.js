@@ -49,11 +49,13 @@ const FALLBACK_TEXT = {
     cmdRandom: 'random', cmdStickerRandom: 'sticker-random', cmdType: 'type', cmdCaption: 'caption',
     cmdPictureCaption: 'picture-caption', cmdVideoCaption: 'video-caption',
     cmdTrim: 'trim', cmdMute: 'mute', cmdPack: 'pack', cmdAuthor: 'author',
+    cmdDm: 'dm', cmdGroup: 'group', cmdAll: 'all',
     nameHint: '<name>', textHint: '<text>',
     typeText: 'text', typePicture: 'picture', typeSticker: 'sticker', typeAudio: 'audio', typeVoiceNote: 'voice_note', typeVideo: 'video',
     randomPoolValue: 'RANDOM POOL', randomStickerValue: 'RANDOM STICKERS', customTextValue: 'Custom text',
     settingsTitle: 'MENTION SETTINGS', cmdsTitle: 'MENTION CMDS', updatedTitle: 'MENTION UPDATED',
-    status: 'Status', randomPool: 'Random', stickerRandom: 'Sticker Random', type: 'Type', media: 'Media',
+    status: 'Status', dmMention: 'DM Mention', groupDirectMention: 'Group Direct', groupAllMention: 'Group All',
+    randomPool: 'Random', stickerRandom: 'Sticker Random', type: 'Type', media: 'Media',
     caption: 'Caption', pictureCaption: 'Picture Caption', videoCaption: 'Video Caption',
     trim: 'Trim', audio: 'Audio', muted: 'Muted', noneConfigured: 'None',
     on: 'On', off: 'Off', onSign: '✓', offSign: '✕',
@@ -107,6 +109,9 @@ const VALID_MEDIA_TYPES = new Set([
 
 const DEFAULT_CONFIG = {
     enabled: false,
+    dmEnabled: true,
+    groupDirectEnabled: true,
+    groupAllEnabled: true,
     random: false,
     stickerRandom: false,
     fromWhatsApp: false,
@@ -627,6 +632,9 @@ function normalizeMentionConfig(raw = {}) {
 
     return {
         enabled: Boolean(raw.enabled),
+        dmEnabled: raw.dmEnabled !== undefined ? Boolean(raw.dmEnabled) : true,
+        groupDirectEnabled: raw.groupDirectEnabled !== undefined ? Boolean(raw.groupDirectEnabled) : true,
+        groupAllEnabled: raw.groupAllEnabled !== undefined ? Boolean(raw.groupAllEnabled) : true,
         random: Boolean(raw.random),
         stickerRandom: Boolean(raw.stickerRandom),
         fromWhatsApp: Boolean(raw.fromWhatsApp),
@@ -771,6 +779,11 @@ async function pushMentionToSupabase(normalized, userIdOverride = null) {
         const mentionConfigPayload = {
             ...existingCfg,
             enabled: Boolean(normalized.enabled),
+            dmEnabled: normalized.dmEnabled !== undefined ? Boolean(normalized.dmEnabled) : true,
+            groupDirectEnabled:
+                normalized.groupDirectEnabled !== undefined ? Boolean(normalized.groupDirectEnabled) : true,
+            groupAllEnabled:
+                normalized.groupAllEnabled !== undefined ? Boolean(normalized.groupAllEnabled) : true,
             random: Boolean(normalized.random),
             stickerRandom: Boolean(normalized.stickerRandom),
             fromWhatsApp: Boolean(normalized.fromWhatsApp),
@@ -890,7 +903,24 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
                     ? remoteMention.enabled
                     : localCfg.enabled;
 
-        if (remoteTs < localTs && remoteEnabled === localCfg.enabled) {
+        const remoteDmEnabled =
+            typeof remoteMention.dmEnabled === 'boolean' ? remoteMention.dmEnabled : localCfg.dmEnabled;
+        const remoteGroupDirectEnabled =
+            typeof remoteMention.groupDirectEnabled === 'boolean'
+                ? remoteMention.groupDirectEnabled
+                : localCfg.groupDirectEnabled;
+        const remoteGroupAllEnabled =
+            typeof remoteMention.groupAllEnabled === 'boolean'
+                ? remoteMention.groupAllEnabled
+                : localCfg.groupAllEnabled;
+
+        if (
+            remoteTs < localTs &&
+            remoteEnabled === localCfg.enabled &&
+            remoteDmEnabled === localCfg.dmEnabled &&
+            remoteGroupDirectEnabled === localCfg.groupDirectEnabled &&
+            remoteGroupAllEnabled === localCfg.groupAllEnabled
+        ) {
             return localCfg;
         }
 
@@ -912,6 +942,9 @@ async function syncMentionFromSupabaseIfAvailable(sock = null, force = false) {
         const normalizedRemote = normalizeMentionConfig({
             ...DEFAULT_CONFIG,
             enabled: remoteEnabled,
+            dmEnabled: remoteDmEnabled,
+            groupDirectEnabled: remoteGroupDirectEnabled,
+            groupAllEnabled: remoteGroupAllEnabled,
             random: Boolean(remoteMention.random),
             stickerRandom: Boolean(remoteMention.stickerRandom),
             fromWhatsApp: Boolean(remoteMention.fromWhatsApp ?? activeSlot.fromWhatsApp),
@@ -989,6 +1022,18 @@ async function forceSyncMentionNow(sock = null, incomingMentionConfig = null) {
             const merged = normalizeMentionConfig({
                 ...localCfg,
                 ...incomingMentionConfig,
+                dmEnabled:
+                    typeof incomingMentionConfig.dmEnabled === 'boolean'
+                        ? incomingMentionConfig.dmEnabled
+                        : localCfg.dmEnabled,
+                groupDirectEnabled:
+                    typeof incomingMentionConfig.groupDirectEnabled === 'boolean'
+                        ? incomingMentionConfig.groupDirectEnabled
+                        : localCfg.groupDirectEnabled,
+                groupAllEnabled:
+                    typeof incomingMentionConfig.groupAllEnabled === 'boolean'
+                        ? incomingMentionConfig.groupAllEnabled
+                        : localCfg.groupAllEnabled,
                 random: Boolean(incomingMentionConfig.random),
                 stickerRandom: Boolean(incomingMentionConfig.stickerRandom),
                 fromWhatsApp: Boolean(incomingMentionConfig.fromWhatsApp ?? activeSlot.fromWhatsApp),
@@ -1223,6 +1268,9 @@ function getCommandListSection(langCode = 'en') {
     const muteCmd = getMentionText(langCode, 'cmdMute');
     const packCmd = getMentionText(langCode, 'cmdPack');
     const authorCmd = getMentionText(langCode, 'cmdAuthor');
+    const dmCmd = getMentionText(langCode, 'cmdDm');
+    const groupCmd = getMentionText(langCode, 'cmdGroup');
+    const allCmd = getMentionText(langCode, 'cmdAll');
     const nameHint = getMentionText(langCode, 'nameHint');
     const textHint = getMentionText(langCode, 'textHint');
 
@@ -1238,6 +1286,9 @@ function getCommandListSection(langCode = 'en') {
         lines: [
             `• .${cmd} ${onCmd}`,
             `• .${cmd} ${offCmd}`,
+            `• .${cmd} ${dmCmd} ${onCmd}/${offCmd}`,
+            `• .${cmd} ${groupCmd} ${onCmd}/${offCmd}`,
+            `• .${cmd} ${allCmd} ${onCmd}/${offCmd}`,
             `• .${cmd} ${statusCmd}`,
             `• .${cmd} ${resetCmd}`,
             `• .${cmd} ${rndCmd} ${onCmd}`,
@@ -1280,6 +1331,9 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
 
     const lines = [];
     pushWrappedField(lines, '⚡', getMentionText(langCode, 'status'), formatBoolWithSign(cfg.enabled, langCode));
+    pushWrappedField(lines, '💬', getMentionText(langCode, 'dmMention'), formatBoolWithSign(cfg.dmEnabled, langCode));
+    pushWrappedField(lines, '👤', getMentionText(langCode, 'groupDirectMention'), formatBoolWithSign(cfg.groupDirectEnabled, langCode));
+    pushWrappedField(lines, '👥', getMentionText(langCode, 'groupAllMention'), formatBoolWithSign(cfg.groupAllEnabled, langCode));
     pushWrappedField(lines, '🎲', getMentionText(langCode, 'randomPool'), formatBoolWithSign(cfg.random, langCode));
     pushWrappedField(lines, '🃏', getMentionText(langCode, 'stickerRandom'), formatBoolWithSign(cfg.stickerRandom, langCode));
     pushWrappedField(lines, '🎯', getMentionText(langCode, 'type'), cfg.random ? getMentionText(langCode, 'randomPoolValue') : getLocalizedMediaTypeLabel(cfg.mediaType, langCode));
@@ -1304,6 +1358,9 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
 function sendMentionUpdatedCard(sock, chatId, message, updated, lineText, langCode) {
     const lines = [];
     pushWrappedField(lines, '⚡', getMentionText(langCode, 'status'), formatBoolWithSign(updated.enabled, langCode));
+    pushWrappedField(lines, '💬', getMentionText(langCode, 'dmMention'), formatBoolWithSign(updated.dmEnabled, langCode));
+    pushWrappedField(lines, '👤', getMentionText(langCode, 'groupDirectMention'), formatBoolWithSign(updated.groupDirectEnabled, langCode));
+    pushWrappedField(lines, '👥', getMentionText(langCode, 'groupAllMention'), formatBoolWithSign(updated.groupAllEnabled, langCode));
     pushWrappedField(lines, '🎲', getMentionText(langCode, 'randomPool'), formatBoolWithSign(updated.random, langCode));
     pushWrappedField(lines, '🃏', getMentionText(langCode, 'stickerRandom'), formatBoolWithSign(updated.stickerRandom, langCode));
     pushWrappedField(lines, '🎯', getMentionText(langCode, 'type'), getLocalizedMediaTypeLabel(updated.mediaType, langCode));
@@ -1759,12 +1816,13 @@ async function handleMentionDetection(sock, chatId, message) {
         if (message.key?.fromMe) return;
         if (!state.enabled) return;
 
-        let isBotMentioned = false;
+        const isGroup = String(chatId || '').endsWith('@g.us');
+        let isDirectMention = false;
 
         if (mentioned.length > 0) {
             for (const jid of mentioned) {
                 if (await isJidMatchingBot(sock, chatId, jid, botIds, botNums)) {
-                    isBotMentioned = true;
+                    isDirectMention = true;
                     break;
                 }
             }
@@ -1779,19 +1837,19 @@ async function handleMentionDetection(sock, chatId, message) {
             ''
         );
 
-        if (!isBotMentioned && rawText) {
+        if (!isDirectMention && rawText) {
             const compact = rawText.replace(/\s+/g, '');
             for (const num of botNums) {
                 const re = new RegExp(`@${num}\\b`);
                 if (re.test(compact)) {
-                    isBotMentioned = true;
+                    isDirectMention = true;
                     break;
                 }
             }
         }
 
-        // Group "mention all" / @all / @everyone / bulk tag-all support
-        if (!isBotMentioned && String(chatId || '').endsWith('@g.us')) {
+        let isGroupAllMention = false;
+        if (isGroup) {
             const hasMentionAllKeyword = /(?:^|\s)@(?:all|everyone|here)\b/i.test(rawText);
 
             let isBulkGroupMention = false;
@@ -1806,11 +1864,22 @@ async function handleMentionDetection(sock, chatId, message) {
             }
 
             if (hasMentionAllKeyword || isBulkGroupMention) {
-                isBotMentioned = true;
+                isGroupAllMention = true;
             }
         }
 
-        if (!isBotMentioned) return;
+        let shouldReply = false;
+        if (!isGroup && isDirectMention && state.dmEnabled) {
+            shouldReply = true;
+        } else if (isGroup) {
+            if (isGroupAllMention && state.groupAllEnabled) {
+                shouldReply = true;
+            } else if (isDirectMention && !isGroupAllMention && state.groupDirectEnabled) {
+                shouldReply = true;
+            }
+        }
+
+        if (!shouldReply) return;
 
         let mediaType = state.mediaType || toDashboardMediaType(state.type, state.ptt);
         if (state.random) {
@@ -2171,6 +2240,53 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
         );
     }
 
+    if (first === 'dm' || first === 'group' || first === 'all') {
+        const targetMap = {
+            dm: { key: 'dmEnabled', labelKey: 'dmMention', cmdKey: 'cmdDm' },
+            group: { key: 'groupDirectEnabled', labelKey: 'groupDirectMention', cmdKey: 'cmdGroup' },
+            all: { key: 'groupAllEnabled', labelKey: 'groupAllMention', cmdKey: 'cmdAll' },
+        };
+        const target = targetMap[first];
+        const nextVal = parseBoolArg(tokens[1], langCode);
+        if (nextVal === null) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getMentionText(langCode, 'usageTitle'),
+                        getMentionText(langCode, 'usageLine'),
+                        `.${cmd} ${getMentionText(langCode, target.cmdKey)} ${onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
+        if (Boolean(current[target.key]) === nextVal) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatAlreadyCard(
+                        getMentionText(langCode, 'alreadySetTitle'),
+                        `${getMentionText(langCode, target.labelKey)}: ${formatBoolWithSign(nextVal, langCode)}`,
+                        `.${cmd} ${getMentionText(langCode, target.cmdKey)} ${nextVal ? offCmd : onCmd}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
+        const updated = saveState({ ...current, [target.key]: nextVal, updatedAt: Date.now() }, uid);
+        return sendMentionUpdatedCard(
+            sock,
+            chatId,
+            message,
+            updated,
+            `${getMentionText(langCode, target.labelKey)}: ${formatBoolWithSign(nextVal, langCode)}`,
+            langCode
+        );
+    }
+
     if (first === 'random') {
         const nextRandom = parseBoolArg(tokens[1], langCode);
         if (nextRandom === null) {
@@ -2501,6 +2617,9 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
             {
                 ...DEFAULT_CONFIG,
                 enabled: current.enabled,
+                dmEnabled: current.dmEnabled,
+                groupDirectEnabled: current.groupDirectEnabled,
+                groupAllEnabled: current.groupAllEnabled,
                 text: current.text || '',
                 pictureCaption: current.pictureCaption || '',
                 videoCaption: current.videoCaption || '',
