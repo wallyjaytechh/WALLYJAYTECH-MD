@@ -483,11 +483,23 @@ async function syncAutoreadNow(sock = null) {
     return syncAutoreadFromSupabaseIfAvailable(sock, true);
 }
 
+function stripLeadingBidiMarks(line) {
+    return String(line || '').replace(/^[\u200e\u200f\u2066-\u2069]+/, '').trim();
+}
+
+function formatRtlHeader(title) {
+    return `${RLM}*${title}* 「◆──╮`;
+}
+
+function formatRtlFooter() {
+    return `${RLM}╯─┴─★─☆─♪♪─◆`;
+}
+
 function applyRtlDirection(text, rtl = false) {
     if (!rtl || !text) return text;
     return String(text)
         .split('\n')
-        .map((line) => (line.trim() ? `${RLM}${line}` : line))
+        .map((line) => (line.trim() ? `${RLM}${line.replace(/^[\u200e\u200f\u2066-\u2069]+/, '')}` : line))
         .join('\n');
 }
 
@@ -498,7 +510,14 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
 
     for (const section of sections) {
         const safeLines = (section.lines || []).map((line) => String(line || '').trim());
-        if (styleId === 1) {
+        if (styleId === 1 && rtl) {
+            const filteredLines = safeLines.filter((line) => line && line !== '├' && line !== '│');
+            fullMessage += `${formatRtlHeader(section.title)}\n`;
+            for (const line of filteredLines) {
+                fullMessage += `${RLM}${stripLeadingBidiMarks(line)}\n`;
+            }
+            fullMessage += `${formatRtlFooter()}\n\n`;
+        } else if (styleId === 1) {
             fullMessage += `╭──◆「 *${section.title}* 」◆\n├\n`;
             for (const line of safeLines) fullMessage += `├◇ ${line}\n`;
             fullMessage += `├\n╰─┬─★─☆─♪♪─◆\n\n`;
@@ -533,14 +552,25 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
         }
     }
 
-    if (styleId === 1) fullMessage += `╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
-    else if (styleId === 2 || !styleId) fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
-    else if (styleId === 3) fullMessage += `╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
-    else if (styleId === 4) fullMessage += `╭─〔 *WALLYJAYTECH-MD* 〕──┈𓊉꧂\n╰─────────────────┈𓊉꧂`;
-    else if (styleId === 5) fullMessage += `╭──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╰──────·••─────•────●○`;
-    else if (styleId === 6) fullMessage += `╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n╰──────────────✌︎㋡`;
-    else if (styleId === 7) fullMessage += `╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`;
-    else fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+    if (styleId === 1 && rtl) {
+        fullMessage += `${RLM}*WALLYJAYTECH-MD* 「◆──╮\n${RLM}╯───♪♪─☆─★─◆`;
+    } else if (styleId === 1) {
+        fullMessage += `╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
+    } else if (styleId === 2 || !styleId) {
+        fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+    } else if (styleId === 3) {
+        fullMessage += `╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
+    } else if (styleId === 4) {
+        fullMessage += `╭─〔 *WALLYJAYTECH-MD* 〕──┈𓊉꧂\n╰─────────────────┈𓊉꧂`;
+    } else if (styleId === 5) {
+        fullMessage += `╭──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╰──────·••─────•────●○`;
+    } else if (styleId === 6) {
+        fullMessage += `╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n╰──────────────✌︎㋡`;
+    } else if (styleId === 7) {
+        fullMessage += `╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`;
+    } else {
+        fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+    }
 
     try {
         const fontId = Number(fontOverride || getCurrentFont() || 1);
