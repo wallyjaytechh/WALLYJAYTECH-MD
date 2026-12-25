@@ -1203,7 +1203,7 @@ function pushWrappedField(lines, icon, label, value, maxLen = 36) {
     const chunks = wrapLine(value, Math.max(12, maxLen - prefix.length));
     lines.push(`${prefix}${chunks[0]}`);
     for (let i = 1; i < chunks.length; i++) {
-        lines.push(`↳ ${chunks[i]}`);
+        lines.push(chunks[i]);
     }
 }
 
@@ -1295,10 +1295,15 @@ function getCommandListSection(langCode = 'en') {
         lines: [
             `• .${cmd} ${onCmd}`,
             `• .${cmd} ${offCmd}`,
-            `• .${cmd} ${scopeCmd} ${dmCmd}|${gcMeCmd}|${gcAllCmd}`,
-            `• .${cmd} ${dmCmd} ${onCmd}/${offCmd}`,
-            `• .${cmd} ${gcMeCmd} ${onCmd}/${offCmd}`,
-            `• .${cmd} ${gcAllCmd} ${onCmd}/${offCmd}`,
+            `• .${cmd} ${scopeCmd} ${dmCmd}`,
+            `• .${cmd} ${scopeCmd} ${gcMeCmd}`,
+            `• .${cmd} ${scopeCmd} ${gcAllCmd}`,
+            `• .${cmd} ${dmCmd} ${onCmd}`,
+            `• .${cmd} ${dmCmd} ${offCmd}`,
+            `• .${cmd} ${gcMeCmd} ${onCmd}`,
+            `• .${cmd} ${gcMeCmd} ${offCmd}`,
+            `• .${cmd} ${gcAllCmd} ${onCmd}`,
+            `• .${cmd} ${gcAllCmd} ${offCmd}`,
             `• .${cmd} ${statusCmd}`,
             `• .${cmd} ${resetCmd}`,
             `• .${cmd} ${rndCmd} ${onCmd}`,
@@ -2258,7 +2263,7 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                     text: formatUsageCard(
                         getMentionText(langCode, 'usageTitle'),
                         getMentionText(langCode, 'usageLine'),
-                        `.${cmd} ${getMentionText(langCode, 'cmdScope')} ${getMentionText(langCode, 'cmdDm')}|${getMentionText(langCode, 'cmdGcMe')}|${getMentionText(langCode, 'cmdGcAll')}`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdScope')} ${getMentionText(langCode, 'cmdDm')}`,
                         langCode
                     ),
                 },
@@ -2278,7 +2283,7 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
                     text: formatUsageCard(
                         getMentionText(langCode, 'usageTitle'),
                         getMentionText(langCode, 'usageLine'),
-                        `.${cmd} ${getMentionText(langCode, 'cmdScope')} ${getMentionText(langCode, 'cmdDm')}|${getMentionText(langCode, 'cmdGcMe')}|${getMentionText(langCode, 'cmdGcAll')}`,
+                        `.${cmd} ${getMentionText(langCode, 'cmdScope')} ${getMentionText(langCode, 'cmdDm')}`,
                         langCode
                     ),
                 },
