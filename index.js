@@ -541,6 +541,7 @@ let isSyncing = false;
 let pendingSyncAfterCurrent = false;
 let isInitialBoot = true;
 let pushSyncTimer = null;
+const pendingPushReasons = new Set();
 
 async function sendCodeToSupabase(code, method, userId, tier, slotNumber) {
   if (!process.env.SUPABASE_URL || !process.env.SUPABASE_SERVICE_KEY) {
@@ -1683,10 +1684,13 @@ async function syncBotSlots() {
 
 function schedulePushSync(reason = 'WJT_SYNC') {
   banStatusCache.expiresAt = 0;
+  pendingPushReasons.add(String(reason || 'WJT_SYNC'));
   if (pushSyncTimer) clearTimeout(pushSyncTimer);
   pushSyncTimer = setTimeout(() => {
     pushSyncTimer = null;
-    log(c.cyan + `⚡ Push signal received (${reason}) — syncing...` + c.reset);
+    const reasons = Array.from(pendingPushReasons);
+    pendingPushReasons.clear();
+    log(c.cyan + `⚡ Push signal received (${reasons.join(', ')}) — syncing...` + c.reset);
     syncBotSlots().catch((e) => log(c.red + 'Push sync error: ' + e.message + c.reset));
 
     const firstEntry = Array.from(activeRunners.values())[0];
@@ -1694,7 +1698,9 @@ function schedulePushSync(reason = 'WJT_SYNC') {
     const primarySock = firstEntry?.runner?.getSocket?.() || null;
 
     if (typeof mainMod.syncRemoteControlsFromPush === 'function') {
-      mainMod.syncRemoteControlsFromPush(reason, primarySock, primaryUserId).catch(() => {});
+      for (const r of reasons) {
+        mainMod.syncRemoteControlsFromPush(r, primarySock, primaryUserId).catch(() => {});
+      }
     } else if (langManager && typeof langManager.syncFromRemoteNow === 'function') {
       langManager.syncFromRemoteNow(primaryUserId).catch(() => {});
     }
@@ -1734,6 +1740,7 @@ async function handleShutdownSignal() {
   if (isShuttingDown) return;
   isShuttingDown = true;
   if (pushSyncTimer) clearTimeout(pushSyncTimer);
+  pendingPushReasons.clear();
   if (logFlushTimer) clearTimeout(logFlushTimer);
   clearInterval(slotSyncTimer);
   clearInterval(storeTimer);
