@@ -49,12 +49,12 @@ const FALLBACK_TEXT = {
     cmdRandom: 'random', cmdStickerRandom: 'sticker-random', cmdType: 'type', cmdCaption: 'caption',
     cmdPictureCaption: 'picture-caption', cmdVideoCaption: 'video-caption',
     cmdTrim: 'trim', cmdMute: 'mute', cmdPack: 'pack', cmdAuthor: 'author',
-    cmdDm: 'dm', cmdGroup: 'group', cmdAll: 'all',
+    cmdScope: 'scope', cmdDm: 'dm', cmdGcMe: 'gc-me', cmdGcAll: 'gc-all',
     nameHint: '<name>', textHint: '<text>',
     typeText: 'text', typePicture: 'picture', typeSticker: 'sticker', typeAudio: 'audio', typeVoiceNote: 'voice_note', typeVideo: 'video',
     randomPoolValue: 'RANDOM POOL', randomStickerValue: 'RANDOM STICKERS', customTextValue: 'Custom text',
     settingsTitle: 'MENTION SETTINGS', cmdsTitle: 'MENTION CMDS', updatedTitle: 'MENTION UPDATED',
-    status: 'Status', dmMention: 'DM Mention', groupDirectMention: 'Group Direct', groupAllMention: 'Group All',
+    status: 'Status', scope: 'Scope', dmScope: 'DMs', gcDirectScope: 'GC @Me', gcAllScope: 'GC All',
     randomPool: 'Random', stickerRandom: 'Sticker Random', type: 'Type', media: 'Media',
     caption: 'Caption', pictureCaption: 'Picture Caption', videoCaption: 'Video Caption',
     trim: 'Trim', audio: 'Audio', muted: 'Muted', noneConfigured: 'None',
@@ -1203,7 +1203,7 @@ function pushWrappedField(lines, icon, label, value, maxLen = 36) {
     const chunks = wrapLine(value, Math.max(12, maxLen - prefix.length));
     lines.push(`${prefix}${chunks[0]}`);
     for (let i = 1; i < chunks.length; i++) {
-        lines.push(chunks[i]);
+        lines.push(`↳ ${chunks[i]}`);
     }
 }
 
@@ -1215,6 +1215,14 @@ function formatBoolWithSign(isOn, langCode = 'en') {
         ? getMentionText(langCode, 'on')
         : getMentionText(langCode, 'off');
     return `${sign} ${word}`;
+}
+
+function formatScopeSummary(cfg, langCode = 'en') {
+    const active = [];
+    if (cfg.dmEnabled) active.push(getMentionText(langCode, 'dmScope'));
+    if (cfg.groupDirectEnabled) active.push(getMentionText(langCode, 'gcDirectScope'));
+    if (cfg.groupAllEnabled) active.push(getMentionText(langCode, 'gcAllScope'));
+    return active.length ? active.join(', ') : getMentionText(langCode, 'noneConfigured');
 }
 
 function formatAlreadyCard(title, statusLine, tipLine, langCode = 'en') {
@@ -1268,9 +1276,10 @@ function getCommandListSection(langCode = 'en') {
     const muteCmd = getMentionText(langCode, 'cmdMute');
     const packCmd = getMentionText(langCode, 'cmdPack');
     const authorCmd = getMentionText(langCode, 'cmdAuthor');
+    const scopeCmd = getMentionText(langCode, 'cmdScope');
     const dmCmd = getMentionText(langCode, 'cmdDm');
-    const groupCmd = getMentionText(langCode, 'cmdGroup');
-    const allCmd = getMentionText(langCode, 'cmdAll');
+    const gcMeCmd = getMentionText(langCode, 'cmdGcMe');
+    const gcAllCmd = getMentionText(langCode, 'cmdGcAll');
     const nameHint = getMentionText(langCode, 'nameHint');
     const textHint = getMentionText(langCode, 'textHint');
 
@@ -1286,9 +1295,10 @@ function getCommandListSection(langCode = 'en') {
         lines: [
             `• .${cmd} ${onCmd}`,
             `• .${cmd} ${offCmd}`,
+            `• .${cmd} ${scopeCmd} ${dmCmd}|${gcMeCmd}|${gcAllCmd}`,
             `• .${cmd} ${dmCmd} ${onCmd}/${offCmd}`,
-            `• .${cmd} ${groupCmd} ${onCmd}/${offCmd}`,
-            `• .${cmd} ${allCmd} ${onCmd}/${offCmd}`,
+            `• .${cmd} ${gcMeCmd} ${onCmd}/${offCmd}`,
+            `• .${cmd} ${gcAllCmd} ${onCmd}/${offCmd}`,
             `• .${cmd} ${statusCmd}`,
             `• .${cmd} ${resetCmd}`,
             `• .${cmd} ${rndCmd} ${onCmd}`,
@@ -1331,12 +1341,13 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
 
     const lines = [];
     pushWrappedField(lines, '⚡', getMentionText(langCode, 'status'), formatBoolWithSign(cfg.enabled, langCode));
-    pushWrappedField(lines, '💬', getMentionText(langCode, 'dmMention'), formatBoolWithSign(cfg.dmEnabled, langCode));
-    pushWrappedField(lines, '👤', getMentionText(langCode, 'groupDirectMention'), formatBoolWithSign(cfg.groupDirectEnabled, langCode));
-    pushWrappedField(lines, '👥', getMentionText(langCode, 'groupAllMention'), formatBoolWithSign(cfg.groupAllEnabled, langCode));
+    pushWrappedField(lines, '🎯', getMentionText(langCode, 'scope'), formatScopeSummary(cfg, langCode));
+    pushWrappedField(lines, '💬', getMentionText(langCode, 'dmScope'), formatBoolWithSign(cfg.dmEnabled, langCode));
+    pushWrappedField(lines, '👤', getMentionText(langCode, 'gcDirectScope'), formatBoolWithSign(cfg.groupDirectEnabled, langCode));
+    pushWrappedField(lines, '👥', getMentionText(langCode, 'gcAllScope'), formatBoolWithSign(cfg.groupAllEnabled, langCode));
     pushWrappedField(lines, '🎲', getMentionText(langCode, 'randomPool'), formatBoolWithSign(cfg.random, langCode));
     pushWrappedField(lines, '🃏', getMentionText(langCode, 'stickerRandom'), formatBoolWithSign(cfg.stickerRandom, langCode));
-    pushWrappedField(lines, '🎯', getMentionText(langCode, 'type'), cfg.random ? getMentionText(langCode, 'randomPoolValue') : getLocalizedMediaTypeLabel(cfg.mediaType, langCode));
+    pushWrappedField(lines, '🧩', getMentionText(langCode, 'type'), cfg.random ? getMentionText(langCode, 'randomPoolValue') : getLocalizedMediaTypeLabel(cfg.mediaType, langCode));
     pushWrappedField(lines, '📎', getMentionText(langCode, 'media'), mediaLabel);
     pushWrappedField(lines, '💬', getMentionText(langCode, 'pictureCaption'), cfg.pictureCaption || noneLabel);
     pushWrappedField(lines, '💬', getMentionText(langCode, 'videoCaption'), cfg.videoCaption || noneLabel);
@@ -1358,12 +1369,10 @@ function formatStatusCard(config, includeCommands = false, langCode = 'en') {
 function sendMentionUpdatedCard(sock, chatId, message, updated, lineText, langCode) {
     const lines = [];
     pushWrappedField(lines, '⚡', getMentionText(langCode, 'status'), formatBoolWithSign(updated.enabled, langCode));
-    pushWrappedField(lines, '💬', getMentionText(langCode, 'dmMention'), formatBoolWithSign(updated.dmEnabled, langCode));
-    pushWrappedField(lines, '👤', getMentionText(langCode, 'groupDirectMention'), formatBoolWithSign(updated.groupDirectEnabled, langCode));
-    pushWrappedField(lines, '👥', getMentionText(langCode, 'groupAllMention'), formatBoolWithSign(updated.groupAllEnabled, langCode));
+    pushWrappedField(lines, '🎯', getMentionText(langCode, 'scope'), formatScopeSummary(updated, langCode));
     pushWrappedField(lines, '🎲', getMentionText(langCode, 'randomPool'), formatBoolWithSign(updated.random, langCode));
     pushWrappedField(lines, '🃏', getMentionText(langCode, 'stickerRandom'), formatBoolWithSign(updated.stickerRandom, langCode));
-    pushWrappedField(lines, '🎯', getMentionText(langCode, 'type'), getLocalizedMediaTypeLabel(updated.mediaType, langCode));
+    pushWrappedField(lines, '🧩', getMentionText(langCode, 'type'), getLocalizedMediaTypeLabel(updated.mediaType, langCode));
 
     return sock.sendMessage(
         chatId,
@@ -2240,11 +2249,68 @@ async function mentionToggleCommand(sock, chatId, message, args = [], isOwner = 
         );
     }
 
-    if (first === 'dm' || first === 'group' || first === 'all') {
+    if (first === 'scope') {
+        const rawScopes = tokens.slice(1).join(',').split(/[,\s]+/).filter(Boolean);
+        if (!rawScopes.length) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getMentionText(langCode, 'usageTitle'),
+                        getMentionText(langCode, 'usageLine'),
+                        `.${cmd} ${getMentionText(langCode, 'cmdScope')} ${getMentionText(langCode, 'cmdDm')}|${getMentionText(langCode, 'cmdGcMe')}|${getMentionText(langCode, 'cmdGcAll')}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
+
+        const resolvedScopes = new Set(rawScopes.map((s) => resolveMentionSubcommand(s, langCode)));
+        const nextDm = resolvedScopes.has('dm');
+        const nextGcMe = resolvedScopes.has('gc-me');
+        const nextGcAll = resolvedScopes.has('gc-all');
+
+        if (!nextDm && !nextGcMe && !nextGcAll) {
+            return sock.sendMessage(
+                chatId,
+                {
+                    text: formatUsageCard(
+                        getMentionText(langCode, 'usageTitle'),
+                        getMentionText(langCode, 'usageLine'),
+                        `.${cmd} ${getMentionText(langCode, 'cmdScope')} ${getMentionText(langCode, 'cmdDm')}|${getMentionText(langCode, 'cmdGcMe')}|${getMentionText(langCode, 'cmdGcAll')}`,
+                        langCode
+                    ),
+                },
+                { quoted: message }
+            );
+        }
+
+        const updated = saveState(
+            {
+                ...current,
+                dmEnabled: nextDm,
+                groupDirectEnabled: nextGcMe,
+                groupAllEnabled: nextGcAll,
+                updatedAt: Date.now(),
+            },
+            uid
+        );
+        return sendMentionUpdatedCard(
+            sock,
+            chatId,
+            message,
+            updated,
+            `${getMentionText(langCode, 'scope')}: ${formatScopeSummary(updated, langCode)}`,
+            langCode
+        );
+    }
+
+    if (first === 'dm' || first === 'gc-me' || first === 'gc-all') {
         const targetMap = {
-            dm: { key: 'dmEnabled', labelKey: 'dmMention', cmdKey: 'cmdDm' },
-            group: { key: 'groupDirectEnabled', labelKey: 'groupDirectMention', cmdKey: 'cmdGroup' },
-            all: { key: 'groupAllEnabled', labelKey: 'groupAllMention', cmdKey: 'cmdAll' },
+            dm: { key: 'dmEnabled', labelKey: 'dmScope', cmdKey: 'cmdDm' },
+            'gc-me': { key: 'groupDirectEnabled', labelKey: 'gcDirectScope', cmdKey: 'cmdGcMe' },
+            'gc-all': { key: 'groupAllEnabled', labelKey: 'gcAllScope', cmdKey: 'cmdGcAll' },
         };
         const target = targetMap[first];
         const nextVal = parseBoolArg(tokens[1], langCode);
