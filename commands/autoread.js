@@ -489,11 +489,7 @@ function applyRtlDirection(text, rtl = false) {
     if (!rtl || !text) return text;
     return String(text)
         .split('\n')
-        .map((line) => {
-            if (!line.trim()) return line;
-            if (line.startsWith(RLI)) return line;
-            return `${RLM}${line}`;
-        })
+        .map((line) => (line.trim() ? `${RLM}${line}` : line))
         .join('\n');
 }
 
@@ -517,7 +513,7 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
         } else if (styleId === 2) {
             if (rtl) {
                 fullMessage += `◈──────────────────────◈\n*${section.title}*\n◈──────────────────────◈\n\n`;
-                for (const line of safeLines) fullMessage += `${RLI}▤ ${line}${PDI}\n`;
+                for (const line of safeLines) fullMessage += `▤ ${line}\n`;
                 fullMessage += `◈──────────────────────◈\n\n`;
             } else {
                 fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
@@ -546,9 +542,9 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
             }
         } else if (styleId === 5) {
             if (rtl) {
-                fullMessage += `  🌀◈── *${section.title}* ──◈❃🌸❃\n\n${RLI}╮──────────●●${RLI}➤${PDI}${PDI}\n`;
+                fullMessage += `  🌀◈── *${section.title}* ──◈❃🌸❃\n\n╮──────────●●➤\n`;
                 for (const line of safeLines) fullMessage += `┊ ${line}\n`;
-                fullMessage += `${RLI}╯──────·••─────•────●○${PDI}\n\n`;
+                fullMessage += `╯──────·••─────•────●○\n\n`;
             } else {
                 fullMessage += `  🌀◈── *${section.title}* ──◈❃🌸❃\n\n╭──────────●●➤\n`;
                 for (const line of safeLines) fullMessage += `┊ ${line}\n`;
@@ -566,7 +562,7 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
             }
         } else if (styleId === 7) {
             if (rtl) {
-                fullMessage += `${RLI}╔══════════════════❥❥❥${PDI}\n✧  *${section.title}*\n${RLI}╚══════════════════❥❥❥${PDI}\n`;
+                fullMessage += `╔══════════════════❥❥❥\n✧  *${section.title}*\n╚══════════════════❥❥❥\n`;
                 for (const line of safeLines) fullMessage += `✧  ${line}\n`;
                 fullMessage += `\n`;
             } else {
@@ -599,7 +595,7 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
             : `╭─〔 *WALLYJAYTECH-MD* 〕──┈𓊉꧂\n╰─────────────────┈𓊉꧂`;
     } else if (styleId === 5) {
         fullMessage += rtl
-            ? `${RLI}╮──────────●●${RLI}➤${PDI}${PDI}\n┊ *WALLYJAYTECH-MD*\n${RLI}╯──────·••─────•────●○${PDI}`
+            ? `╮──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╯──────·••─────•────●○`
             : `╭──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╰──────·••─────•────●○`;
     } else if (styleId === 6) {
         fullMessage += rtl
@@ -607,7 +603,7 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
             : `╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n╰──────────────✌︎㋡`;
     } else if (styleId === 7) {
         fullMessage += rtl
-            ? `${RLI}╔══════════════════❥❥❥${PDI}\n✧  *WALLYJAYTECH-MD*\n${RLI}╚══════════════════❥❥❥${PDI}`
+            ? `╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`
             : `╔══════════════════❥❥❥\n✧  *WALLYJAYTECH-MD*\n╚══════════════════❥❥❥`;
     } else fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
 
