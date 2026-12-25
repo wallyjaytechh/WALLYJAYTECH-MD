@@ -926,7 +926,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 let voPlayedStatus = 'skip';
                 try {
                   const { handleAutoread, syncAutoreadNow } = require('./commands/autoread');
-                  const cfg = await syncAutoreadNow(XeonBotInc, false).catch(() => null);
+                  const cfg = await syncAutoreadNow(XeonBotInc).catch(() => null);
                   const handled = await handleAutoread(XeonBotInc, item, cfg);
                   if (!handled && cfg?.enabled) {
                     if (typeof XeonBotInc.readMessages === 'function') {
