@@ -117,6 +117,7 @@ const DEFAULT_CONFIG = {
 };
 
 let activeUserId = process.env.USER_ID || null;
+let activeSockRef = null;
 let lastRemoteSyncAt = 0;
 const REMOTE_SYNC_INTERVAL_MS = 600000;
 
@@ -286,6 +287,10 @@ async function resolveTargetUserId(userIdOverride = null) {
         activeUserId = userIdOverride;
         return userIdOverride;
     }
+    if (activeSockRef?.slotMeta?.userId) {
+        activeUserId = activeSockRef.slotMeta.userId;
+        return activeSockRef.slotMeta.userId;
+    }
     if (process.env.USER_ID) {
         activeUserId = process.env.USER_ID;
         return process.env.USER_ID;
@@ -392,6 +397,7 @@ function saveAutoreadConfig(nextConfig, userIdOverride = null) {
 }
 
 async function syncAutoreadFromSupabaseIfAvailable(sock = null, force = false) {
+    if (sock) activeSockRef = sock;
     if (sock?.slotMeta?.userId) {
         activeUserId = sock.slotMeta.userId;
     }
