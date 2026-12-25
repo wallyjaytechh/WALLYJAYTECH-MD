@@ -40,6 +40,8 @@ try {
 
 const CONFIG_PATH = path.join(__dirname, '..', 'data', 'autoread.json');
 const RLM = '\u200F';
+const RLI = '\u2067';
+const PDI = '\u2069';
 
 function normalizeToken(val) {
     return String(val || '')
@@ -509,9 +511,15 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
                 fullMessage += `├\n╰─┬─★─☆─♪♪─◆\n\n`;
             }
         } else if (styleId === 2) {
-            fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
-            for (const line of safeLines) fullMessage += `▤ ${line}\n`;
-            fullMessage += `◈──────────────────────◈\n\n`;
+            if (rtl) {
+                fullMessage += `◈──────────────────────◈\n*${section.title}*\n◈──────────────────────◈\n\n`;
+                for (const line of safeLines) fullMessage += `${RLI}▤ ${line}${PDI}\n`;
+                fullMessage += `◈──────────────────────◈\n\n`;
+            } else {
+                fullMessage += `◈──────────────────────◈\n           *${section.title}*\n◈──────────────────────◈\n\n`;
+                for (const line of safeLines) fullMessage += `▤ ${line}\n`;
+                fullMessage += `◈──────────────────────◈\n\n`;
+            }
         } else if (styleId === 3) {
             fullMessage += `╔══════════════════╗\n║ *${section.title}*\n║ ══════════════════\n`;
             for (const line of safeLines) fullMessage += `║ ${line}\n`;
@@ -543,8 +551,11 @@ function buildStyledMessage(sections, styleOverride = null, fontOverride = null,
         fullMessage += rtl
             ? `╮──◆「 *WALLYJAYTECH-MD* 」◆\n╯───★─☆─♪♪─◆`
             : `╭──◆「 *WALLYJAYTECH-MD* 」◆\n╰───★─☆─♪♪─◆`;
-    } else if (styleId === 2 || !styleId) fullMessage += `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
-    else if (styleId === 3) fullMessage += `╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
+    } else if (styleId === 2 || !styleId) {
+        fullMessage += rtl
+            ? `◈──────────────────────◈\n*WALLYJAYTECH-MD*\n◈──────────────────────◈`
+            : `◈──────────────────────◈\n           *WALLYJAYTECH-MD*\n◈──────────────────────◈`;
+    } else if (styleId === 3) fullMessage += `╔══════════════════╗\n║ *WALLYJAYTECH-MD*\n╚══════════════════╝`;
     else if (styleId === 4) fullMessage += `╭─〔 *WALLYJAYTECH-MD* 〕──┈𓊉꧂\n╰─────────────────┈𓊉꧂`;
     else if (styleId === 5) fullMessage += `╭──────────●●➤\n┊ *WALLYJAYTECH-MD*\n╰──────·••─────•────●○`;
     else if (styleId === 6) fullMessage += `╭──〈 *WALLYJAYTECH-MD* 〉──💕⃝🕊️\n╰──────────────✌︎㋡`;
