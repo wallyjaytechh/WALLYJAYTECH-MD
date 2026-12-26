@@ -364,7 +364,6 @@ const gcTimer = setInterval(() => {
 }, 60 * 1000);
 if (typeof gcTimer.unref === 'function') gcTimer.unref();
 
-let owner = JSON.parse(fs.readFileSync('./data/owner.json'));
 global.botname = 'WALLYJAYTECH-MD';
 global.themeemoji = '🤖';
 const useMobile = process.argv.includes('--mobile');
@@ -562,7 +561,7 @@ async function sendCodeToSupabase(code, method, userId, tier, slotNumber) {
         },
         body: JSON.stringify({ pairing_code: code, connection_method: method }),
       }
-    ).catch(() => {});
+    ).catch((e) => log(c.yellow + '⚠️ Code sync to user_settings failed: ' + e.message + c.reset));
   }
 
   if (!userId || !slotNumber) return;
@@ -747,7 +746,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         c.cyan + '🌐 Fetching latest WhatsApp Web protocol version...' + c.reset,
         tier
       );
-      let { version } = await fetchLatestBaileysVersion();
+      const { version } = await fetchLatestBaileysVersion();
       await appendSlotLog(
         slotNumber,
         c.green + `✅ Dependencies ready — WhatsApp Web v${version.join('.')}` + c.reset,
@@ -781,8 +780,8 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         generateHighQualityLinkPreview: true,
         syncFullHistory: true,
         getMessage: async (key) => {
-          let j = jidNormalizedUser(key.remoteJid);
-          let m = await store.loadMessage(j, key.id);
+          const j = jidNormalizedUser(key.remoteJid);
+          const m = await store.loadMessage(j, key.id);
           return m?.message || '';
         },
         msgRetryCounterCache,
@@ -806,8 +805,12 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         ) {
           try {
             const { reactToBotMessage } = require('./lib/reactions');
-            reactToBotMessage(XeonBotInc, sent).catch(() => {});
-          } catch (_) {}
+            reactToBotMessage(XeonBotInc, sent).catch((e) =>
+              log(c.yellow + '⚠️ reactToBotMessage error: ' + e.message + c.reset)
+            );
+          } catch (e) {
+            log(c.yellow + '⚠️ reactToBotMessage hook error: ' + e.message + c.reset);
+          }
         }
         return sent;
       };
@@ -880,8 +883,12 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
 
             if (rJid.endsWith('@newsletter') && !msgIsChannelStatus && item.message && !item.key?.fromMe) {
               try {
-                require('./lib/reactions').handleAutoreact(XeonBotInc, item).catch(() => {});
-              } catch (_) {}
+                require('./lib/reactions')
+                  .handleAutoreact(XeonBotInc, item)
+                  .catch((e) => log(c.yellow + '⚠️ newsletter handleAutoreact error: ' + e.message + c.reset));
+              } catch (e) {
+                log(c.yellow + '⚠️ newsletter handleAutoreact hook error: ' + e.message + c.reset);
+              }
             }
 
             const hasViewOnceWrapper = Boolean(
@@ -952,14 +959,18 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                       receiptKey.participant,
                       [receiptKey.id],
                       'played'
-                    ).then(() => true).catch(() => false);
+                    )
+                      .then(() => true)
+                      .catch(() => false);
                     if (!playedOk && altJid && altJid !== receiptKey.remoteJid) {
                       const altPlayedOk = await XeonBotInc.sendReceipt(
                         altJid,
                         undefined,
                         [receiptKey.id],
                         'played'
-                      ).then(() => true).catch(() => false);
+                      )
+                        .then(() => true)
+                        .catch(() => false);
                       voPlayedStatus = altPlayedOk ? 'sent_alt' : 'failed';
                     } else {
                       voPlayedStatus = playedOk ? 'sent' : 'failed';
@@ -1011,10 +1022,13 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               true
             );
           } catch (err) {
+            log(c.red + '❌ handleMessages error: ' + (err?.message || err) + c.reset);
             if (mek.key?.remoteJid && mek.key.remoteJid !== 'status@broadcast')
               await XeonBotInc.sendMessage(mek.key.remoteJid, { text: 'Error' }).catch(() => {});
           }
-        } catch (err) {}
+        } catch (err) {
+          log(c.red + '❌ messages.upsert error: ' + (err?.message || err) + c.reset);
+        }
       });
 
       XeonBotInc.ev.on('messages.update', async (updates) => {
@@ -1037,25 +1051,25 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       XeonBotInc.decodeJid = (jid) => {
         if (!jid) return jid;
         if (/:\d+@/gi.test(jid)) {
-          let d = jidDecode(jid) || {};
+          const d = jidDecode(jid) || {};
           return (d.user && d.server && d.user + '@' + d.server) || jid;
         }
         return jid;
       };
       XeonBotInc.ev.on('contacts.update', (update) => {
-        for (let c of update) {
-          let id = XeonBotInc.decodeJid(c.id);
-          if (store?.contacts) store.contacts[id] = { id, name: c.notify };
+        for (const item of update) {
+          const id = XeonBotInc.decodeJid(item.id);
+          if (store?.contacts) store.contacts[id] = { id, name: item.notify };
         }
       });
       XeonBotInc.getName = (jid, withoutContact = false) => {
-        let id = XeonBotInc.decodeJid(jid);
+        const id = XeonBotInc.decodeJid(jid);
         withoutContact = XeonBotInc.withoutContact || withoutContact;
         let v;
         if (id.endsWith('@g.us'))
           return new Promise(async (resolve) => {
             v = store.contacts[id] || {};
-            if (!(v.name || v.subject)) v = XeonBotInc.groupMetadata(id) || {};
+            if (!(v.name || v.subject)) v = (await XeonBotInc.groupMetadata(id).catch(() => ({}))) || {};
             resolve(
               v.name ||
                 v.subject ||
@@ -1081,8 +1095,8 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
 
       if (pairingCode && XeonBotInc.authState.creds.registered !== true) {
         if (useMobile) throw new Error('Cannot use pairing code with mobile api');
-        let pn = phoneNumber.replace(/[^0-9]/g, '');
-        if (!require('awesome-phonenumber')('+' + pn).isValid()) {
+        const pn = phoneNumber.replace(/[^0-9]/g, '');
+        if (!PhoneNumber('+' + pn).isValid()) {
           await appendSlotLog(slotNumber, c.red + 'Invalid WhatsApp number.' + c.reset, tier);
           return XeonBotInc;
         }
@@ -1101,7 +1115,9 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             code = code?.match(/.{1,4}/g)?.join('-') || code;
             await appendSlotLog(slotNumber, c.bgGreen + c.black + 'Code: ' + code + c.reset, tier);
             await sendCodeToSupabase(code, 'pairing', userId, tier, slotNumber);
-          } catch (e) {}
+          } catch (e) {
+            log(c.red + '❌ Pairing code error: ' + (e?.message || e) + c.reset);
+          }
         }, 3000);
       }
 
@@ -1151,7 +1167,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               if (dupRes.ok) {
                 const otherSlots = await dupRes.json();
                 const dup = (otherSlots || []).find(
-                  (s) => String(s.whatsapp_number || '').replace(/\D/g, '') === linkedNumber
+                  (row) => String(row.whatsapp_number || '').replace(/\D/g, '') === linkedNumber
                 );
                 if (dup) {
                   await appendSlotLog(
@@ -1258,7 +1274,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             else if (hasImage) menuType = 'Image';
             else if (hasGif) menuType = 'GIF';
 
-            let mediaDisplay = hasAudio ? `${menuType} & Audio` : menuType;
+            const mediaDisplay = hasAudio ? `${menuType} & Audio` : menuType;
 
             const sections = [
               {
