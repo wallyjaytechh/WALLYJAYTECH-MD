@@ -1,136 +1,106 @@
-<!-- ═══════════════════════════════════════════════════════════════════════════ -->
-<!--                    WALLYJAYTECH-MD — OFFICIAL README                        -->
-<!--              Ultra Professional · Black · White · Yellow                    -->
-<!-- ═══════════════════════════════════════════════════════════════════════════ --> 
-
 <div align="center">
 
 <img src="https://readme-typing-svg.demolab.com?font=Orbitron&weight=900&size=48&duration=3500&pause=1000&color=FFD700&background=00000000&center=true&vCenter=true&width=900&height=110&lines=WALLYJAYTECH-MD;WhatsApp+Bot+Reimagined" alt="WALLYJAYTECH-MD"/>
 
 ### *The Most Advanced Multi-Device WhatsApp Bot & Official Web Platform*
 
-<br>
+[![Web App](https://img.shields.io/badge/Web_App-wallyjaytech--md.online-FFD700?style=for-the-badge&logo=googlechrome&logoColor=000000&labelColor=000000)](https://www.wallyjaytech-md.online)
+[![Security](https://img.shields.io/badge/Security-SECURITY.md-FFD700?style=for-the-badge&logo=github&logoColor=000000&labelColor=000000)](./SECURITY.md)
 
-[![🌐 Official Web App](https://img.shields.io/badge/🌐_Official_Web_App-wallyjaytech--md.online-FFD700?style=for-the-badge&logo=googlechrome&logoColor=000000&labelColor=000000)](https://www.wallyjaytech-md.online)
-[![🛡️ Security Policy](https://img.shields.io/badge/🛡️_Security-SECURITY.md-FFD700?style=for-the-badge&logo=github&logoColor=000000&labelColor=000000)](./SECURITY.md)
-[![🎵 Music Player](https://img.shields.io/badge/🎵_Now_Playing-Spotify_%26_Previews-FFD700?style=for-the-badge&logo=spotify&logoColor=000000&labelColor=000000)](#-now-playing--music-player)
+<img src="./assets/bot_image.jpg" alt="WALLYJAYTECH-MD Bot Preview" width="100%"/>
 
-<br>
+## Table of Contents
 
-<!-- ═══════ QUICK INFO ═══════ -->
-
-<img src="https://img.shields.io/badge/⚡_Version-1.0.0-FFD700?style=for-the-badge&labelColor=000000&color=000000&logo=vercel&logoColor=FFD700" height="35"/>
-<img src="https://img.shields.io/badge/🎯_Commands-3000+-FFD700?style=for-the-badge&labelColor=000000&color=000000&logo=codeforces&logoColor=FFD700" height="35"/>
-<img src="https://img.shields.io/badge/🎨_Menu_Styles-7-FFD700?style=for-the-badge&labelColor=000000&color=000000&logo=css3&logoColor=FFD700" height="35"/>
-<img src="https://img.shields.io/badge/🖋️_Menu_Fonts-100-FFD700?style=for-the-badge&labelColor=000000&color=000000&logo=fontawesome&logoColor=FFD700" height="35"/>
-<img src="https://img.shields.io/badge/🌍_Languages-20+-FFD700?style=for-the-badge&labelColor=000000&color=000000&logo=googletranslate&logoColor=FFD700" height="35"/>
+[Official Web App](#-official-web-app) · [Music Player](#-now-playing--music-player) · [About Me](#-about-me--creator--lead-developer) · [Features](#-features) · [Quick Start](#-quick-start) · [Deploy](#-deploy-anywhere) · [Support](#-support--community)
 
 </div>
-
-<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" height="6" alt="divider"/>
-
-<div align="center">
-
-<br>
-
-<img src="./assets/bot_image.jpg" alt="WALLYJAYTECH-MD Bot Preview" width="100%" style="border-radius: 24px; box-shadow: 0 0 40px #FFD70088;"/>
-
-<br><br>
-
-<img src="https://readme-typing-svg.demolab.com?font=Fira+Code&weight=600&size=20&duration=3000&pause=800&color=FFD700&background=00000000&center=true&vCenter=true&width=800&height=50&lines=Official+Web+App:+https://www.wallyjaytech-md.online;7+Menu+Styles+%7C+100+Fonts+%7C+3000%2B+Commands;Powered+by+Baileys+MD+%7C+Built+with+%E2%9D%A4%EF%B8%8F" alt="Features animation"/>
-
-</div>
-
-<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" height="6" alt="divider"/>
-
-<div align="center">
-
-## 📖 Table of Contents
-
-| | | |
-|:---:|:---:|:---:|
-| [🌐 Official Web App](#-official-web-app) | [🎵 Music Player](#-now-playing--music-player) | [🧑‍💻 About Owner](#-about-the-owner) |
-| [📖 About](#-about-wallyjaytech-md) | [🎯 Features](#-features) | [🧩 Commands](#-command-categories) |
-| [⚡ Quick Start](#-quick-start) | [🚀 Deploy](#-deploy-anywhere) | [🛠️ Install](#-installation-guides) |
-| [📊 Stats](#-repository-statistics) | [⚙️ Env](#-environment-variables) | [💬 Support](#-support--community) |
-
-</div>
-
-<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" height="6" alt="divider"/>
 
 ## 🌐 Official Web App
 
-<div align="center">
+Start at **[https://www.wallyjaytech-md.online](https://www.wallyjaytech-md.online)** to manage bot slots, toggle live settings, switch languages, and view guides.
 
-**Visit the official WALLYJAYTECH-MD web platform:**  
-**[https://www.wallyjaytech-md.online](https://www.wallyjaytech-md.online)**
+## 🎵 Now Playing & Music Player
 
-<br>
+GitHub READMEs cannot run live audio, so this card pairs with the in-app **Menu Music Player** inside [wallyjaytech-md.online](https://www.wallyjaytech-md.online).
 
-[![Launch WALLYJAYTECH-MD Web App](https://img.shields.io/badge/🚀_Open_Official_Web_App-wallyjaytech--md.online-000000?style=for-the-badge&color=FFD700)](https://www.wallyjaytech-md.online)
+| Track / Session | Vibe & Region | Mode |
+|:---|:---|:---|
+| **Welcome & Setup Guide** (`./assets/audios/welcome.mp3`) | Onboarding & Bot Walkthrough | Dashboard |
+| **Multi-Country Preview Pool** | Afrobeats · Amapiano · Hip-Hop · Pop · K-Pop | Country Filter |
+| **Repeat & Autoplay** | Session Persistence & Vinyl Spin | Sidebar Toggle |
 
-</div>
+[![Open Spotify Session](https://img.shields.io/badge/Open_Session_on_Spotify-1DB954?style=for-the-badge&logo=spotify&logoColor=000000)](https://open.spotify.com/)
 
-<br>
-
-**WALLYJAYTECH-MD** (`https://www.wallyjaytech-md.online`) is the official web home for the **WALLYJAYTECH-MD** multi-device WhatsApp bot ecosystem. Whether you are setting up a bot slot, managing live bot controls, or exploring features and guides, start at **[https://www.wallyjaytech-md.online](https://www.wallyjaytech-md.online)**.
+## 🧑‍💻 About Me — Creator & Lead Developer
 
 <table align="center">
 <tr>
-<th width="50%" align="center">🎛️ Web App Highlights</th>
-<th width="50%" align="center">🔗 Why Start on the Web App</th>
-</tr>
-<tr>
-<td valign="top">
-
-| ⚡ | Web Platform Capability |
-|:---:|:---|
-| 🌐 | **Official Portal:** [wallyjaytech-md.online](https://www.wallyjaytech-md.online) |
-| 🎛️ | **Bot Controls Dashboard:** Manage feature toggles & settings |
-| 🔄 | **Live Sync:** Keep dashboard preferences aligned with your bot |
-| 📱 | **Mobile & Desktop Friendly:** Configure from any browser |
-
+<td width="36%" align="center" valign="middle">
+  <img src="./assets/about_us.png" alt="Wally Jay — Creator & Lead Developer" width="100%"/>
 </td>
-<td valign="top">
+<td width="64%" valign="top">
 
-| 🏆 | Advantage |
-|:---:|:---|
-| 🎯 | **Primary Hub:** Official web destination for WALLYJAYTECH-MD |
-| ⚡ | **Fast Setup:** Streamlined flow alongside self-hosting options |
-| 🧩 | **Full Ecosystem:** Pairs with 3000+ commands & 20+ languages |
-| 🛡️ | **Centralized Updates:** Latest releases and web tools in one place |
+### Wally Jay — Creator & Lead Developer
+**22-year-old Full-Stack & Web Developer · Founder of WALLY JAY TECH**
+
+A 22-year-old web developer with a deep passion for coding, responsive UI engineering, and practical automation. My vision for **WALLYJAYTECH-MD** is to make WhatsApp easier, faster, and more fun to use through intelligent automation—connecting real-time web controls, multi-language experiences, and dependable bot workflows.
+
+- **Stack:** Next.js, TypeScript, Node.js, Supabase, Baileys MD
+- **Platform:** [wallyjaytech-md.online](https://www.wallyjaytech-md.online)
+- **Repo:** [github.com/wallyjaytechh/WALLYJAYTECH-MD](https://github.com/wallyjaytechh/WALLYJAYTECH-MD)
+- **Policy:** [SECURITY.md](./SECURITY.md)
 
 </td>
 </tr>
 </table>
 
-<img src="https://raw.githubusercontent.com/andreasbm/readme/master/assets/lines/aqua.png" width="100%" height="6" alt="divider"/>
+## 📊 Repository Statistics
 
-## 🎵 Now Playing & Music Player
+![Stars](https://img.shields.io/github/stars/wallyjaytechh/WALLYJAYTECH-MD?style=for-the-badge&logo=github&logoColor=FFD700&labelColor=000000&color=000000)
+![Forks](https://img.shields.io/github/forks/wallyjaytechh/WALLYJAYTECH-MD?style=for-the-badge&logo=github&logoColor=FFD700&labelColor=000000&color=000000)
+![Issues](https://img.shields.io/github/issues/wallyjaytechh/WALLYJAYTECH-MD?style=for-the-badge&logo=github&logoColor=FFD700&labelColor=000000&color=000000)
+![Last Commit](https://img.shields.io/github/last-commit/wallyjaytechh/WALLYJAYTECH-MD?style=for-the-badge&logo=github&logoColor=FFD700&labelColor=000000&color=000000)
+![License](https://img.shields.io/github/license/wallyjaytechh/WALLYJAYTECH-MD?style=for-the-badge&logo=apache&logoColor=FFD700&labelColor=000000&color=000000)
 
-> Note: GitHub READMEs cannot run live `<audio>` players or JavaScript controllers directly, so pair a **Spotify / soundtrack showcase card** below with the in-app **Menu Music Player** inside [wallyjaytech-md.online](https://www.wallyjaytech-md.online).
+## 🎯 Features
 
-<div align="center">
+| Module | Highlights |
+|:---|:---|
+| **Automation & Controls** | Live dashboard toggles, anti-spam rules, auto-responders, scheduled tasks |
+| **Media & Downloads** | Fast media handling, format conversion, creator utilities |
+| **Group & Community** | Moderation tools, welcome flows, economy & interactive games |
+| **Localization & Menus** | 20+ languages, 7 menu layouts, 100 styled font presets |
 
-| 🎧 | Track / Session | Vibe & Region | Quick Action |
-|:---:|:---|:---|:---|
-| 🎙️ | **Welcome & Setup Guide** (`./assets/audios/welcome.mp3`) | Onboarding & Bot Walkthrough | Built into Dashboard |
-| 🌍 | **Multi-Country Preview Pool** | Afrobeats · Amapiano · Hip-Hop · Pop · K-Pop | Country Filter in App |
-| 🔁 | **Repeat & Autoplay Controls** | Session Persistence & Vinyl Spin | Toggle in Sidebar |
+## ⚡ Quick Start
 
-<br>
+```bash
+git clone [https://github.com/wallyjaytechh/WALLYJAYTECH-MD.git](https://github.com/wallyjaytechh/WALLYJAYTECH-MD.git)
+cd WALLYJAYTECH-MD
+npm install
+cp .env.example .env
+npm start
+```
 
-<!-- Replace SPOTIFY_PLAYLIST_OR_TRACK_ID with your real Spotify track/playlist/album ID -->
-<a href="https://open.spotify.com/" target="_blank">
-  <img src="https://img.shields.io/badge/🎧_Open_WALLY_JAY_Session_on_Spotify-1DB954?style=for-the-badge&logo=spotify&logoColor=000000" height="38"/>
-</a>
+## 🚀 Deploy Anywhere
 
-</div>
+| Platform | Best For | Notes |
+|:---|:---|:---|
+| **VPS / Ubuntu** | 24/7 uptime & FFmpeg control | Recommended for heavy media workloads |
+| **Docker** | Reproducible self-hosting | Pin base image & volume mounts |
+| **Web Portal** | Quick configuration | Manage preferences via [wallyjaytech-md.online](https://www.wallyjaytech-md.online) |
 
-<br>
+## ⚙️ Environment Variables
 
-```text
-┌─────────────────────────────────────────────────────────────────┐
-│  ▶  WALLYJAYTECH-MD — Session Radio (Dashboard Sync)            │
-│  ███░░  01:14 / 03:42   [◀◀] [❚❚] [▶▶] [🔁] [AUTO] [🌍 NG]     │
-└─────────────────────────────────────────────────────────────────┘
+```env
+SESSION_ID=your_session_id
+PREFIX=.
+OWNER_NUMBER=234XXXXXXXXXX
+PORT=3000
+```
+
+## 💬 Support & Community
+
+- **Web App:** [https://www.wallyjaytech-md.online](https://www.wallyjaytech-md.online)
+- **Contact:** [https://www.wallyjaytech-md.online/contact](https://www.wallyjaytech-md.online/contact) (`support@wallyjaytech-md.online`)
+- **Security Policy:** [./SECURITY.md](./SECURITY.md)
+- **Issues & PRs:** [GitHub Issues](https://github.com/wallyjaytechh/WALLYJAYTECH-MD/issues)
