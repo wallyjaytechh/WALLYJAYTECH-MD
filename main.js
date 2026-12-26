@@ -55,6 +55,7 @@ const autoreactLangMod = tryReq('./language/autoreact_lang');
 const mentionLangMod = tryReq('./language/mention_lang');
 
 const normTok = (t) => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+const compactTok = (t) => normTok(t).replace(/[\s_-]+/g, '');
 
 function digitsFromJid(jid) {
     return String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '');
@@ -280,44 +281,78 @@ const { setpremiumCommand, rmpremiumCommand, listpremiumCommand, checkplanComman
 const languageCommand = require('./commands/language');
 const lightweightStore = require('./lib/lightweight_store');
 
+const FULLMENU_ALIASES_BY_LANG = {
+    en: ['fullmenu'],
+    pcm: ['fullmenu'],
+    de: ['vollmenu', 'vollmenü'],
+    es: ['menucompleto', 'menúcompleto'],
+    ig: ['ndepụtazuruezu', 'ndeputazuruezu'],
+    yo: ['àtòjọkíkún', 'atojokikun'],
+    ar: ['القائمةالكاملة'],
+    zh: ['完整菜单'],
+    hi: ['पूरामेनू', 'पूराममेनू'],
+    fr: ['menucomplet'],
+    ru: ['полноеменю'],
+    ur: ['مکملمینو'],
+    bn: ['সম্পূর্ণমেনু'],
+    pt: ['menucompleto'],
+    it: ['menucompleto'],
+    id: ['menulengkap'],
+    ja: ['フルメニュー'],
+    sw: ['menyukamili'],
+    tr: ['tammenu', 'tammenü'],
+    ko: ['전체메뉴'],
+    vi: ['thựcđơnđầyđủ', 'thucdondaydu'],
+    ta: ['முழுபட்டியல்'],
+};
+
+const MENU_ALIASES_BY_LANG = {
+    en: ['menu'],
+    pcm: ['menu'],
+    de: ['menu', 'menü'],
+    es: ['menu', 'menú'],
+    ig: ['ndepụta', 'ndeputa'],
+    yo: ['àtòjọ', 'atojo'],
+    ar: ['القائمة'],
+    zh: ['菜单'],
+    hi: ['मेनू'],
+    fr: ['menu'],
+    ru: ['меню'],
+    ur: ['مینু'],
+    bn: ['মেনু'],
+    pt: ['menu'],
+    it: ['menu', 'menù'],
+    id: ['menu'],
+    ja: ['メニュー'],
+    sw: ['menu'],
+    tr: ['menu', 'menü'],
+    ko: ['메뉴'],
+    vi: ['thựcđơn', 'thucdon'],
+    ta: ['பட்டியல்'],
+};
+
 const commandAliases = {
     code: ['code', 'código', 'codice', 'код', 'كود', '代码', '코드', 'コード', 'कोड', 'کوڈ', 'কোড', 'koodu', 'kóòdù', 'kode', 'kod', 'mã', 'குறியீடு'],
     menu: ['menu', 'menü', 'menú', 'ndepụta', 'àtòjọ', 'القائمة', '菜单', 'मेनू', 'menú', 'меню', 'مینু', 'মেনু', 'menu', 'menù', 'menu', 'メニュー', 'menu', 'menü', '메뉴', 'thựcđơn', 'பட்டியல்'],
     fullmenu: [
         'fullmenu',
-        'vollmenü',
-        'menúcompleto',
+        'vollmenu',
         'menucompleto',
-        'ndepụta zuru ezu',
         'ndepụtazuruezu',
-        'àtòjọ kíkún',
         'àtòjọkíkún',
-        'القائمة الكاملة',
         'القائمةالكاملة',
         '完整菜单',
-        'पूरा मेनू',
-        'पूराम मेनू',
-        'menú completo',
-        'menu completo',
-        'полное меню',
+        'पूरामेनू',
+        'menucomplet',
         'полноеменю',
-        'مکمل مینو',
         'مکملمینو',
-        'সম্পূর্ণ মেনু',
         'সম্পূর্ণমেনু',
-        'menu completo',
-        'menu lengkap',
         'menulengkap',
         'フルメニュー',
-        'menyu kamili',
         'menyukamili',
-        'tam menü',
-        'tammenü',
-        '전체 메뉴',
+        'tammenu',
         '전체메뉴',
-        'thực đơn đầy đủ',
         'thựcđơnđầyđủ',
-        'முழு பட்டியல்',
         'முழுபட்டியல்',
     ],
     language: ['language', 'sprache', 'harshe', 'asụsụ', 'èdè', 'langue', 'اللغة', '语言', 'भाषा', 'idioma', 'язык', 'زبان', 'ভাষা', 'langue', 'lingua', 'bahasa', '言語', 'lugha', 'dil', '언어', 'ngônngữ', 'மொழி'],
@@ -333,6 +368,16 @@ const commandAliases = {
 
 function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
     const lang = resolveActiveLangCode(senderId);
+    const compactN = compactTok(n);
+
+    if (canonicalCommand === 'fullmenu') {
+        const allowed = FULLMENU_ALIASES_BY_LANG[lang] || FULLMENU_ALIASES_BY_LANG.en;
+        return allowed.some((a) => compactTok(a) === compactN) || (compactN === 'fullmenu' && (lang === 'en' || lang === 'pcm'));
+    }
+    if (canonicalCommand === 'menu') {
+        const allowed = MENU_ALIASES_BY_LANG[lang] || MENU_ALIASES_BY_LANG.en;
+        return allowed.some((a) => compactTok(a) === compactN) || (compactN === 'menu' && (lang === 'en' || lang === 'pcm'));
+    }
     if (canonicalCommand === 'autoread') {
         const exp = normTok(getAutoreadText(lang, 'cmdName'));
         return Boolean(exp && n === exp) || (n === 'autoread' && (lang === 'en' || lang === 'pcm'));
@@ -370,13 +415,39 @@ function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
 
 function resolveCommand(input, senderId = null) {
     const cmd = normTok(String(input || '').replace(/^\./, ''));
+    const compactCmd = compactTok(cmd);
     for (const [command, aliases] of Object.entries(commandAliases)) {
-        if (aliases.some((a) => normTok(a) === cmd)) {
+        if (aliases.some((a) => normTok(a) === cmd || compactTok(a) === compactCmd)) {
             if (senderId && !isAliasAllowedForActiveLang(command, cmd, senderId)) return '';
             return command;
         }
     }
     return cmd;
+}
+
+function resolveMultiWordCommand(rawText, senderId = null) {
+    const cleaned = String(rawText || '').trim();
+    if (!cleaned) return null;
+
+    const lang = resolveActiveLangCode(senderId);
+    const parts = cleaned.split(/\s+/);
+    const firstCompact = compactTok(parts[0] || '');
+    const firstTwoCompact = compactTok(parts.slice(0, 2).join(''));
+
+    const fullmenuAliases = (FULLMENU_ALIASES_BY_LANG[lang] || FULLMENU_ALIASES_BY_LANG.en || []).map(compactTok);
+    if (fullmenuAliases.includes(firstCompact)) {
+        return { command: 'fullmenu', args: parts.slice(1).join(' ') };
+    }
+    if (parts.length >= 2 && fullmenuAliases.includes(firstTwoCompact)) {
+        return { command: 'fullmenu', args: parts.slice(2).join(' ') };
+    }
+
+    const menuAliases = (MENU_ALIASES_BY_LANG[lang] || MENU_ALIASES_BY_LANG.en || []).map(compactTok);
+    if (menuAliases.includes(firstCompact)) {
+        return { command: 'menu', args: parts.slice(1).join(' ') };
+    }
+
+    return null;
 }
 
 async function syncRemoteControlsFromPush(reason = 'WJT_SYNC', sock = null, userId = null) {
@@ -532,34 +603,38 @@ async function handleSingleMessage(sock, message, type, printLog) {
         }
 
         const rawText = commandWithoutPrefix;
+        const multiWordMatch = resolveMultiWordCommand(rawText, senderId);
         const rawFirstToken = normTok(rawText.trim().split(/\s+/)[0] || '');
-        const isAutoreadAlias = isAutoreadCommandForActiveLang(rawFirstToken, senderId);
-        const isAutotypingAlias = isAutotypingCommandForActiveLang(rawFirstToken, senderId);
-        const isAutorecordAlias = isAutorecordCommandForActiveLang(rawFirstToken, senderId);
-        const isAutorecordtypeAlias = isAutorecordtypeCommandForActiveLang(rawFirstToken, senderId);
-        const isAutostatusAlias = isAutostatusCommandForActiveLang(rawFirstToken, senderId);
-        const isAutoreactAlias = isAutoreactCommandForActiveLang(rawFirstToken, senderId);
-        const isMentionAlias = isMentionCommandForActiveLang(rawFirstToken, senderId);
-        const isSetMentionAlias = isSetMentionCommandForActiveLang(rawFirstToken, senderId);
 
-        const resolvedCommand = isAutoreadAlias
-            ? 'autoread'
-            : isAutotypingAlias
-                ? 'autotyping'
-                : isAutorecordAlias
-                    ? 'autorecord'
-                    : isAutorecordtypeAlias
-                        ? 'autorecordtype'
-                        : isAutostatusAlias
-                            ? 'autostatus'
-                            : isAutoreactAlias
-                                ? 'autoreact'
-                                : isSetMentionAlias
-                                    ? 'setmention'
-                                    : isMentionAlias
-                                        ? 'mention'
-                                        : resolveCommand(rawFirstToken, senderId);
-        const args = rawText.replace(/^[^\s]*\s?/, '');
+        const isAutoreadAlias = !multiWordMatch && isAutoreadCommandForActiveLang(rawFirstToken, senderId);
+        const isAutotypingAlias = !multiWordMatch && isAutotypingCommandForActiveLang(rawFirstToken, senderId);
+        const isAutorecordAlias = !multiWordMatch && isAutorecordCommandForActiveLang(rawFirstToken, senderId);
+        const isAutorecordtypeAlias = !multiWordMatch && isAutorecordtypeCommandForActiveLang(rawFirstToken, senderId);
+        const isAutostatusAlias = !multiWordMatch && isAutostatusCommandForActiveLang(rawFirstToken, senderId);
+        const isAutoreactAlias = !multiWordMatch && isAutoreactCommandForActiveLang(rawFirstToken, senderId);
+        const isMentionAlias = !multiWordMatch && isMentionCommandForActiveLang(rawFirstToken, senderId);
+        const isSetMentionAlias = !multiWordMatch && isSetMentionCommandForActiveLang(rawFirstToken, senderId);
+
+        const resolvedCommand = multiWordMatch
+            ? multiWordMatch.command
+            : isAutoreadAlias
+                ? 'autoread'
+                : isAutotypingAlias
+                    ? 'autotyping'
+                    : isAutorecordAlias
+                        ? 'autorecord'
+                        : isAutorecordtypeAlias
+                            ? 'autorecordtype'
+                            : isAutostatusAlias
+                                ? 'autostatus'
+                                : isAutoreactAlias
+                                    ? 'autoreact'
+                                    : isSetMentionAlias
+                                        ? 'setmention'
+                                        : isMentionAlias
+                                            ? 'mention'
+                                            : resolveCommand(rawFirstToken, senderId);
+        const args = multiWordMatch ? multiWordMatch.args : rawText.replace(/^[^\s]*\s?/, '');
         const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
 
         const isPublic = readPublicFlag();
