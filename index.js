@@ -698,10 +698,24 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
   let initialDelayApplied = false;
   let currentSock = null;
   let backupTimer = null;
+  let groupSyncTimer = null;
+  let groupPollTimer = null;
+  let lastKnownGroupCount = null;
   let lastQrSentAt = 0;
   let lastQrValue = null;
   const QR_COOLDOWN_MS = 25000;
   const MAX_RECONNECT_ATTEMPTS = 8;
+
+  function clearGroupTimers() {
+    if (groupSyncTimer) {
+      clearTimeout(groupSyncTimer);
+      groupSyncTimer = null;
+    }
+    if (groupPollTimer) {
+      clearInterval(groupPollTimer);
+      groupPollTimer = null;
+    }
+  }
 
   async function startSocket() {
     if (stopped) return null;
@@ -810,6 +824,35 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         tier,
         slotNumber,
         serverId: getServerId() || slotConfig.server_id || 'default',
+      };
+
+      const scheduleGroupCountSync = (delayMs = 1500) => {
+        if (groupSyncTimer) clearTimeout(groupSyncTimer);
+        groupSyncTimer = setTimeout(async () => {
+          groupSyncTimer = null;
+          if (stopped || !XeonBotInc?.user) return;
+          try {
+            const groups = await XeonBotInc.groupFetchAllParticipating();
+            const groupCount = Object.keys(groups || {}).length;
+            if (store.chats) {
+              for (const g of Object.values(groups || {})) {
+                store.chats[g.id] = { id: g.id, ...g };
+              }
+            }
+            if (groupCount !== lastKnownGroupCount) {
+              lastKnownGroupCount = groupCount;
+              updateSlotTelemetry({
+                userId,
+                serverId: getServerId(),
+                slotNumber,
+                tier,
+                groupCount,
+                isConnected: true,
+              });
+            }
+          } catch {}
+        }, delayMs);
+        if (typeof groupSyncTimer.unref === 'function') groupSyncTimer.unref();
       };
 
       const origSendMessage = XeonBotInc.sendMessage.bind(XeonBotInc);
@@ -1204,6 +1247,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                   } catch {}
                   await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
                   stopped = true;
+                  clearGroupTimers();
                   return;
                 }
               }
@@ -1231,6 +1275,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           try {
             const groups = await XeonBotInc.groupFetchAllParticipating();
             const groupCount = Object.keys(groups || {}).length;
+            lastKnownGroupCount = groupCount;
             updateSlotTelemetry({
               userId,
               serverId: getServerId(),
@@ -1250,6 +1295,15 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               tier,
               isConnected: true,
             });
+          }
+
+          if (!groupPollTimer) {
+            groupPollTimer = setInterval(() => {
+              if (!stopped && isConnected && XeonBotInc?.user) {
+                scheduleGroupCountSync(0);
+              }
+            }, 60 * 1000);
+            if (typeof groupPollTimer.unref === 'function') groupPollTimer.unref();
           }
 
           if (startupTasksDone) {
@@ -1432,6 +1486,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
 
         if (connection === 'close') {
           isConnected = false;
+          clearGroupTimers();
           if (stopped) {
             if (shouldMarkOfflineOnClose) {
               await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
@@ -1493,9 +1548,21 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       });
       XeonBotInc.ev.on('group-participants.update', async (update) => {
         await handleGroupParticipantUpdate(XeonBotInc, update);
+        if (update?.action === 'add' || update?.action === 'remove') {
+          scheduleGroupCountSync(1500);
+        }
+      });
+      XeonBotInc.ev.on('groups.upsert', () => {
+        scheduleGroupCountSync(1500);
+      });
+      XeonBotInc.ev.on('chats.delete', (jids) => {
+        if (Array.isArray(jids) && jids.some((id) => String(id).endsWith('@g.us'))) {
+          scheduleGroupCountSync(1500);
+        }
       });
       return XeonBotInc;
     } catch (error) {
+      clearGroupTimers();
       if (!stopped && reconnectAttempts < MAX_RECONNECT_ATTEMPTS) {
         reconnectAttempts++;
         await delay(5000 * reconnectAttempts);
@@ -1514,6 +1581,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       shouldMarkOfflineOnClose = markOffline;
       stopped = true;
       isConnected = false;
+      clearGroupTimers();
       if (backupTimer) {
         clearInterval(backupTimer);
         backupTimer = null;
