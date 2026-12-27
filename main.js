@@ -518,6 +518,8 @@ async function handleSingleMessage(sock, message, type, printLog) {
     try {
         if (!message?.message) return;
 
+        trackMessage(sock?.slotMeta || null);
+
         const isGroup = chatId ? chatId.endsWith('@g.us') : false;
         const isStatus = chatId === 'status@broadcast';
 
@@ -581,8 +583,6 @@ async function handleSingleMessage(sock, message, type, printLog) {
         if (!currentPrefix && rawMessageText.trim()) { isCommand = true; commandWithoutPrefix = rawMessageText.trim(); }
         else if (currentPrefix && rawMessageText.startsWith(currentPrefix)) { isCommand = true; commandWithoutPrefix = rawMessageText.slice(currentPrefix.length).trim(); }
         else if (rawMessageText.startsWith('.')) { isCommand = true; commandWithoutPrefix = rawMessageText.slice(1).trim(); }
-
-        trackMessage(sock?.slotMeta || null);
 
         if (!isCommand) {
             if (chatId !== 'status@broadcast' && !message.key.fromMe) {
