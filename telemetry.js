@@ -34,6 +34,7 @@ const ROLLING_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const GLOBAL_CMD_FILE = path.join(__dirname, 'data', 'global_commands.json');
 const SEEN_INGEST_TTL_MS = 10 * 60 * 1000;
+const MAX_SEEN_INGEST_IDS = 5000;
 
 const state = {
   pendingMessages: 0,
@@ -178,12 +179,21 @@ function buildGlobalTopCommands(limit = 4) {
     }));
 }
 
-function isDuplicateIngestBatch(batchId) {
-  if (!batchId) return false;
-  const now = Date.now();
+function pruneSeenIngestIds(now = Date.now()) {
   for (const [id, exp] of seenIngestIds.entries()) {
     if (exp <= now) seenIngestIds.delete(id);
   }
+  while (seenIngestIds.size > MAX_SEEN_INGEST_IDS) {
+    const oldestKey = seenIngestIds.keys().next().value;
+    if (oldestKey === undefined) break;
+    seenIngestIds.delete(oldestKey);
+  }
+}
+
+function isDuplicateIngestBatch(batchId) {
+  if (!batchId) return false;
+  const now = Date.now();
+  pruneSeenIngestIds(now);
   if (seenIngestIds.has(batchId)) return true;
   seenIngestIds.set(batchId, now + SEEN_INGEST_TTL_MS);
   return false;
@@ -199,8 +209,11 @@ function resolveDefaultServerId() {
   return 'default';
 }
 
-function slotKey(serverId, slotNumber) {
-  return `${String(serverId || 'default')}:${Number(slotNumber || 1)}`;
+function slotKey(userId, serverId, slotNumber) {
+  const uid = String(userId || 'anon').trim().toLowerCase();
+  const sid = String(serverId || 'default').trim().toLowerCase();
+  const num = Number(slotNumber || 1);
+  return `${uid}:${sid}:${num}`;
 }
 
 function supabaseHeaders() {
@@ -225,13 +238,14 @@ async function callRpc(fnName, body) {
 }
 
 function ensureSlot(meta) {
+  const resolvedUserId = meta?.userId || state.primaryUserId || BOT_USER_ID || null;
   const serverId = String(meta?.serverId || resolveDefaultServerId());
   const slotNumber = Number(meta?.slotNumber || 1);
-  const key = slotKey(serverId, slotNumber);
+  const key = slotKey(resolvedUserId, serverId, slotNumber);
 
   if (!state.slots.has(key)) {
     state.slots.set(key, {
-      userId: meta?.userId || state.primaryUserId || BOT_USER_ID || null,
+      userId: resolvedUserId,
       serverId,
       slotNumber,
       tier: String(meta?.tier || process.env.BOT_TIER || 'free').toLowerCase(),
@@ -307,8 +321,8 @@ async function pushToHubNow() {
     const snap = buildSnapshotObject();
     const commandDeltas = { ...state.pendingHubCommandDeltas };
     state.pendingHubCommandDeltas = {};
-    const batchId =
-      Object.keys(commandDeltas).length > 0 ? crypto.randomUUID() : null;
+    const hasDeltas = Object.keys(commandDeltas).length > 0;
+    const batchId = hasDeltas ? crypto.randomUUID() : null;
 
     const slotsToSend =
       snap.slots.length > 0
@@ -331,15 +345,21 @@ async function pushToHubNow() {
       ...(TELEMETRY_HUB_SECRET ? { 'x-telemetry-secret': TELEMETRY_HUB_SECRET } : {}),
     };
 
-    let sentOk = true;
+    const deltaTargetIdx = slotsToSend.findIndex(
+      (slot) => slot.serverId && slot.serverId !== 'default'
+    );
+    let deltaAcked = !hasDeltas || deltaTargetIdx === -1;
+
     for (let i = 0; i < slotsToSend.length; i++) {
       const slot = slotsToSend[i];
       if (!slot.serverId || slot.serverId === 'default') continue;
+
+      const attachDeltas = hasDeltas && i === deltaTargetIdx;
       const res = await fetch(ingestUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify({
-          batchId: i === 0 ? batchId : null,
+          batchId: attachDeltas ? batchId : null,
           userId: slot.userId || snap.userId,
           serverId: slot.serverId,
           tier: slot.tier,
@@ -348,14 +368,17 @@ async function pushToHubNow() {
           messagesCount: slot.messagesCount,
           commandsCount: slot.commandsCount,
           connectedAt: slot.connectedAt,
-          commandDeltas: i === 0 ? commandDeltas : {},
+          commandDeltas: attachDeltas ? commandDeltas : {},
           topCommands: snap.topCommands,
         }),
       }).catch(() => null);
-      if (!res || !res.ok) sentOk = false;
+
+      if (res && res.ok && attachDeltas) {
+        deltaAcked = true;
+      }
     }
 
-    if (!sentOk && Object.keys(commandDeltas).length > 0) {
+    if (!deltaAcked && hasDeltas) {
       for (const [cmd, delta] of Object.entries(commandDeltas)) {
         state.pendingHubCommandDeltas[cmd] =
           Number(state.pendingHubCommandDeltas[cmd] || 0) + Number(delta || 0);
