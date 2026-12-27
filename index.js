@@ -55,6 +55,12 @@ require('dotenv').config();
 const { Boom } = require('@hapi/boom');
 const mainMod = require('./main');
 const { handleMessages, handleGroupParticipantUpdate } = mainMod;
+const {
+  startTelemetryServer,
+  seedTotalsFromSupabase,
+  updateSlotTelemetry,
+  flushToSupabase,
+} = require('./telemetry');
 
 let attachSelfChatStickerSaver = null;
 for (const candidate of ['./utils/stickerSaver', './lib/stickerSaver', './stickerSaver']) {
@@ -272,6 +278,13 @@ async function markOfflineInSupabase(
   { updateSettings = true, clearCode = true } = {}
 ) {
   try {
+    updateSlotTelemetry({
+      userId,
+      serverId: getServerId(),
+      slotNumber,
+      isConnected: false,
+    });
+
     if (userId && slotNumber) {
       const patch = { bot_status: 'offline' };
       if (clearCode) patch.pairing_code = null;
@@ -1209,6 +1222,28 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           );
           await markConnectedInSupabase(userId, tier, slotNumber, linkedNumber);
 
+          try {
+            const groups = await XeonBotInc.groupFetchAllParticipating();
+            const groupCount = Object.keys(groups || {}).length;
+            updateSlotTelemetry({
+              userId,
+              serverId: getServerId(),
+              slotNumber,
+              groupCount,
+              isConnected: true,
+            });
+            for (const g of Object.values(groups)) {
+              if (store.chats) store.chats[g.id] = { id: g.id, ...g };
+            }
+          } catch (e) {
+            updateSlotTelemetry({
+              userId,
+              serverId: getServerId(),
+              slotNumber,
+              isConnected: true,
+            });
+          }
+
           if (startupTasksDone) {
             await appendSlotLog(
               slotNumber,
@@ -1219,12 +1254,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           }
           startupTasksDone = true;
 
-          try {
-            const groups = await XeonBotInc.groupFetchAllParticipating();
-            for (const g of Object.values(groups)) {
-              if (store.chats) store.chats[g.id] = { id: g.id, ...g };
-            }
-          } catch (e) {}
           if (!backupTimer) {
             backupTimer = setInterval(() => {
               if (stopped) return;
@@ -1398,6 +1427,13 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           if (stopped) {
             if (shouldMarkOfflineOnClose) {
               await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
+            } else {
+              updateSlotTelemetry({
+                userId,
+                serverId: getServerId(),
+                slotNumber,
+                isConnected: false,
+              });
             }
             return;
           }
@@ -1481,6 +1517,13 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           updateSettings: true,
           clearCode: true,
         });
+      } else {
+        updateSlotTelemetry({
+          userId,
+          serverId: getServerId(),
+          slotNumber,
+          isConnected: false,
+        });
       }
     },
   };
@@ -1518,6 +1561,8 @@ async function syncBotSlots() {
     if (!Array.isArray(rows) || rows.length === 0) return;
 
     const ownerUserId = rows[0]?.user_id || process.env.USER_ID;
+    seedTotalsFromSupabase(ownerUserId).catch(() => {});
+
     const accountStatus = await fetchUserBanStatusCached(ownerUserId);
     if (accountStatus === 'banned' || accountStatus === 'permanently_banned') {
       isInitialBoot = false;
@@ -1742,6 +1787,8 @@ if (process.stdin && typeof process.stdin.on === 'function') {
 }
 
 log(c.cyan + 'Starting WALLYJAYTECH-MD Bot Manager...' + c.reset);
+startTelemetryServer();
+seedTotalsFromSupabase(process.env.USER_ID || null).catch(() => {});
 syncBotSlots().catch((error) => {
   log(c.red + 'Fatal error: ' + error.message + c.reset);
   process.exit(1);
@@ -1761,6 +1808,7 @@ async function handleShutdownSignal() {
   clearInterval(slotSyncTimer);
   clearInterval(storeTimer);
   clearInterval(gcTimer);
+  await flushToSupabase().catch(() => {});
   await flushSlotLogs().catch(() => {});
   for (const [, entry] of activeRunners.entries()) {
     await entry.runner.stop({ markOffline: true });
