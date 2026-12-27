@@ -54,7 +54,7 @@ let ingestScheduled = false;
 let ingestInFlight = false;
 let ingestPendingAgain = false;
 let serverStarted = false;
-let flushTimer = null;
+let debouncedFlushTimer = null;
 let heartbeatTimer = null;
 let shutdownHooksAttached = false;
 let flushingPromise = null;
@@ -226,6 +226,16 @@ function scheduleHubIngest(delayMs = 250) {
   if (typeof timer.unref === 'function') timer.unref();
 }
 
+function scheduleSupabaseFlush(delayMs = 5000) {
+  if (!SUPABASE_URL || !SUPABASE_KEY) return;
+  if (debouncedFlushTimer) clearTimeout(debouncedFlushTimer);
+  debouncedFlushTimer = setTimeout(() => {
+    debouncedFlushTimer = null;
+    flushToSupabase().catch(() => {});
+  }, delayMs);
+  if (typeof debouncedFlushTimer.unref === 'function') debouncedFlushTimer.unref();
+}
+
 function scheduleBroadcast() {
   scheduleHubIngest(250);
 
@@ -257,6 +267,7 @@ function trackMessage(meta = null) {
   slot.messagesCount += 1;
   slot.pendingMessages += 1;
   scheduleBroadcast();
+  scheduleSupabaseFlush(5000);
 }
 
 function trackCommand(commandName, meta = null) {
@@ -276,6 +287,7 @@ function trackCommand(commandName, meta = null) {
   slot.commandsCount += 1;
   slot.pendingCommands += 1;
   scheduleBroadcast();
+  scheduleSupabaseFlush(5000);
 }
 
 function updateSlotTelemetry({
@@ -427,6 +439,10 @@ function attachShutdownHooks() {
   shutdownHooksAttached = true;
 
   const onSignal = (sig) => {
+    if (debouncedFlushTimer) {
+      clearTimeout(debouncedFlushTimer);
+      debouncedFlushTimer = null;
+    }
     Promise.race([
       Promise.allSettled([flushToSupabase(), pushToHubNow()]),
       new Promise((resolve) => setTimeout(resolve, 2000)),
@@ -505,11 +521,6 @@ function startTelemetryServer() {
     }, HUB_HEARTBEAT_MS);
     if (typeof heartbeatTimer.unref === 'function') heartbeatTimer.unref();
   }
-
-  flushTimer = setInterval(() => {
-    flushToSupabase().catch(() => {});
-  }, 30 * 60 * 1000);
-  if (typeof flushTimer.unref === 'function') flushTimer.unref();
 }
 
 module.exports = {
