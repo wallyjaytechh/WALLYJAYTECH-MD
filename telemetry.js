@@ -11,6 +11,22 @@ const BOT_USER_ID = (process.env.BOT_USER_ID || process.env.USER_ID || '').trim(
 const TELEMETRY_PORT = Number(process.env.TELEMETRY_PORT || process.env.SERVER_PORT || 3001);
 const TELEMETRY_SECRET = process.env.TELEMETRY_SECRET || '';
 
+// Hub ingest settings (survives container redeploys & IP changes)
+const TELEMETRY_HUB_URL = (
+  process.env.TELEMETRY_HUB_URL ||
+  process.env.TELEMETRY_INGEST_URL ||
+  'https://telemetry.wallyjaytech-md.online'
+)
+  .trim()
+  .replace(/\/+$/, '');
+const TELEMETRY_HUB_SECRET = (
+  process.env.TELEMETRY_HUB_SECRET ||
+  process.env.BOT_TELEMETRY_SECRET ||
+  TELEMETRY_SECRET ||
+  ''
+).trim();
+const HUB_HEARTBEAT_MS = Number(process.env.TELEMETRY_HEARTBEAT_MS || 5000);
+
 function resolveDefaultServerId() {
   if (process.env.SERVER_ID) return String(process.env.SERVER_ID).trim();
   const fullUuid = String(process.env.P_SERVER_UUID || '').trim();
@@ -30,8 +46,12 @@ const state = {
 
 const clients = new Set();
 let broadcastScheduled = false;
+let ingestScheduled = false;
+let ingestInFlight = false;
+let ingestPendingAgain = false;
 let serverStarted = false;
 let flushTimer = null;
+let heartbeatTimer = null;
 let shutdownHooksAttached = false;
 let flushingPromise = null;
 
@@ -86,7 +106,7 @@ function ensureSlot(meta) {
   return slot;
 }
 
-function buildSnapshot() {
+function buildSnapshotObject() {
   const topCommands = Object.entries(state.commandCounts)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 4)
@@ -105,7 +125,7 @@ function buildSnapshot() {
 
   const totalGroups = slotList.reduce((sum, s) => sum + (Number(s.groupCount) || 0), 0);
 
-  return JSON.stringify({
+  return {
     userId: state.primaryUserId || BOT_USER_ID || slotList[0]?.userId || null,
     serverId: resolveDefaultServerId(),
     totalMessages: state.totalMessages,
@@ -114,10 +134,92 @@ function buildSnapshot() {
     slots: slotList,
     topCommands,
     ts: Date.now(),
-  });
+  };
+}
+
+function buildSnapshot() {
+  return JSON.stringify(buildSnapshotObject());
+}
+
+function buildIngestUrl() {
+  if (!TELEMETRY_HUB_URL) return '';
+  if (TELEMETRY_HUB_URL.endsWith('/telemetry/ingest')) return TELEMETRY_HUB_URL;
+  return `${TELEMETRY_HUB_URL}/telemetry/ingest`;
+}
+
+async function pushToHubNow() {
+  const ingestUrl = buildIngestUrl();
+  if (!ingestUrl || typeof fetch !== 'function') return;
+
+  if (ingestInFlight) {
+    ingestPendingAgain = true;
+    return;
+  }
+
+  ingestInFlight = true;
+  try {
+    const snap = buildSnapshotObject();
+    const slotsToSend =
+      snap.slots.length > 0
+        ? snap.slots
+        : [
+            {
+              userId: snap.userId,
+              serverId: snap.serverId,
+              slotNumber: 1,
+              tier: String(process.env.BOT_TIER || 'free').toLowerCase(),
+              groupCount: 0,
+              messagesCount: snap.totalMessages,
+              commandsCount: snap.totalCommands,
+              connectedAt: null,
+            },
+          ];
+
+    const headers = {
+      'Content-Type': 'application/json',
+      ...(TELEMETRY_HUB_SECRET ? { 'x-telemetry-secret': TELEMETRY_HUB_SECRET } : {}),
+    };
+
+    for (const slot of slotsToSend) {
+      if (!slot.serverId || slot.serverId === 'default') continue;
+      await fetch(ingestUrl, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          userId: slot.userId || snap.userId,
+          serverId: slot.serverId,
+          tier: slot.tier,
+          slotNumber: slot.slotNumber,
+          groupCount: slot.groupCount,
+          messagesCount: slot.messagesCount,
+          commandsCount: slot.commandsCount,
+          connectedAt: slot.connectedAt,
+          topCommands: snap.topCommands,
+        }),
+      }).catch(() => {});
+    }
+  } finally {
+    ingestInFlight = false;
+    if (ingestPendingAgain) {
+      ingestPendingAgain = false;
+      scheduleHubIngest(150);
+    }
+  }
+}
+
+function scheduleHubIngest(delayMs = 250) {
+  if (!TELEMETRY_HUB_URL || ingestScheduled) return;
+  ingestScheduled = true;
+  const timer = setTimeout(() => {
+    ingestScheduled = false;
+    pushToHubNow().catch(() => {});
+  }, delayMs);
+  if (typeof timer.unref === 'function') timer.unref();
 }
 
 function scheduleBroadcast() {
+  scheduleHubIngest(250);
+
   if (broadcastScheduled || clients.size === 0) return;
   broadcastScheduled = true;
   setTimeout(() => {
@@ -131,7 +233,7 @@ function scheduleBroadcast() {
         clients.delete(res);
       }
     }
-  }, 1000);
+  }, 500);
 }
 
 function trackMessage(meta = null) {
@@ -278,7 +380,7 @@ function attachShutdownHooks() {
 
   const onSignal = (sig) => {
     Promise.race([
-      flushToSupabase(),
+      Promise.allSettled([flushToSupabase(), pushToHubNow()]),
       new Promise((resolve) => setTimeout(resolve, 2000)),
     ]).finally(() => {
       process.stderr.write(`[telemetry] flushed on ${sig}\n`);
@@ -346,6 +448,15 @@ function startTelemetryServer() {
   server.listen(TELEMETRY_PORT, '0.0.0.0', () => {
     process.stderr.write(`[telemetry] SSE stream listening on port ${TELEMETRY_PORT}\n`);
   });
+
+  scheduleHubIngest(500);
+
+  if (HUB_HEARTBEAT_MS > 0) {
+    heartbeatTimer = setInterval(() => {
+      pushToHubNow().catch(() => {});
+    }, HUB_HEARTBEAT_MS);
+    if (typeof heartbeatTimer.unref === 'function') heartbeatTimer.unref();
+  }
 
   flushTimer = setInterval(() => {
     flushToSupabase().catch(() => {});
