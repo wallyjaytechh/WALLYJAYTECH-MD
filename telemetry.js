@@ -141,12 +141,14 @@ function buildSnapshotObject() {
   }));
 
   const totalGroups = slotList.reduce((sum, s) => sum + (Number(s.groupCount) || 0), 0);
+  const slotMessagesSum = slotList.reduce((sum, s) => sum + (Number(s.messagesCount) || 0), 0);
+  const slotCommandsSum = slotList.reduce((sum, s) => sum + (Number(s.commandsCount) || 0), 0);
 
   return {
     userId: state.primaryUserId || BOT_USER_ID || slotList[0]?.userId || null,
     serverId: resolveDefaultServerId(),
-    totalMessages: state.totalMessages,
-    totalCommands: state.totalCommands,
+    totalMessages: Math.max(state.totalMessages, slotMessagesSum),
+    totalCommands: Math.max(state.totalCommands, slotCommandsSum),
     totalGroups,
     slots: slotList,
     topCommands,
@@ -335,7 +337,7 @@ async function seedTotalsFromSupabase(userId) {
         { headers: supabaseHeaders() }
       ),
       fetch(
-        `${SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(targetId)}&select=server_id,slot_number,tier,connected_at,bot_status`,
+        `${SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(targetId)}&select=server_id,slot_number,tier,connected_at,bot_status,group_count,messages_count,commands_count`,
         { headers: supabaseHeaders() }
       ),
     ]);
@@ -363,6 +365,11 @@ async function seedTotalsFromSupabase(userId) {
           if (row.connected_at) {
             slot.connectedAt = pickEarliestIso(slot.connectedAt, row.connected_at);
           }
+          if (typeof row.group_count === 'number') {
+            slot.groupCount = Math.max(slot.groupCount, Number(row.group_count || 0));
+          }
+          slot.messagesCount = Math.max(slot.messagesCount, Number(row.messages_count || 0));
+          slot.commandsCount = Math.max(slot.commandsCount, Number(row.commands_count || 0));
         }
       }
     }
