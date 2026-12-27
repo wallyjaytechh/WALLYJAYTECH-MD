@@ -805,7 +805,12 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       });
 
       currentSock = XeonBotInc;
-      XeonBotInc.slotMeta = { userId, tier, slotNumber, serverId: getServerId() };
+      XeonBotInc.slotMeta = {
+        userId,
+        tier,
+        slotNumber,
+        serverId: getServerId() || slotConfig.server_id || 'default',
+      };
 
       const origSendMessage = XeonBotInc.sendMessage.bind(XeonBotInc);
       XeonBotInc.sendMessage = async (jid, content, options) => {
@@ -1170,7 +1175,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           if (linkedNumber && userId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
             try {
               const dupRes = await fetch(
-                `${process.env.SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(userId)}&tier=eq.${encodeURIComponent(tier)}&slot_number=neq.${slotNumber}&select=slot_number,whatsapp_number`,
+                `${process.env.SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(userId)}&slot_number=neq.${slotNumber}&select=tier,slot_number,whatsapp_number`,
                 {
                   headers: {
                     apikey: process.env.SUPABASE_SERVICE_KEY,
@@ -1187,7 +1192,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                   await appendSlotLog(
                     slotNumber,
                     c.red +
-                      `❌ [Error] +${linkedNumber} is already linked to ${tier.toUpperCase()} Bot ${dup.slot_number}. Use a different WhatsApp number.` +
+                      `❌ [Error] +${linkedNumber} is already linked to ${String(dup.tier || tier).toUpperCase()} Bot ${dup.slot_number}. Use a different WhatsApp number.` +
                       c.reset,
                     tier
                   );
