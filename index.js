@@ -282,6 +282,7 @@ async function markOfflineInSupabase(
       userId,
       serverId: getServerId(),
       slotNumber,
+      tier,
       isConnected: false,
     });
 
@@ -804,7 +805,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
       });
 
       currentSock = XeonBotInc;
-      XeonBotInc.slotMeta = { userId, tier, slotNumber };
+      XeonBotInc.slotMeta = { userId, tier, slotNumber, serverId: getServerId() };
 
       const origSendMessage = XeonBotInc.sendMessage.bind(XeonBotInc);
       XeonBotInc.sendMessage = async (jid, content, options) => {
@@ -1229,6 +1230,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               userId,
               serverId: getServerId(),
               slotNumber,
+              tier,
               groupCount,
               isConnected: true,
             });
@@ -1240,6 +1242,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               userId,
               serverId: getServerId(),
               slotNumber,
+              tier,
               isConnected: true,
             });
           }
@@ -1432,6 +1435,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 userId,
                 serverId: getServerId(),
                 slotNumber,
+                tier,
                 isConnected: false,
               });
             }
@@ -1522,6 +1526,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           userId,
           serverId: getServerId(),
           slotNumber,
+          tier,
           isConnected: false,
         });
       }
@@ -1549,6 +1554,8 @@ async function fetchServerSlotsFromSupabase() {
   }
 }
 
+let totalsSeeded = false;
+
 async function syncBotSlots() {
   if (isSyncing) {
     pendingSyncAfterCurrent = true;
@@ -1561,7 +1568,10 @@ async function syncBotSlots() {
     if (!Array.isArray(rows) || rows.length === 0) return;
 
     const ownerUserId = rows[0]?.user_id || process.env.USER_ID;
-    seedTotalsFromSupabase(ownerUserId).catch(() => {});
+    if (!totalsSeeded && ownerUserId) {
+      totalsSeeded = true;
+      seedTotalsFromSupabase(ownerUserId).catch(() => {});
+    }
 
     const accountStatus = await fetchUserBanStatusCached(ownerUserId);
     if (accountStatus === 'banned' || accountStatus === 'permanently_banned') {
@@ -1788,7 +1798,10 @@ if (process.stdin && typeof process.stdin.on === 'function') {
 
 log(c.cyan + 'Starting WALLYJAYTECH-MD Bot Manager...' + c.reset);
 startTelemetryServer();
-seedTotalsFromSupabase(process.env.USER_ID || null).catch(() => {});
+if (process.env.USER_ID) {
+  totalsSeeded = true;
+  seedTotalsFromSupabase(process.env.USER_ID).catch(() => {});
+}
 syncBotSlots().catch((error) => {
   log(c.red + 'Fatal error: ' + error.message + c.reset);
   process.exit(1);
