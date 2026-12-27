@@ -32,6 +32,8 @@ const clients = new Set();
 let broadcastScheduled = false;
 let serverStarted = false;
 let flushTimer = null;
+let shutdownHooksAttached = false;
+let flushingPromise = null;
 
 function slotKey(serverId, slotNumber) {
   return `${String(serverId || 'default')}:${Number(slotNumber || 1)}`;
@@ -214,57 +216,83 @@ async function seedTotalsFromSupabase(userId) {
 }
 
 async function flushToSupabase() {
-  const targetId =
-    state.primaryUserId || BOT_USER_ID || Array.from(state.slots.values())[0]?.userId;
-  if (!SUPABASE_URL || !SUPABASE_KEY || !targetId) return;
-  if (state.pendingMessages === 0 && state.pendingCommands === 0) return;
+  if (flushingPromise) return flushingPromise;
 
-  const msgDelta = state.pendingMessages;
-  const cmdDelta = state.pendingCommands;
-  const cmdMap = { ...state.pendingCommandCounts };
+  flushingPromise = (async () => {
+    const targetId =
+      state.primaryUserId || BOT_USER_ID || Array.from(state.slots.values())[0]?.userId;
+    if (!SUPABASE_URL || !SUPABASE_KEY || !targetId) return;
+    if (state.pendingMessages === 0 && state.pendingCommands === 0) return;
 
-  state.pendingMessages = 0;
-  state.pendingCommands = 0;
-  state.pendingCommandCounts = {};
+    const msgDelta = state.pendingMessages;
+    const cmdDelta = state.pendingCommands;
+    const cmdMap = { ...state.pendingCommandCounts };
 
-  try {
-    await callRpc('flush_bot_telemetry', {
-      p_user_id: targetId,
-      p_messages_delta: msgDelta,
-      p_commands_delta: cmdDelta,
-      p_command_counts: cmdMap,
-    });
+    state.pendingMessages = 0;
+    state.pendingCommands = 0;
+    state.pendingCommandCounts = {};
 
-    for (const s of state.slots.values()) {
-      if (!s.userId || !s.serverId) continue;
-      const sMsgDelta = Number(s.pendingMessages || 0);
-      const sCmdDelta = Number(s.pendingCommands || 0);
-      s.pendingMessages = 0;
-      s.pendingCommands = 0;
-
-      await callRpc('update_bot_slot_telemetry', {
-        p_user_id: s.userId,
-        p_server_id: String(s.serverId),
-        p_slot_number: Number(s.slotNumber),
-        p_group_count: Number(s.groupCount || 0),
-        p_is_connected: Boolean(s.connectedAt),
-        p_messages_delta: sMsgDelta,
-        p_commands_delta: sCmdDelta,
+    try {
+      await callRpc('flush_bot_telemetry', {
+        p_user_id: targetId,
+        p_messages_delta: msgDelta,
+        p_commands_delta: cmdDelta,
+        p_command_counts: cmdMap,
       });
+
+      for (const s of state.slots.values()) {
+        if (!s.userId || !s.serverId) continue;
+        const sMsgDelta = Number(s.pendingMessages || 0);
+        const sCmdDelta = Number(s.pendingCommands || 0);
+        s.pendingMessages = 0;
+        s.pendingCommands = 0;
+
+        await callRpc('update_bot_slot_telemetry', {
+          p_user_id: s.userId,
+          p_server_id: String(s.serverId),
+          p_slot_number: Number(s.slotNumber),
+          p_group_count: Number(s.groupCount || 0),
+          p_is_connected: Boolean(s.connectedAt),
+          p_messages_delta: sMsgDelta,
+          p_commands_delta: sCmdDelta,
+        });
+      }
+    } catch (err) {
+      state.pendingMessages += msgDelta;
+      state.pendingCommands += cmdDelta;
+      for (const [k, v] of Object.entries(cmdMap)) {
+        state.pendingCommandCounts[k] = (state.pendingCommandCounts[k] || 0) + v;
+      }
+      process.stderr.write(`[telemetry] flush failed: ${err?.message || err}\n`);
     }
-  } catch (err) {
-    state.pendingMessages += msgDelta;
-    state.pendingCommands += cmdDelta;
-    for (const [k, v] of Object.entries(cmdMap)) {
-      state.pendingCommandCounts[k] = (state.pendingCommandCounts[k] || 0) + v;
-    }
-    process.stderr.write(`[telemetry] flush failed: ${err?.message || err}\n`);
-  }
+  })().finally(() => {
+    flushingPromise = null;
+  });
+
+  return flushingPromise;
+}
+
+function attachShutdownHooks() {
+  if (shutdownHooksAttached) return;
+  shutdownHooksAttached = true;
+
+  const onSignal = (sig) => {
+    Promise.race([
+      flushToSupabase(),
+      new Promise((resolve) => setTimeout(resolve, 2000)),
+    ]).finally(() => {
+      process.stderr.write(`[telemetry] flushed on ${sig}\n`);
+    });
+  };
+
+  process.once('SIGTERM', () => onSignal('SIGTERM'));
+  process.once('SIGINT', () => onSignal('SIGINT'));
 }
 
 function startTelemetryServer() {
   if (serverStarted) return;
   serverStarted = true;
+  attachShutdownHooks();
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
