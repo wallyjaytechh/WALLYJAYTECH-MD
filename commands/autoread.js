@@ -374,6 +374,13 @@ async function pushAutoreadToSupabase(normalized, userIdOverride = null) {
         );
         if (!patchRes.ok) {
             console.error('autoread push PATCH HTTP:', patchRes.status);
+        } else {
+            try {
+                const reactionsMod = require('../lib/reactions');
+                if (typeof reactionsMod.syncAutoReactNow === 'function') {
+                    reactionsMod.syncAutoReactNow(activeSockRef).catch(() => {});
+                }
+            } catch (_) {}
         }
     } catch (e) {
         console.error('autoread push error:', e.message);
@@ -1095,7 +1102,19 @@ async function handleAutoreadMessage(sock, msg, overrideConfig = null) {
 
         await sendPlayedReceiptIfVoiceNote(sock, msg, remoteJid, cfg);
 
-        if (cfg.style === 'blue_tick_only' && typeof sock.chatModify === 'function') {
+        if (cfg.style === 'viewed' && !isChannel && typeof sock.chatModify === 'function') {
+            setTimeout(async () => {
+                try {
+                    await sock.chatModify(
+                        {
+                            markRead: true,
+                            lastMessages: [{ key: cleanKey, messageTimestamp: ts }],
+                        },
+                        remoteJid
+                    );
+                } catch (e) {}
+            }, 800);
+        } else if (cfg.style === 'blue_tick_only' && typeof sock.chatModify === 'function') {
             setTimeout(async () => {
                 try {
                     await sock.chatModify(
