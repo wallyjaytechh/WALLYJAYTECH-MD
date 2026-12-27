@@ -1,20 +1,15 @@
-// telemetry.js (CommonJS)
+// telemetry.js (CommonJS, Zero Extra Dependencies)
 const http = require('http');
-const { createClient } = require('@supabase/supabase-js');
 
-const SUPABASE_URL = process.env.SUPABASE_URL;
-const SUPABASE_SERVICE_ROLE_KEY =
-  process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_KEY;
-const BOT_USER_ID = process.env.BOT_USER_ID || process.env.USER_ID || '';
+const SUPABASE_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
+const SUPABASE_KEY = (
+  process.env.SUPABASE_SERVICE_ROLE_KEY ||
+  process.env.SUPABASE_SERVICE_KEY ||
+  ''
+).trim();
+const BOT_USER_ID = (process.env.BOT_USER_ID || process.env.USER_ID || '').trim();
 const TELEMETRY_PORT = Number(process.env.TELEMETRY_PORT || process.env.SERVER_PORT || 3001);
 const TELEMETRY_SECRET = process.env.TELEMETRY_SECRET || '';
-
-const supabaseAdmin =
-  SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
-    ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      })
-    : null;
 
 const state = {
   pendingMessages: 0,
@@ -23,7 +18,8 @@ const state = {
   totalMessages: 0,
   totalCommands: 0,
   commandCounts: {},
-  slots: new Map(), // key: `${serverId}:${slotNumber}` -> { userId, serverId, slotNumber, groupCount, connectedAt }
+  primaryUserId: BOT_USER_ID || null,
+  slots: new Map(),
 };
 
 const clients = new Set();
@@ -33,6 +29,27 @@ let flushTimer = null;
 
 function slotKey(serverId, slotNumber) {
   return `${String(serverId || 'default')}:${Number(slotNumber || 1)}`;
+}
+
+function supabaseHeaders() {
+  return {
+    'Content-Type': 'application/json',
+    apikey: SUPABASE_KEY,
+    Authorization: `Bearer ${SUPABASE_KEY}`,
+  };
+}
+
+async function callRpc(fnName, body) {
+  if (!SUPABASE_URL || !SUPABASE_KEY) return;
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/rpc/${fnName}`, {
+    method: 'POST',
+    headers: supabaseHeaders(),
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) {
+    const txt = await res.text().catch(() => '');
+    throw new Error(`RPC ${fnName} failed (${res.status}): ${txt}`);
+  }
 }
 
 function buildSnapshot() {
@@ -45,7 +62,7 @@ function buildSnapshot() {
   const totalGroups = slotList.reduce((sum, s) => sum + (Number(s.groupCount) || 0), 0);
 
   return JSON.stringify({
-    userId: BOT_USER_ID || slotList[0]?.userId || null,
+    userId: state.primaryUserId || BOT_USER_ID || slotList[0]?.userId || null,
     totalMessages: state.totalMessages,
     totalCommands: state.totalCommands,
     totalGroups,
@@ -90,6 +107,7 @@ function trackCommand(commandName, userId = null) {
 }
 
 function updateSlotTelemetry({ userId, serverId, slotNumber, groupCount, isConnected }) {
+  if (userId && !state.primaryUserId) state.primaryUserId = userId;
   const key = slotKey(serverId, slotNumber);
   const prev = state.slots.get(key) || {
     userId: userId || BOT_USER_ID || null,
@@ -114,38 +132,40 @@ function updateSlotTelemetry({ userId, serverId, slotNumber, groupCount, isConne
   state.slots.set(key, next);
   scheduleBroadcast();
 
-  if (supabaseAdmin && next.userId && next.serverId && typeof isConnected === 'boolean') {
-    supabaseAdmin
-      .rpc('update_bot_slot_telemetry', {
-        p_user_id: next.userId,
-        p_server_id: String(next.serverId),
-        p_slot_number: Number(next.slotNumber),
-        p_group_count: next.groupCount,
-        p_is_connected: isConnected,
-      })
-      .then(null, () => {});
+  if (SUPABASE_URL && SUPABASE_KEY && next.userId && next.serverId && typeof isConnected === 'boolean') {
+    callRpc('update_bot_slot_telemetry', {
+      p_user_id: next.userId,
+      p_server_id: String(next.serverId),
+      p_slot_number: Number(next.slotNumber),
+      p_group_count: next.groupCount,
+      p_is_connected: isConnected,
+    }).catch(() => {});
   }
 }
 
 async function seedTotalsFromSupabase(userId) {
-  const targetId = userId || BOT_USER_ID;
-  if (!supabaseAdmin || !targetId) return;
+  const targetId = userId || state.primaryUserId || BOT_USER_ID;
+  if (!SUPABASE_URL || !SUPABASE_KEY || !targetId) return;
   try {
-    const { data } = await supabaseAdmin
-      .from('user_settings')
-      .select('total_messages_count, total_commands_count')
-      .eq('user_id', targetId)
-      .maybeSingle();
-    if (data) {
-      state.totalMessages = Math.max(state.totalMessages, Number(data.total_messages_count || 0));
-      state.totalCommands = Math.max(state.totalCommands, Number(data.total_commands_count || 0));
+    const res = await fetch(
+      `${SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(targetId)}&select=total_messages_count,total_commands_count&limit=1`,
+      { headers: supabaseHeaders() }
+    );
+    if (!res.ok) return;
+    const rows = await res.json();
+    const row = rows?.[0];
+    if (row) {
+      state.totalMessages = Math.max(state.totalMessages, Number(row.total_messages_count || 0));
+      state.totalCommands = Math.max(state.totalCommands, Number(row.total_commands_count || 0));
+      scheduleBroadcast();
     }
   } catch {}
 }
 
 async function flushToSupabase() {
-  const targetId = BOT_USER_ID || Array.from(state.slots.values())[0]?.userId;
-  if (!supabaseAdmin || !targetId) return;
+  const targetId =
+    state.primaryUserId || BOT_USER_ID || Array.from(state.slots.values())[0]?.userId;
+  if (!SUPABASE_URL || !SUPABASE_KEY || !targetId) return;
   if (state.pendingMessages === 0 && state.pendingCommands === 0) return;
 
   const msgDelta = state.pendingMessages;
@@ -157,7 +177,7 @@ async function flushToSupabase() {
   state.pendingCommandCounts = {};
 
   try {
-    await supabaseAdmin.rpc('flush_bot_telemetry', {
+    await callRpc('flush_bot_telemetry', {
       p_user_id: targetId,
       p_messages_delta: msgDelta,
       p_commands_delta: cmdDelta,
@@ -166,7 +186,7 @@ async function flushToSupabase() {
 
     for (const s of state.slots.values()) {
       if (!s.userId || !s.serverId) continue;
-      await supabaseAdmin.rpc('update_bot_slot_telemetry', {
+      await callRpc('update_bot_slot_telemetry', {
         p_user_id: s.userId,
         p_server_id: String(s.serverId),
         p_slot_number: Number(s.slotNumber),
