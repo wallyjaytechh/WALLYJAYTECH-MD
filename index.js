@@ -958,10 +958,8 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               item?.message?.ephemeralMessage?.message?.viewOnceMessageV2Extension
             );
             if (hasViewOnceWrapper) {
-              await appendSlotLog(
-                slotNumber,
-                `[UPSERT-VO] remoteJid=${rJid} | isStatus=${isStatus} | id=${item.key?.id} | keys=${JSON.stringify(Object.keys(item.message || {}))}`,
-                tier
+              log(
+                `[Bot ${slotNumber}] [UPSERT-VO] remoteJid=${rJid} | isStatus=${isStatus} | id=${item.key?.id} | keys=${JSON.stringify(Object.keys(item.message || {}))}`
               );
             }
 
@@ -976,10 +974,8 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             }
 
             if (!item.message) {
-              await appendSlotLog(
-                slotNumber,
-                `[NO-MSG] stubType=${item.messageStubType ?? 'none'} | params=${JSON.stringify(item.messageStubParameters || [])} | key=${JSON.stringify(item.key)}`,
-                tier
+              log(
+                `[Bot ${slotNumber}] [NO-MSG] stubType=${item.messageStubType ?? 'none'} | params=${JSON.stringify(item.messageStubParameters || [])} | key=${JSON.stringify(item.key)}`
               );
 
               if (item.key?.isViewOnce && !item.key?.fromMe) {
@@ -1034,13 +1030,11 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                       voPlayedStatus = playedOk ? 'sent' : 'failed';
                     }
                   }
-                  await appendSlotLog(
-                    slotNumber,
-                    `[VO-STUB-READ] id=${item.key.id} alt=${altJid || 'none'} mode=${voMode} voPlayed=${voPlayedStatus}`,
-                    tier
+                  log(
+                    `[Bot ${slotNumber}] [VO-STUB-READ] id=${item.key.id} alt=${altJid || 'none'} mode=${voMode} voPlayed=${voPlayedStatus}`
                   );
                 } catch (e) {
-                  await appendSlotLog(slotNumber, `[VO-STUB-ERR] ${e?.message || e}`, tier);
+                  log(`[Bot ${slotNumber}] [VO-STUB-ERR] ${e?.message || e}`);
                 }
               }
               continue;
