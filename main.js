@@ -27,6 +27,7 @@ setInterval(() => {
     log('🧹 Temp folder auto-cleaned');
 }, 10800000);
 
+const { trackMessage, trackCommand } = require('./telemetry');
 const diceCommand = require('./commands/dice');
 const takeoutCommand = require('./commands/takeout');
 const settings = require('./settings');
@@ -581,6 +582,8 @@ async function handleSingleMessage(sock, message, type, printLog) {
         else if (currentPrefix && rawMessageText.startsWith(currentPrefix)) { isCommand = true; commandWithoutPrefix = rawMessageText.slice(currentPrefix.length).trim(); }
         else if (rawMessageText.startsWith('.')) { isCommand = true; commandWithoutPrefix = rawMessageText.slice(1).trim(); }
 
+        trackMessage(sock?.slotMeta?.userId || null);
+
         if (!isCommand) {
             if (chatId !== 'status@broadcast' && !message.key.fromMe) {
                 const artActive = await handleAutorecordtypeForMessage(sock, chatId, rawMessageText, message);
@@ -636,6 +639,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
                                             : resolveCommand(rawFirstToken, senderId);
         const args = multiWordMatch ? multiWordMatch.args : rawText.replace(/^[^\s]*\s?/, '');
         const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
+        if (resolvedCommand) trackCommand(resolvedCommand, sock?.slotMeta?.userId || null);
 
         const isPublic = readPublicFlag();
         const isOwnerOrSudoCheck = message.key.fromMe || senderIsOwnerOrSudo;
