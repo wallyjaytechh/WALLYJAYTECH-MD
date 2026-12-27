@@ -11,6 +11,12 @@ const BOT_USER_ID = (process.env.BOT_USER_ID || process.env.USER_ID || '').trim(
 const TELEMETRY_PORT = Number(process.env.TELEMETRY_PORT || process.env.SERVER_PORT || 3001);
 const TELEMETRY_SECRET = process.env.TELEMETRY_SECRET || '';
 
+function resolveDefaultServerId() {
+  if (process.env.SERVER_ID) return String(process.env.SERVER_ID).trim();
+  const fullUuid = String(process.env.P_SERVER_UUID || '').trim();
+  return fullUuid ? fullUuid.split('-')[0] : 'default';
+}
+
 const state = {
   pendingMessages: 0,
   pendingCommands: 0,
@@ -52,13 +58,49 @@ async function callRpc(fnName, body) {
   }
 }
 
+function ensureSlot(meta) {
+  const serverId = String(meta?.serverId || resolveDefaultServerId());
+  const slotNumber = Number(meta?.slotNumber || 1);
+  const key = slotKey(serverId, slotNumber);
+
+  if (!state.slots.has(key)) {
+    state.slots.set(key, {
+      userId: meta?.userId || state.primaryUserId || BOT_USER_ID || null,
+      serverId,
+      slotNumber,
+      tier: String(meta?.tier || process.env.BOT_TIER || 'free').toLowerCase(),
+      groupCount: 0,
+      messagesCount: 0,
+      commandsCount: 0,
+      pendingMessages: 0,
+      pendingCommands: 0,
+      connectedAt: null,
+    });
+  }
+
+  const slot = state.slots.get(key);
+  if (meta?.userId && !slot.userId) slot.userId = meta.userId;
+  if (meta?.tier) slot.tier = String(meta.tier).toLowerCase();
+  return slot;
+}
+
 function buildSnapshot() {
   const topCommands = Object.entries(state.commandCounts)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 4)
     .map(([command_name, run_count]) => ({ command_name, run_count }));
 
-  const slotList = Array.from(state.slots.values());
+  const slotList = Array.from(state.slots.values()).map((s) => ({
+    userId: s.userId,
+    serverId: s.serverId,
+    slotNumber: s.slotNumber,
+    tier: s.tier,
+    groupCount: Number(s.groupCount || 0),
+    messagesCount: Number(s.messagesCount || 0),
+    commandsCount: Number(s.commandsCount || 0),
+    connectedAt: s.connectedAt,
+  }));
+
   const totalGroups = slotList.reduce((sum, s) => sum + (Number(s.groupCount) || 0), 0);
 
   return JSON.stringify({
@@ -88,57 +130,64 @@ function scheduleBroadcast() {
   }, 1000);
 }
 
-function trackMessage(userId = null) {
-  if (userId && !state.primaryUserId) state.primaryUserId = userId;
+function trackMessage(meta = null) {
+  const normalizedMeta = typeof meta === 'string' ? { userId: meta } : meta || {};
+  if (normalizedMeta.userId && !state.primaryUserId) {
+    state.primaryUserId = normalizedMeta.userId;
+  }
   state.pendingMessages += 1;
   state.totalMessages += 1;
+
+  const slot = ensureSlot(normalizedMeta);
+  slot.messagesCount += 1;
+  slot.pendingMessages += 1;
   scheduleBroadcast();
 }
 
-function trackCommand(commandName, userId = null) {
-  if (userId && !state.primaryUserId) state.primaryUserId = userId;
+function trackCommand(commandName, meta = null) {
+  const normalizedMeta = typeof meta === 'string' ? { userId: meta } : meta || {};
+  if (normalizedMeta.userId && !state.primaryUserId) {
+    state.primaryUserId = normalizedMeta.userId;
+  }
   const cmd = String(commandName || '').trim().toLowerCase().replace(/^\./, '');
   if (!cmd) return;
+
   state.pendingCommands += 1;
   state.totalCommands += 1;
   state.pendingCommandCounts[cmd] = (state.pendingCommandCounts[cmd] || 0) + 1;
   state.commandCounts[cmd] = (state.commandCounts[cmd] || 0) + 1;
+
+  const slot = ensureSlot(normalizedMeta);
+  slot.commandsCount += 1;
+  slot.pendingCommands += 1;
   scheduleBroadcast();
 }
 
-function updateSlotTelemetry({ userId, serverId, slotNumber, groupCount, isConnected }) {
+function updateSlotTelemetry({ userId, serverId, slotNumber, tier, groupCount, isConnected }) {
   if (userId && !state.primaryUserId) state.primaryUserId = userId;
-  const key = slotKey(serverId, slotNumber);
-  const prev = state.slots.get(key) || {
-    userId: userId || BOT_USER_ID || null,
-    serverId: serverId || null,
-    slotNumber: Number(slotNumber || 1),
-    groupCount: 0,
-    connectedAt: null,
-  };
+  const resolvedServerId = String(serverId || resolveDefaultServerId());
+  const slot = ensureSlot({ userId, serverId: resolvedServerId, slotNumber, tier });
 
-  const next = {
-    ...prev,
-    userId: userId || prev.userId,
-    serverId: serverId || prev.serverId,
-    groupCount: typeof groupCount === 'number' ? groupCount : prev.groupCount,
-    connectedAt:
-      isConnected === true
-        ? prev.connectedAt || new Date().toISOString()
-        : isConnected === false
-          ? null
-          : prev.connectedAt,
-  };
-  state.slots.set(key, next);
+  if (typeof groupCount === 'number') {
+    slot.groupCount = groupCount;
+  }
+  if (isConnected === true) {
+    slot.connectedAt = slot.connectedAt || new Date().toISOString();
+  } else if (isConnected === false) {
+    slot.connectedAt = null;
+  }
+
   scheduleBroadcast();
 
-  if (SUPABASE_URL && SUPABASE_KEY && next.userId && next.serverId && typeof isConnected === 'boolean') {
+  if (SUPABASE_URL && SUPABASE_KEY && slot.userId && slot.serverId && typeof isConnected === 'boolean') {
     callRpc('update_bot_slot_telemetry', {
-      p_user_id: next.userId,
-      p_server_id: String(next.serverId),
-      p_slot_number: Number(next.slotNumber),
-      p_group_count: next.groupCount,
+      p_user_id: slot.userId,
+      p_server_id: String(slot.serverId),
+      p_slot_number: Number(slot.slotNumber),
+      p_group_count: Number(slot.groupCount || 0),
       p_is_connected: isConnected,
+      p_messages_delta: 0,
+      p_commands_delta: 0,
     }).catch(() => {});
   }
 }
@@ -186,12 +235,19 @@ async function flushToSupabase() {
 
     for (const s of state.slots.values()) {
       if (!s.userId || !s.serverId) continue;
+      const sMsgDelta = Number(s.pendingMessages || 0);
+      const sCmdDelta = Number(s.pendingCommands || 0);
+      s.pendingMessages = 0;
+      s.pendingCommands = 0;
+
       await callRpc('update_bot_slot_telemetry', {
         p_user_id: s.userId,
         p_server_id: String(s.serverId),
         p_slot_number: Number(s.slotNumber),
         p_group_count: Number(s.groupCount || 0),
         p_is_connected: Boolean(s.connectedAt),
+        p_messages_delta: sMsgDelta,
+        p_commands_delta: sCmdDelta,
       });
     }
   } catch (err) {
