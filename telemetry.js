@@ -48,16 +48,6 @@ function resolveDefaultServerId() {
   return 'default';
 }
 
-function pickEarliestIso(a, b) {
-  if (!a) return b || null;
-  if (!b) return a || null;
-  const ta = Date.parse(a);
-  const tb = Date.parse(b);
-  if (Number.isNaN(ta)) return b;
-  if (Number.isNaN(tb)) return a;
-  return ta <= tb ? a : b;
-}
-
 const clients = new Set();
 let broadcastScheduled = false;
 let ingestScheduled = false;
@@ -118,7 +108,7 @@ function ensureSlot(meta) {
   if (meta?.userId && !slot.userId) slot.userId = meta.userId;
   if (meta?.tier) slot.tier = String(meta.tier).toLowerCase();
   if (meta?.connectedAt) {
-    slot.connectedAt = pickEarliestIso(slot.connectedAt, meta.connectedAt);
+    slot.connectedAt = meta.connectedAt;
   }
   return slot;
 }
@@ -302,10 +292,10 @@ function updateSlotTelemetry({
   const slot = ensureSlot({ userId, serverId: resolvedServerId, slotNumber, tier });
 
   if (typeof groupCount === 'number') {
-    slot.groupCount = groupCount;
+    slot.groupCount = Math.max(0, groupCount);
   }
   if (connectedAt) {
-    slot.connectedAt = pickEarliestIso(slot.connectedAt, connectedAt);
+    slot.connectedAt = connectedAt;
   } else if (isConnected === true) {
     slot.connectedAt = slot.connectedAt || new Date().toISOString();
   } else if (isConnected === false) {
@@ -337,7 +327,7 @@ async function seedTotalsFromSupabase(userId) {
         { headers: supabaseHeaders() }
       ),
       fetch(
-        `${SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(targetId)}&select=server_id,slot_number,tier,connected_at,bot_status,group_count,messages_count,commands_count`,
+        `${SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(targetId)}&select=server_id,slot_number,tier,bot_status,group_count,messages_count,commands_count`,
         { headers: supabaseHeaders() }
       ),
     ]);
@@ -362,9 +352,6 @@ async function seedTotalsFromSupabase(userId) {
             slotNumber: Number(row.slot_number || 1),
             tier: row.tier,
           });
-          if (row.connected_at) {
-            slot.connectedAt = pickEarliestIso(slot.connectedAt, row.connected_at);
-          }
           if (typeof row.group_count === 'number') {
             slot.groupCount = Math.max(slot.groupCount, Number(row.group_count || 0));
           }
