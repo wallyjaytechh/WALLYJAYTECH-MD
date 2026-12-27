@@ -27,12 +27,6 @@ const TELEMETRY_HUB_SECRET = (
 ).trim();
 const HUB_HEARTBEAT_MS = Number(process.env.TELEMETRY_HEARTBEAT_MS || 5000);
 
-function resolveDefaultServerId() {
-  if (process.env.SERVER_ID) return String(process.env.SERVER_ID).trim();
-  const fullUuid = String(process.env.P_SERVER_UUID || '').trim();
-  return fullUuid ? fullUuid.split('-')[0] : 'default';
-}
-
 const state = {
   pendingMessages: 0,
   pendingCommands: 0,
@@ -43,6 +37,26 @@ const state = {
   primaryUserId: BOT_USER_ID || null,
   slots: new Map(),
 };
+
+function resolveDefaultServerId() {
+  if (process.env.SERVER_ID) return String(process.env.SERVER_ID).trim();
+  const fullUuid = String(process.env.P_SERVER_UUID || '').trim();
+  if (fullUuid) return fullUuid.split('-')[0];
+  for (const s of state.slots.values()) {
+    if (s.serverId && s.serverId !== 'default') return s.serverId;
+  }
+  return 'default';
+}
+
+function pickEarliestIso(a, b) {
+  if (!a) return b || null;
+  if (!b) return a || null;
+  const ta = Date.parse(a);
+  const tb = Date.parse(b);
+  if (Number.isNaN(ta)) return b;
+  if (Number.isNaN(tb)) return a;
+  return ta <= tb ? a : b;
+}
 
 const clients = new Set();
 let broadcastScheduled = false;
@@ -103,6 +117,9 @@ function ensureSlot(meta) {
   const slot = state.slots.get(key);
   if (meta?.userId && !slot.userId) slot.userId = meta.userId;
   if (meta?.tier) slot.tier = String(meta.tier).toLowerCase();
+  if (meta?.connectedAt) {
+    slot.connectedAt = pickEarliestIso(slot.connectedAt, meta.connectedAt);
+  }
   return slot;
 }
 
@@ -269,7 +286,15 @@ function trackCommand(commandName, meta = null) {
   scheduleBroadcast();
 }
 
-function updateSlotTelemetry({ userId, serverId, slotNumber, tier, groupCount, isConnected }) {
+function updateSlotTelemetry({
+  userId,
+  serverId,
+  slotNumber,
+  tier,
+  groupCount,
+  isConnected,
+  connectedAt,
+}) {
   if (userId && !state.primaryUserId) state.primaryUserId = userId;
   const resolvedServerId = String(serverId || resolveDefaultServerId());
   const slot = ensureSlot({ userId, serverId: resolvedServerId, slotNumber, tier });
@@ -277,7 +302,9 @@ function updateSlotTelemetry({ userId, serverId, slotNumber, tier, groupCount, i
   if (typeof groupCount === 'number') {
     slot.groupCount = groupCount;
   }
-  if (isConnected === true) {
+  if (connectedAt) {
+    slot.connectedAt = pickEarliestIso(slot.connectedAt, connectedAt);
+  } else if (isConnected === true) {
     slot.connectedAt = slot.connectedAt || new Date().toISOString();
   } else if (isConnected === false) {
     slot.connectedAt = null;
@@ -302,18 +329,45 @@ async function seedTotalsFromSupabase(userId) {
   const targetId = userId || state.primaryUserId || BOT_USER_ID;
   if (!SUPABASE_URL || !SUPABASE_KEY || !targetId) return;
   try {
-    const res = await fetch(
-      `${SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(targetId)}&select=total_messages_count,total_commands_count&limit=1`,
-      { headers: supabaseHeaders() }
-    );
-    if (!res.ok) return;
-    const rows = await res.json();
-    const row = rows?.[0];
-    if (row) {
-      state.totalMessages = Math.max(state.totalMessages, Number(row.total_messages_count || 0));
-      state.totalCommands = Math.max(state.totalCommands, Number(row.total_commands_count || 0));
-      scheduleBroadcast();
+    const [settingsRes, slotsRes] = await Promise.all([
+      fetch(
+        `${SUPABASE_URL}/rest/v1/user_settings?user_id=eq.${encodeURIComponent(targetId)}&select=total_messages_count,total_commands_count&limit=1`,
+        { headers: supabaseHeaders() }
+      ),
+      fetch(
+        `${SUPABASE_URL}/rest/v1/bot_slots?user_id=eq.${encodeURIComponent(targetId)}&select=server_id,slot_number,tier,connected_at,bot_status`,
+        { headers: supabaseHeaders() }
+      ),
+    ]);
+
+    if (settingsRes.ok) {
+      const rows = await settingsRes.json();
+      const row = rows?.[0];
+      if (row) {
+        state.totalMessages = Math.max(state.totalMessages, Number(row.total_messages_count || 0));
+        state.totalCommands = Math.max(state.totalCommands, Number(row.total_commands_count || 0));
+      }
     }
+
+    if (slotsRes.ok) {
+      const slotRows = await slotsRes.json();
+      if (Array.isArray(slotRows)) {
+        for (const row of slotRows) {
+          if (!row?.server_id || row.server_id === 'pending') continue;
+          const slot = ensureSlot({
+            userId: targetId,
+            serverId: row.server_id,
+            slotNumber: Number(row.slot_number || 1),
+            tier: row.tier,
+          });
+          if (row.connected_at) {
+            slot.connectedAt = pickEarliestIso(slot.connectedAt, row.connected_at);
+          }
+        }
+      }
+    }
+
+    scheduleBroadcast();
   } catch {}
 }
 
