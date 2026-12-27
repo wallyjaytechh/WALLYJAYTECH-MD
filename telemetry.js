@@ -105,11 +105,13 @@ function buildSnapshot() {
 
   return JSON.stringify({
     userId: state.primaryUserId || BOT_USER_ID || slotList[0]?.userId || null,
+    serverId: resolveDefaultServerId(),
     totalMessages: state.totalMessages,
     totalCommands: state.totalCommands,
     totalGroups,
     slots: slotList,
     topCommands,
+    ts: Date.now(),
   });
 }
 
@@ -266,6 +268,16 @@ function startTelemetryServer() {
 
   const server = http.createServer((req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
+
+    if (url.pathname === '/telemetry/health') {
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Access-Control-Allow-Origin': '*',
+      });
+      res.end(buildSnapshot());
+      return;
+    }
+
     if (url.pathname !== '/telemetry/stream') {
       res.writeHead(404);
       res.end('Not Found');
