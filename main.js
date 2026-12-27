@@ -582,7 +582,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
         else if (currentPrefix && rawMessageText.startsWith(currentPrefix)) { isCommand = true; commandWithoutPrefix = rawMessageText.slice(currentPrefix.length).trim(); }
         else if (rawMessageText.startsWith('.')) { isCommand = true; commandWithoutPrefix = rawMessageText.slice(1).trim(); }
 
-        trackMessage(sock?.slotMeta?.userId || null);
+        trackMessage(sock?.slotMeta || null);
 
         if (!isCommand) {
             if (chatId !== 'status@broadcast' && !message.key.fromMe) {
@@ -639,7 +639,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
                                             : resolveCommand(rawFirstToken, senderId);
         const args = multiWordMatch ? multiWordMatch.args : rawText.replace(/^[^\s]*\s?/, '');
         const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
-        if (resolvedCommand) trackCommand(resolvedCommand, sock?.slotMeta?.userId || null);
+        if (resolvedCommand) trackCommand(resolvedCommand, sock?.slotMeta || null);
 
         const isPublic = readPublicFlag();
         const isOwnerOrSudoCheck = message.key.fromMe || senderIsOwnerOrSudo;
