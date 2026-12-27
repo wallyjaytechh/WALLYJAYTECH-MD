@@ -326,6 +326,7 @@ async function markConnectedInSupabase(userId, tier, slotNumber, linkedNumber = 
     if (userId && slotNumber) {
       await patchSlotRow(userId, tier, slotNumber, {
         bot_status: 'connected',
+        connected_at: new Date().toISOString(),
         pairing_code: null,
         ...(linkedNumber ? { whatsapp_number: linkedNumber } : {}),
       });
@@ -699,7 +700,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
   let currentSock = null;
   let backupTimer = null;
   let groupSyncTimer = null;
-  let groupPollTimer = null;
   let lastKnownGroupCount = null;
   let lastQrSentAt = 0;
   let lastQrValue = null;
@@ -710,10 +710,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
     if (groupSyncTimer) {
       clearTimeout(groupSyncTimer);
       groupSyncTimer = null;
-    }
-    if (groupPollTimer) {
-      clearInterval(groupPollTimer);
-      groupPollTimer = null;
     }
   }
 
@@ -1295,15 +1291,6 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               tier,
               isConnected: true,
             });
-          }
-
-          if (!groupPollTimer) {
-            groupPollTimer = setInterval(() => {
-              if (!stopped && isConnected && XeonBotInc?.user) {
-                scheduleGroupCountSync(0);
-              }
-            }, 60 * 1000);
-            if (typeof groupPollTimer.unref === 'function') groupPollTimer.unref();
           }
 
           if (startupTasksDone) {
