@@ -1,5 +1,8 @@
 // telemetry.js (CommonJS, Zero Extra Dependencies)
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 
 const SUPABASE_URL = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
 const SUPABASE_KEY = (
@@ -26,71 +29,164 @@ const TELEMETRY_HUB_SECRET = (
   ''
 ).trim();
 const HUB_HEARTBEAT_MS = Number(process.env.TELEMETRY_HEARTBEAT_MS || 5000);
-const GLOBAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+const ROLLING_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+const GLOBAL_CMD_FILE = path.join(__dirname, 'data', 'global_commands.json');
+const SEEN_INGEST_TTL_MS = 10 * 60 * 1000;
 
 const state = {
   pendingMessages: 0,
   pendingCommands: 0,
   pendingCommandCounts: {},
+  pendingHubCommandDeltas: {},
   totalMessages: 0,
   totalCommands: 0,
   commandCounts: {},
-  globalCommandCounts: {},
-  globalWindowStart: Date.now(),
+  dailyGlobalCommands: {}, // { 'YYYY-MM-DD': { cmd: count } }
   primaryUserId: BOT_USER_ID || null,
   slots: new Map(),
 };
 
-function rotateGlobalWindowIfNeeded() {
-  const now = Date.now();
-  if (now - state.globalWindowStart >= GLOBAL_WINDOW_MS) {
-    state.globalCommandCounts = {};
-    state.globalWindowStart = now;
+const clients = new Set();
+const seenIngestIds = new Map();
+
+let broadcastScheduled = false;
+let ingestScheduled = false;
+let ingestInFlight = false;
+let ingestPendingAgain = false;
+let serverStarted = false;
+let debouncedFlushTimer = null;
+let saveGlobalCmdTimer = null;
+let heartbeatTimer = null;
+let shutdownHooksAttached = false;
+let flushingPromise = null;
+
+function cleanCommandName(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^\.+/, '');
+}
+
+function dayKeyFromDate(d = new Date()) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function pruneOldGlobalDays(nowMs = Date.now()) {
+  const cutoffKey = dayKeyFromDate(new Date(nowMs - (ROLLING_DAYS - 1) * DAY_MS));
+  for (const key of Object.keys(state.dailyGlobalCommands)) {
+    if (key < cutoffKey) {
+      delete state.dailyGlobalCommands[key];
+    }
   }
 }
 
-function recordGlobalCommands(cmdMapOrList) {
-  rotateGlobalWindowIfNeeded();
-  if (!cmdMapOrList) return;
+function loadGlobalCommandsFromDisk() {
+  try {
+    if (!fs.existsSync(GLOBAL_CMD_FILE)) return;
+    const parsed = JSON.parse(fs.readFileSync(GLOBAL_CMD_FILE, 'utf8'));
+    if (!parsed || typeof parsed !== 'object') return;
 
-  if (Array.isArray(cmdMapOrList)) {
-    for (const item of cmdMapOrList) {
-      const cmd = String(item?.command_name || item?.command || '')
-        .trim()
-        .toLowerCase()
-        .replace(/^\.+/, '');
-      const count = Number(item?.run_count ?? item?.count ?? 0);
-      if (!cmd || !Number.isFinite(count) || count <= 0) continue;
-      state.globalCommandCounts[cmd] = Math.max(
-        Number(state.globalCommandCounts[cmd] || 0),
-        count
-      );
+    const sourceDays = parsed.days && typeof parsed.days === 'object' ? parsed.days : {};
+    for (const [dayKey, cmdMap] of Object.entries(sourceDays)) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dayKey) || !cmdMap || typeof cmdMap !== 'object') continue;
+      state.dailyGlobalCommands[dayKey] = {};
+      for (const [cmdRaw, countRaw] of Object.entries(cmdMap)) {
+        const cmd = cleanCommandName(cmdRaw);
+        const count = Number(countRaw || 0);
+        if (cmd && Number.isFinite(count) && count > 0) {
+          state.dailyGlobalCommands[dayKey][cmd] = count;
+        }
+      }
     }
-    return;
+    pruneOldGlobalDays();
+  } catch {}
+}
+
+function scheduleSaveGlobalCommands() {
+  if (saveGlobalCmdTimer) return;
+  saveGlobalCmdTimer = setTimeout(() => {
+    saveGlobalCmdTimer = null;
+    try {
+      pruneOldGlobalDays();
+      fs.mkdirSync(path.dirname(GLOBAL_CMD_FILE), { recursive: true });
+      fs.writeFileSync(
+        GLOBAL_CMD_FILE,
+        JSON.stringify({
+          windowDays: ROLLING_DAYS,
+          days: state.dailyGlobalCommands,
+        })
+      );
+    } catch {}
+  }, 2000);
+  if (typeof saveGlobalCmdTimer.unref === 'function') saveGlobalCmdTimer.unref();
+}
+
+function addGlobalCommandDeltas(deltaMap, tsMs = Date.now()) {
+  if (!deltaMap || typeof deltaMap !== 'object') return;
+  const dayKey = dayKeyFromDate(new Date(tsMs));
+  if (!state.dailyGlobalCommands[dayKey]) {
+    state.dailyGlobalCommands[dayKey] = {};
   }
 
-  for (const [rawCmd, rawCount] of Object.entries(cmdMapOrList)) {
-    const cmd = String(rawCmd || '').trim().toLowerCase().replace(/^\.+/, '');
-    const count = Number(rawCount || 0);
-    if (!cmd || !Number.isFinite(count) || count <= 0) continue;
-    state.globalCommandCounts[cmd] = Number(state.globalCommandCounts[cmd] || 0) + count;
+  let changed = false;
+  for (const [rawCmd, rawDelta] of Object.entries(deltaMap)) {
+    const cmd = cleanCommandName(rawCmd);
+    const delta = Number(rawDelta || 0);
+    if (!cmd || !Number.isFinite(delta) || delta <= 0) continue;
+    state.dailyGlobalCommands[dayKey][cmd] =
+      Number(state.dailyGlobalCommands[dayKey][cmd] || 0) + delta;
+    changed = true;
   }
+
+  if (changed) {
+    pruneOldGlobalDays(tsMs);
+    scheduleSaveGlobalCommands();
+  }
+}
+
+function buildGlobalCommandTotals() {
+  pruneOldGlobalDays();
+  const totals = {};
+  for (const cmdMap of Object.values(state.dailyGlobalCommands)) {
+    if (!cmdMap || typeof cmdMap !== 'object') continue;
+    for (const [cmd, count] of Object.entries(cmdMap)) {
+      const n = Number(count || 0);
+      if (n > 0) {
+        totals[cmd] = (totals[cmd] || 0) + n;
+      }
+    }
+  }
+  return totals;
 }
 
 function buildGlobalTopCommands(limit = 4) {
-  rotateGlobalWindowIfNeeded();
-  const source =
-    Object.keys(state.globalCommandCounts).length > 0
-      ? state.globalCommandCounts
-      : state.commandCounts;
+  const totals = buildGlobalCommandTotals();
+  const source = Object.keys(totals).length > 0 ? totals : state.commandCounts;
 
   return Object.entries(source)
+    .filter(([cmd, count]) => Boolean(cmd) && Number(count || 0) > 0)
     .sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0))
     .slice(0, limit)
     .map(([command_name, run_count]) => ({
       command_name,
       run_count: Number(run_count || 0),
     }));
+}
+
+function isDuplicateIngestBatch(batchId) {
+  if (!batchId) return false;
+  const now = Date.now();
+  for (const [id, exp] of seenIngestIds.entries()) {
+    if (exp <= now) seenIngestIds.delete(id);
+  }
+  if (seenIngestIds.has(batchId)) return true;
+  seenIngestIds.set(batchId, now + SEEN_INGEST_TTL_MS);
+  return false;
 }
 
 function resolveDefaultServerId() {
@@ -102,17 +198,6 @@ function resolveDefaultServerId() {
   }
   return 'default';
 }
-
-const clients = new Set();
-let broadcastScheduled = false;
-let ingestScheduled = false;
-let ingestInFlight = false;
-let ingestPendingAgain = false;
-let serverStarted = false;
-let debouncedFlushTimer = null;
-let heartbeatTimer = null;
-let shutdownHooksAttached = false;
-let flushingPromise = null;
 
 function slotKey(serverId, slotNumber) {
   return `${String(serverId || 'default')}:${Number(slotNumber || 1)}`;
@@ -220,6 +305,11 @@ async function pushToHubNow() {
   ingestInFlight = true;
   try {
     const snap = buildSnapshotObject();
+    const commandDeltas = { ...state.pendingHubCommandDeltas };
+    state.pendingHubCommandDeltas = {};
+    const batchId =
+      Object.keys(commandDeltas).length > 0 ? crypto.randomUUID() : null;
+
     const slotsToSend =
       snap.slots.length > 0
         ? snap.slots
@@ -241,12 +331,15 @@ async function pushToHubNow() {
       ...(TELEMETRY_HUB_SECRET ? { 'x-telemetry-secret': TELEMETRY_HUB_SECRET } : {}),
     };
 
-    for (const slot of slotsToSend) {
+    let sentOk = true;
+    for (let i = 0; i < slotsToSend.length; i++) {
+      const slot = slotsToSend[i];
       if (!slot.serverId || slot.serverId === 'default') continue;
-      await fetch(ingestUrl, {
+      const res = await fetch(ingestUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify({
+          batchId: i === 0 ? batchId : null,
           userId: slot.userId || snap.userId,
           serverId: slot.serverId,
           tier: slot.tier,
@@ -255,9 +348,18 @@ async function pushToHubNow() {
           messagesCount: slot.messagesCount,
           commandsCount: slot.commandsCount,
           connectedAt: slot.connectedAt,
+          commandDeltas: i === 0 ? commandDeltas : {},
           topCommands: snap.topCommands,
         }),
-      }).catch(() => {});
+      }).catch(() => null);
+      if (!res || !res.ok) sentOk = false;
+    }
+
+    if (!sentOk && Object.keys(commandDeltas).length > 0) {
+      for (const [cmd, delta] of Object.entries(commandDeltas)) {
+        state.pendingHubCommandDeltas[cmd] =
+          Number(state.pendingHubCommandDeltas[cmd] || 0) + Number(delta || 0);
+      }
     }
   } finally {
     ingestInFlight = false;
@@ -327,14 +429,16 @@ function trackCommand(commandName, meta = null) {
   if (normalizedMeta.userId && !state.primaryUserId) {
     state.primaryUserId = normalizedMeta.userId;
   }
-  const cmd = String(commandName || '').trim().toLowerCase().replace(/^\./, '');
+  const cmd = cleanCommandName(commandName);
   if (!cmd) return;
 
   state.pendingCommands += 1;
   state.totalCommands += 1;
   state.pendingCommandCounts[cmd] = (state.pendingCommandCounts[cmd] || 0) + 1;
+  state.pendingHubCommandDeltas[cmd] = (state.pendingHubCommandDeltas[cmd] || 0) + 1;
   state.commandCounts[cmd] = (state.commandCounts[cmd] || 0) + 1;
-  recordGlobalCommands({ [cmd]: 1 });
+
+  addGlobalCommandDeltas({ [cmd]: 1 });
 
   const slot = ensureSlot(normalizedMeta);
   slot.commandsCount += 1;
@@ -496,6 +600,21 @@ function attachShutdownHooks() {
       clearTimeout(debouncedFlushTimer);
       debouncedFlushTimer = null;
     }
+    if (saveGlobalCmdTimer) {
+      clearTimeout(saveGlobalCmdTimer);
+      saveGlobalCmdTimer = null;
+      try {
+        pruneOldGlobalDays();
+        fs.mkdirSync(path.dirname(GLOBAL_CMD_FILE), { recursive: true });
+        fs.writeFileSync(
+          GLOBAL_CMD_FILE,
+          JSON.stringify({
+            windowDays: ROLLING_DAYS,
+            days: state.dailyGlobalCommands,
+          })
+        );
+      } catch {}
+    }
     Promise.race([
       Promise.allSettled([flushToSupabase(), pushToHubNow()]),
       new Promise((resolve) => setTimeout(resolve, 2000)),
@@ -511,6 +630,7 @@ function attachShutdownHooks() {
 function startTelemetryServer() {
   if (serverStarted) return;
   serverStarted = true;
+  loadGlobalCommandsFromDisk();
   attachShutdownHooks();
 
   const server = http.createServer((req, res) => {
@@ -534,7 +654,7 @@ function startTelemetryServer() {
       });
       res.end(
         JSON.stringify({
-          windowDays: 7,
+          windowDays: ROLLING_DAYS,
           updatedAt: Date.now(),
           topCommands: buildGlobalTopCommands(limit),
         })
@@ -555,8 +675,13 @@ function startTelemetryServer() {
       req.on('end', () => {
         try {
           const body = JSON.parse(raw || '{}');
-          if (Array.isArray(body.topCommands)) {
-            recordGlobalCommands(body.topCommands);
+          if (body.batchId && isDuplicateIngestBatch(body.batchId)) {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.end(JSON.stringify({ ok: true, deduped: true }));
+            return;
+          }
+          if (body.commandDeltas && typeof body.commandDeltas === 'object') {
+            addGlobalCommandDeltas(body.commandDeltas);
           }
           res.writeHead(200, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ ok: true }));
