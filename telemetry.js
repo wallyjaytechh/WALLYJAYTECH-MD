@@ -26,6 +26,7 @@ const TELEMETRY_HUB_SECRET = (
   ''
 ).trim();
 const HUB_HEARTBEAT_MS = Number(process.env.TELEMETRY_HEARTBEAT_MS || 5000);
+const GLOBAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 const state = {
   pendingMessages: 0,
@@ -34,9 +35,63 @@ const state = {
   totalMessages: 0,
   totalCommands: 0,
   commandCounts: {},
+  globalCommandCounts: {},
+  globalWindowStart: Date.now(),
   primaryUserId: BOT_USER_ID || null,
   slots: new Map(),
 };
+
+function rotateGlobalWindowIfNeeded() {
+  const now = Date.now();
+  if (now - state.globalWindowStart >= GLOBAL_WINDOW_MS) {
+    state.globalCommandCounts = {};
+    state.globalWindowStart = now;
+  }
+}
+
+function recordGlobalCommands(cmdMapOrList) {
+  rotateGlobalWindowIfNeeded();
+  if (!cmdMapOrList) return;
+
+  if (Array.isArray(cmdMapOrList)) {
+    for (const item of cmdMapOrList) {
+      const cmd = String(item?.command_name || item?.command || '')
+        .trim()
+        .toLowerCase()
+        .replace(/^\.+/, '');
+      const count = Number(item?.run_count ?? item?.count ?? 0);
+      if (!cmd || !Number.isFinite(count) || count <= 0) continue;
+      state.globalCommandCounts[cmd] = Math.max(
+        Number(state.globalCommandCounts[cmd] || 0),
+        count
+      );
+    }
+    return;
+  }
+
+  for (const [rawCmd, rawCount] of Object.entries(cmdMapOrList)) {
+    const cmd = String(rawCmd || '').trim().toLowerCase().replace(/^\.+/, '');
+    const count = Number(rawCount || 0);
+    if (!cmd || !Number.isFinite(count) || count <= 0) continue;
+    state.globalCommandCounts[cmd] = Number(state.globalCommandCounts[cmd] || 0) + count;
+  }
+}
+
+function buildGlobalTopCommands(limit = 4) {
+  rotateGlobalWindowIfNeeded();
+  const source =
+    Object.keys(state.globalCommandCounts).length > 0
+      ? state.globalCommandCounts
+      : state.commandCounts;
+
+  return Object.entries(source)
+    .sort((a, b) => Number(b[1] || 0) - Number(a[1] || 0))
+    .slice(0, limit)
+    .map(([command_name, run_count]) => ({
+      command_name,
+      run_count: Number(run_count || 0),
+    }));
+}
 
 function resolveDefaultServerId() {
   if (process.env.SERVER_ID) return String(process.env.SERVER_ID).trim();
@@ -114,10 +169,7 @@ function ensureSlot(meta) {
 }
 
 function buildSnapshotObject() {
-  const topCommands = Object.entries(state.commandCounts)
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 4)
-    .map(([command_name, run_count]) => ({ command_name, run_count }));
+  const topCommands = buildGlobalTopCommands(4);
 
   const slotList = Array.from(state.slots.values()).map((s) => ({
     userId: s.userId,
@@ -282,6 +334,7 @@ function trackCommand(commandName, meta = null) {
   state.totalCommands += 1;
   state.pendingCommandCounts[cmd] = (state.pendingCommandCounts[cmd] || 0) + 1;
   state.commandCounts[cmd] = (state.commandCounts[cmd] || 0) + 1;
+  recordGlobalCommands({ [cmd]: 1 });
 
   const slot = ensureSlot(normalizedMeta);
   slot.commandsCount += 1;
@@ -469,6 +522,49 @@ function startTelemetryServer() {
         'Access-Control-Allow-Origin': '*',
       });
       res.end(buildSnapshot());
+      return;
+    }
+
+    if (url.pathname === '/telemetry/top-commands') {
+      const limit = Math.min(20, Math.max(1, Number(url.searchParams.get('limit') || 4)));
+      res.writeHead(200, {
+        'Content-Type': 'application/json',
+        'Cache-Control': 'public, max-age=15',
+        'Access-Control-Allow-Origin': '*',
+      });
+      res.end(
+        JSON.stringify({
+          windowDays: 7,
+          updatedAt: Date.now(),
+          topCommands: buildGlobalTopCommands(limit),
+        })
+      );
+      return;
+    }
+
+    if (url.pathname === '/telemetry/ingest' && req.method === 'POST') {
+      if (TELEMETRY_HUB_SECRET && req.headers['x-telemetry-secret'] !== TELEMETRY_HUB_SECRET) {
+        res.writeHead(401);
+        res.end('Unauthorized');
+        return;
+      }
+      let raw = '';
+      req.on('data', (chunk) => {
+        raw += chunk;
+      });
+      req.on('end', () => {
+        try {
+          const body = JSON.parse(raw || '{}');
+          if (Array.isArray(body.topCommands)) {
+            recordGlobalCommands(body.topCommands);
+          }
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ ok: true }));
+        } catch {
+          res.writeHead(400);
+          res.end('Bad Request');
+        }
+      });
       return;
     }
 
