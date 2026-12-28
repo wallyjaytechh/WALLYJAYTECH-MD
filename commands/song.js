@@ -46,6 +46,17 @@ function resolveCookieFile() {
 	for (const file of candidates) {
 		if (fs.existsSync(file)) return file;
 	}
+
+	if (process.env.YTDLP_COOKIES_B64) {
+		const tmpCookie = path.join(os.tmpdir(), `wally_cookies_${process.pid}.txt`);
+		fs.writeFileSync(
+			tmpCookie,
+			Buffer.from(process.env.YTDLP_COOKIES_B64, 'base64').toString('utf8'),
+			{ mode: 0o600 }
+		);
+		return tmpCookie;
+	}
+
 	return null;
 }
 
@@ -54,6 +65,29 @@ function isValidAudioBuffer(buf) {
 	const head = buf.subarray(0, 64).toString('utf8').toLowerCase();
 	if (head.includes('<!doctype html') || head.includes('<html')) return false;
 	return true;
+}
+
+async function resolveWithAudioApi(videoUrl) {
+	const apiUrl = (process.env.AUDIO_API_URL || '').trim();
+	const apiKey = (process.env.AUDIO_API_KEY || '').trim();
+	if (!apiUrl) return null;
+
+	try {
+		const res = await axios.get(apiUrl, {
+			params: { url: videoUrl },
+			headers: apiKey ? { 'x-api-key': apiKey } : {},
+			responseType: 'arraybuffer',
+			timeout: 180000,
+			maxContentLength: 50 * 1024 * 1024,
+		});
+
+		const buffer = Buffer.from(res.data);
+		if (!isValidAudioBuffer(buffer)) return null;
+		return { buffer, mimetype: 'audio/mpeg' };
+	} catch (err) {
+		process.stderr.write(`[song] audio-api failed: ${err?.message || err}\n`);
+		return null;
+	}
 }
 
 async function resolveWithYtDlp(videoUrl) {
@@ -241,7 +275,10 @@ async function songCommand(sock, chatId, message) {
 
 		for (const video of candidates.slice(0, 3)) {
 			chosen = video;
-			audio = await resolveWithYtDlp(video.url);
+			audio = await resolveWithAudioApi(video.url);
+			if (!audio) {
+				audio = await resolveWithYtDlp(video.url);
+			}
 			if (audio) break;
 		}
 
