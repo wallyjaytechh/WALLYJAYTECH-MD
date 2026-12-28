@@ -244,7 +244,6 @@ const { setGroupDescription, setGroupName, setGroupPhoto } = require('./commands
 const instagramCommand = require('./commands/instagram');
 const facebookCommand = require('./commands/facebook');
 const spotifyCommand = require('./commands/spotify');
-const playCommand = require('./commands/play');
 const tiktokCommand = require('./commands/tiktok');
 const songCommand = require('./commands/song');
 const geminiCommand = require('./commands/gemini');
@@ -973,7 +972,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
             case userMessage.startsWith('.igsc'): await igsCommand(sock, chatId, message, true); commandExecuted = true; break;
             case userMessage.startsWith('.igs'): await igsCommand(sock, chatId, message, false); commandExecuted = true; break;
             case userMessage.startsWith('.fb') || userMessage.startsWith('.facebook'): await facebookCommand(sock, chatId, message); commandExecuted = true; break;
-            case userMessage.startsWith('.music'): await playCommand(sock, chatId, message); commandExecuted = true; break;
+            case userMessage.startsWith('.music'): await songCommand(sock, chatId, message); commandExecuted = true; break;
             case userMessage.startsWith('.spotify'): await spotifyCommand(sock, chatId, message); commandExecuted = true; break;
             case ['.play', '.mp3', '.ytmp3', '.song'].some((p) => userMessage.startsWith(p)): await songCommand(sock, chatId, message); commandExecuted = true; break;
             case userMessage.startsWith('.video') || userMessage.startsWith('.ytmp4'): await videoCommand(sock, chatId, message); commandExecuted = true; break;
