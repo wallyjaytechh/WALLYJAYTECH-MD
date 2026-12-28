@@ -36,6 +36,19 @@ function buildSearchPath() {
 	return [...new Set([...EXTRA_BIN_DIRS, ...current])].join(path.delimiter);
 }
 
+function resolveCookieFile() {
+	const candidates = [
+		process.env.YTDLP_COOKIES_FILE,
+		path.join(process.cwd(), 'cookies.txt'),
+		path.join(__dirname, '..', 'cookies.txt'),
+	].filter(Boolean);
+
+	for (const file of candidates) {
+		if (fs.existsSync(file)) return file;
+	}
+	return null;
+}
+
 function isValidAudioBuffer(buf) {
 	if (!Buffer.isBuffer(buf) || buf.length < 4096) return false;
 	const head = buf.subarray(0, 64).toString('utf8').toLowerCase();
@@ -47,6 +60,7 @@ async function resolveWithYtDlp(videoUrl) {
 	const ytdlpBin = findBinary('yt-dlp');
 	const ffmpegBin = findBinary('ffmpeg');
 	const nodeBin = process.execPath && fs.existsSync(process.execPath) ? process.execPath : findBinary('node');
+	const cookieFile = resolveCookieFile();
 
 	const workDir = os.tmpdir();
 	const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
@@ -54,6 +68,12 @@ async function resolveWithYtDlp(videoUrl) {
 	const finalMp3 = path.join(workDir, `song_${id}.mp3`);
 
 	const args = [];
+	if (cookieFile) {
+		args.push('--cookies', cookieFile);
+	}
+	if (process.env.YTDLP_PROXY && process.env.YTDLP_PROXY.trim()) {
+		args.push('--proxy', process.env.YTDLP_PROXY.trim());
+	}
 	if (nodeBin && fs.existsSync(nodeBin)) {
 		args.push('--js-runtimes', `node:${nodeBin}`);
 	}
