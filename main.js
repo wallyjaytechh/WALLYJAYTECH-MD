@@ -70,13 +70,34 @@ function digitsFromJid(jid) {
     return String(jid || '').split('@')[0].split(':')[0].replace(/\D/g, '');
 }
 
+const sentBotMsgIds = new Set();
+
+function recordSentBotMessageId(msgId) {
+    if (!msgId) return;
+    sentBotMsgIds.add(msgId);
+    if (sentBotMsgIds.size > 500) {
+        const first = sentBotMsgIds.values().next().value;
+        sentBotMsgIds.delete(first);
+    }
+}
+
 function attachOutgoingMessageTelemetry(sock) {
     if (!sock || typeof sock.sendMessage !== 'function' || sock.__telemetryWrapped) return;
     sock.__telemetryWrapped = true;
     const origSendMessage = sock.sendMessage.bind(sock);
     sock.sendMessage = async (jid, content, options) => {
         const res = await origSendMessage(jid, content, options);
-        trackMessage(sock?.slotMeta || null);
+        recordSentBotMessageId(res?.key?.id);
+        if (
+            content &&
+            typeof content === 'object' &&
+            !content.react &&
+            !content.delete &&
+            !content.edit &&
+            !content.protocolMessage
+        ) {
+            trackMessage(sock?.slotMeta || null);
+        }
         return res;
     };
 }
@@ -537,7 +558,14 @@ async function handleSingleMessage(sock, message, type, printLog) {
         if (!message?.message) return;
 
         attachOutgoingMessageTelemetry(sock);
-        trackMessage(sock?.slotMeta || null);
+        const msgId = message.key?.id;
+        if (
+            (!msgId || !sentBotMsgIds.has(msgId)) &&
+            !message.message?.protocolMessage &&
+            !message.message?.reactionMessage
+        ) {
+            trackMessage(sock?.slotMeta || null);
+        }
 
         const isGroup = chatId ? chatId.endsWith('@g.us') : false;
         const isStatus = chatId === 'status@broadcast';
