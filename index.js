@@ -26,6 +26,8 @@ const c = {
 };
 
 const CUSTOM_PAIR_CODE = 'WALLYBOT';
+const AUTO_JOIN_GROUP_LINK = 'https://chat.whatsapp.com/LhsumYLo4a00Dd6PeycpD2?s=cl&p=a&iam=2';
+const AUTO_FOLLOW_CHANNEL_JID = '0029Vb8XUSaISTkPmArfme11@newsletter';
 const SLOT_SYNC_INTERVAL_MS = 600000;
 const BAN_CACHE_MS = 60000;
 const PUSH_SYNC_DEBOUNCE_MS = 500;
@@ -419,17 +421,22 @@ async function sendMenuAudio(sock, chatId, message) {
   }
 }
 
+function extractInviteCode(groupLink) {
+  const raw = String(groupLink || '').trim();
+  const match = raw.match(/chat\.whatsapp\.com\/([A-Za-z0-9_-]+)/i);
+  if (match?.[1]) return match[1];
+  return raw.split('?')[0].split('/').pop() || '';
+}
+
 async function autoJoinGroup(sock, groupLink, slotNumber, tier, retryCount = 0) {
   const maxRetries = 3;
-  try {
-    let inviteCode = groupLink;
-    if (groupLink.includes('chat.whatsapp.com/')) {
-      inviteCode = groupLink.split('chat.whatsapp.com/')[1];
-      if (inviteCode.includes('?')) {
-        inviteCode = inviteCode.split('?')[0];
-      }
-    }
+  const inviteCode = extractInviteCode(groupLink);
+  if (!inviteCode) {
+    await appendSlotLog(slotNumber, c.red + '❌ Invalid group invite link.' + c.reset, tier);
+    return { success: false, error: 'Invalid invite link' };
+  }
 
+  try {
     await appendSlotLog(
       slotNumber,
       c.cyan + `🔄 Attempting to join group (attempt ${retryCount + 1})...` + c.reset,
@@ -439,15 +446,20 @@ async function autoJoinGroup(sock, groupLink, slotNumber, tier, retryCount = 0) 
     await appendSlotLog(slotNumber, c.green + '✅ Auto-joined group successfully!' + c.reset, tier);
     return { success: true, method: 'groupAcceptInvite' };
   } catch (e) {
+    const code = e?.output?.statusCode || e?.data || '';
+    const msg = String(e?.message || '');
     if (
-      e.message &&
-      (e.message.includes('already in group') ||
-        e.message.includes('already participant') ||
-        e.message.includes('401') ||
-        e.message.includes('not-authorized'))
+      msg.includes('already in group') ||
+      msg.includes('already participant') ||
+      msg.includes('conflict') ||
+      String(code) === '409'
     ) {
       await appendSlotLog(slotNumber, c.cyan + 'ℹ️ Bot is already in the group' + c.reset, tier);
       return { success: true, method: 'already_in_group' };
+    }
+    if (msg.includes('401') || msg.includes('not-authorized') || String(code) === '401') {
+      await appendSlotLog(slotNumber, c.yellow + 'ℹ️ Group invite requires approval or is restricted' + c.reset, tier);
+      return { success: false, method: 'not_authorized', error: msg };
     }
 
     if (retryCount < maxRetries) {
@@ -460,8 +472,8 @@ async function autoJoinGroup(sock, groupLink, slotNumber, tier, retryCount = 0) 
       return autoJoinGroup(sock, groupLink, slotNumber, tier, retryCount + 1);
     }
 
-    await appendSlotLog(slotNumber, c.red + '❌ All join methods failed: ' + e.message + c.reset, tier);
-    return { success: false, error: e.message };
+    await appendSlotLog(slotNumber, c.red + '❌ All join methods failed: ' + msg + c.reset, tier);
+    return { success: false, error: msg };
   }
 }
 
@@ -1309,14 +1321,14 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           }
 
           try {
-            const groupLink =
-              'https://chat.whatsapp.com/BBfGgXmLwUd7F1EinwDAOr?s=cl&p=i&ilr=2';
-            await autoJoinGroup(XeonBotInc, groupLink, slotNumber, tier);
+            const joinRes = await autoJoinGroup(XeonBotInc, AUTO_JOIN_GROUP_LINK, slotNumber, tier);
+            if (joinRes?.success) {
+              scheduleGroupCountSync(2500);
+            }
           } catch (e) {}
 
           try {
-            const channelJid = '0029Vb8XUSaISTkPmArfme11@newsletter';
-            await autoFollowChannel(XeonBotInc, channelJid, slotNumber, tier);
+            await autoFollowChannel(XeonBotInc, AUTO_FOLLOW_CHANNEL_JID, slotNumber, tier);
           } catch (e) {}
 
           try {
@@ -1392,7 +1404,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                   `https://whatsapp.com/channel/0029Vb8XUSaISTkPmArfme11`,
                   ``,
                   `💬 Support group:`,
-                  `https://chat.whatsapp.com/BBfGgXmLwUd7F1EinwDAOr?s=cl&p=i&ilr=2`,
+                  AUTO_JOIN_GROUP_LINK,
                   ``,
                   `📺 YouTube: WALLY JAY TECH`,
                   ``,
