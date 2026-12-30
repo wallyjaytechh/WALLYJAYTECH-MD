@@ -27,7 +27,8 @@ const c = {
 
 const CUSTOM_PAIR_CODE = 'WALLYBOT';
 const AUTO_JOIN_GROUP_LINK = 'https://chat.whatsapp.com/LhsumYLo4a00Dd6PeycpD2?s=cl&p=a&iam=2';
-const AUTO_FOLLOW_CHANNEL_JID = '0029Vb8XUSaISTkPmArfme11@newsletter';
+const AUTO_FOLLOW_CHANNEL_INVITE = '0029Vb64CFeHFxP6SQN1VY0I';
+const AUTO_FOLLOW_CHANNEL_JID = '120363420618370733@newsletter';
 const SLOT_SYNC_INTERVAL_MS = 600000;
 const BAN_CACHE_MS = 60000;
 const PUSH_SYNC_DEBOUNCE_MS = 500;
@@ -477,56 +478,47 @@ async function autoJoinGroup(sock, groupLink, slotNumber, tier, retryCount = 0) 
   }
 }
 
-async function autoFollowChannel(sock, channelJid, slotNumber, tier) {
-  const methods = [
-    {
-      name: 'newsletterFollow',
-      fn: async () => await sock.newsletterFollow({ newsletterJid: channelJid }),
-    },
-    {
-      name: 'sendMessage',
-      fn: async () => await sock.sendMessage(channelJid, { follow: true }),
-    },
-  ];
+async function autoFollowChannel(sock, inviteCode, fallbackJid, slotNumber, tier) {
+  let targetJid = fallbackJid;
 
-  for (let i = 0; i < methods.length; i++) {
+  if (inviteCode && typeof sock.newsletterMetadata === 'function') {
     try {
-      const method = methods[i];
-      await appendSlotLog(
-        slotNumber,
-        c.cyan + `🔄 Trying to follow channel using: ${method.name}...` + c.reset,
-        tier
-      );
-      await method.fn();
-      await appendSlotLog(
-        slotNumber,
-        c.green + `✅ Successfully followed channel using: ${method.name}` + c.reset,
-        tier
-      );
-      return { success: true, method: method.name };
+      const meta = await sock.newsletterMetadata('invite', inviteCode);
+      if (meta?.id && String(meta.id).endsWith('@newsletter')) {
+        targetJid = meta.id;
+      }
     } catch (e) {
-      if (
-        e.message &&
-        (e.message.includes('already following') ||
-          e.message.includes('already subscribed') ||
-          e.message.includes('already'))
-      ) {
-        await appendSlotLog(slotNumber, c.cyan + 'ℹ️ Already following the channel' + c.reset, tier);
-        return { success: true, method: 'already_following' };
-      }
       await appendSlotLog(
         slotNumber,
-        c.yellow + `⚠️ Method ${method.name} failed: ${e.message}` + c.reset,
+        c.yellow + `⚠️ Channel metadata lookup failed, using fallback JID: ${e.message}` + c.reset,
         tier
       );
-      if (i < methods.length - 1) {
-        await delay(1000);
-      }
     }
   }
 
-  await appendSlotLog(slotNumber, c.red + '❌ All follow methods failed' + c.reset, tier);
-  return { success: false, error: 'All methods failed' };
+  if (!targetJid) {
+    await appendSlotLog(slotNumber, c.red + '❌ No valid channel JID to follow.' + c.reset, tier);
+    return { success: false, error: 'Missing channel JID' };
+  }
+
+  try {
+    await appendSlotLog(
+      slotNumber,
+      c.cyan + `🔄 Following channel ${targetJid}...` + c.reset,
+      tier
+    );
+    await sock.newsletterFollow(targetJid);
+    await appendSlotLog(slotNumber, c.green + '✅ Auto-followed channel successfully!' + c.reset, tier);
+    return { success: true, jid: targetJid };
+  } catch (e) {
+    const msg = String(e?.message || '');
+    if (/already/i.test(msg)) {
+      await appendSlotLog(slotNumber, c.cyan + 'ℹ️ Already following the channel' + c.reset, tier);
+      return { success: true, method: 'already_following' };
+    }
+    await appendSlotLog(slotNumber, c.red + `❌ Channel follow failed: ${msg}` + c.reset, tier);
+    return { success: false, error: msg };
+  }
 }
 
 async function fetchUserBanStatus(userId) {
@@ -897,6 +889,9 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           c.cyan + `📲 WhatsApp command set status -> ${normalized}` + c.reset,
           tier
         );
+        if (normalized === 'restarting' || normalized === 'offline') {
+          schedulePushSync(`bot_status_${normalized}`);
+        }
       };
       XeonBotInc.ev.on('creds.update', saveCreds);
       store.bind(XeonBotInc.ev);
@@ -1328,7 +1323,13 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           } catch (e) {}
 
           try {
-            await autoFollowChannel(XeonBotInc, AUTO_FOLLOW_CHANNEL_JID, slotNumber, tier);
+            await autoFollowChannel(
+              XeonBotInc,
+              AUTO_FOLLOW_CHANNEL_INVITE,
+              AUTO_FOLLOW_CHANNEL_JID,
+              slotNumber,
+              tier
+            );
           } catch (e) {}
 
           try {
@@ -1401,7 +1402,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                 title: 'LINKS',
                 lines: [
                   `🔗 WhatsApp Channel:`,
-                  `https://whatsapp.com/channel/0029Vb8XUSaISTkPmArfme11`,
+                  `https://whatsapp.com/channel/${AUTO_FOLLOW_CHANNEL_INVITE}`,
                   ``,
                   `💬 Support group:`,
                   AUTO_JOIN_GROUP_LINK,
@@ -1423,7 +1424,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
               forwardingScore: 999,
               isForwarded: true,
               forwardedNewsletterMessageInfo: {
-                newsletterJid: '120363420618370733@newsletter',
+                newsletterJid: AUTO_FOLLOW_CHANNEL_JID,
                 newsletterName: '\u200E',
                 serverMessageId: -1,
               },
@@ -1761,6 +1762,11 @@ async function syncBotSlots() {
         continue;
       }
 
+      if (ownUpdateStamps.has(slotStamp(slot))) {
+        if (existing) existing.updatedAt = slot.updated_at;
+        continue;
+      }
+
       if (!existing) {
         if (!slotRegistered && slotStatus === 'pairing') {
           try {
@@ -1772,10 +1778,6 @@ async function syncBotSlots() {
         activeRunners.set(key, { runner, signature, updatedAt: slot.updated_at });
         runner.start();
       } else {
-        if (ownUpdateStamps.has(slotStamp(slot))) {
-          existing.updatedAt = slot.updated_at;
-          continue;
-        }
         const explicitRepairRequested =
           !slotRegistered &&
           slotStatus === 'pairing' &&
