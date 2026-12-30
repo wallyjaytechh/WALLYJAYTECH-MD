@@ -509,8 +509,9 @@ function updateSlotTelemetry({
   }
 }
 
-async function seedTotalsFromSupabase(userId) {
+async function seedTotalsFromSupabase(userId, opts = {}) {
   const targetId = userId || state.primaryUserId || BOT_USER_ID;
+  const forceSync = Boolean(opts && opts.forceSync);
   if (!SUPABASE_URL || !SUPABASE_KEY || !targetId) return;
   try {
     const [settingsRes, slotsRes] = await Promise.all([
@@ -528,8 +529,10 @@ async function seedTotalsFromSupabase(userId) {
       const rows = await settingsRes.json();
       const row = rows?.[0];
       if (row) {
-        state.totalMessages = Math.max(state.totalMessages, Number(row.total_messages_count || 0));
-        state.totalCommands = Math.max(state.totalCommands, Number(row.total_commands_count || 0));
+        const dbMsgs = Number(row.total_messages_count || 0);
+        const dbCmds = Number(row.total_commands_count || 0);
+        state.totalMessages = forceSync ? dbMsgs : Math.max(state.totalMessages, dbMsgs);
+        state.totalCommands = forceSync ? dbCmds : Math.max(state.totalCommands, dbCmds);
       }
     }
 
@@ -545,10 +548,18 @@ async function seedTotalsFromSupabase(userId) {
             tier: row.tier,
           });
           if (typeof row.group_count === 'number') {
-            slot.groupCount = Math.max(slot.groupCount, Number(row.group_count || 0));
+            slot.groupCount = forceSync
+              ? Math.max(0, Number(row.group_count || 0))
+              : Math.max(slot.groupCount, Number(row.group_count || 0));
           }
-          slot.messagesCount = Math.max(slot.messagesCount, Number(row.messages_count || 0));
-          slot.commandsCount = Math.max(slot.commandsCount, Number(row.commands_count || 0));
+          const dbSlotMsgs = Number(row.messages_count || 0);
+          const dbSlotCmds = Number(row.commands_count || 0);
+          slot.messagesCount = forceSync
+            ? dbSlotMsgs
+            : Math.max(slot.messagesCount, dbSlotMsgs);
+          slot.commandsCount = forceSync
+            ? dbSlotCmds
+            : Math.max(slot.commandsCount, dbSlotCmds);
         }
       }
     }
