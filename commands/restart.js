@@ -15,7 +15,11 @@ function isOwner(senderId, sock = null, chatId = null) {
 
     const botDigits = digitsOnly(sock?.user?.id);
     const botLidDigits = digitsOnly(sock?.user?.lid);
-    if (senderDigits && ((botDigits && senderDigits === botDigits) || (botLidDigits && senderDigits === botLidDigits))) {
+    if (
+      senderDigits &&
+      ((botDigits && senderDigits === botDigits) ||
+        (botLidDigits && senderDigits === botLidDigits))
+    ) {
       return true;
     }
 
@@ -66,7 +70,6 @@ function formatBotTime() {
 
 async function execute(sock, chatId, message, args = []) {
   const senderId = message?.key?.participant || message?.key?.remoteJid;
-  let lockOwnedByThisCall = false;
 
   try {
     if (!isOwner(senderId, sock, chatId) && !message?.key?.fromMe) {
@@ -78,17 +81,12 @@ async function execute(sock, chatId, message, args = []) {
       return;
     }
 
-    if (global.__wjtBusy) {
-      await sock.sendMessage(
-        chatId,
-        { text: '⏳ An update or restart is already in progress. Please wait…' },
-        { quoted: message }
-      );
+    // Silently ignore any second .restart while the first is still running
+    if (global.__wjtBusy === 'restart' || global.__wjtBusy === 'update') {
       return;
     }
 
     global.__wjtBusy = 'restart';
-    lockOwnedByThisCall = true;
 
     const reason =
       Array.isArray(args) && args.length > 0
@@ -115,9 +113,6 @@ async function execute(sock, chatId, message, args = []) {
 
     console.log(`🔄 Bot restart requested by ${senderId}: ${reason}`);
     console.log(`🕒 Server time: ${new Date().toISOString()}`);
-    if (settings.timezone) {
-      console.log(`🌐 Bot timezone from settings: ${settings.timezone}`);
-    }
 
     try {
       delete require.cache[require.resolve('../settings')];
@@ -127,12 +122,17 @@ async function execute(sock, chatId, message, args = []) {
       await sock.setDashboardStatus('restarting').catch(() => {});
     }
 
-    if (typeof sock?.recycleSlot === 'function') {
-      await sock.recycleSlot().catch(() => {});
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+    // Safety fallback only if reconnect never fires (index.js clears __wjtBusy on open)
+    const fallbackTimer = setTimeout(() => {
+      if (global.__wjtBusy === 'restart') {
+        global.__wjtBusy = null;
+      }
+    }, 60000);
+    if (typeof fallbackTimer.unref === 'function') fallbackTimer.unref();
   } catch (error) {
+    if (global.__wjtBusy === 'restart') {
+      global.__wjtBusy = null;
+    }
     console.error('Error in restart command:', error);
     await sock
       .sendMessage(
@@ -141,10 +141,6 @@ async function execute(sock, chatId, message, args = []) {
         { quoted: message }
       )
       .catch(() => {});
-  } finally {
-    if (lockOwnedByThisCall && global.__wjtBusy === 'restart') {
-      global.__wjtBusy = null;
-    }
   }
 }
 
