@@ -581,11 +581,47 @@ async function flushToSupabase() {
     const cmdDelta = state.pendingCommands;
     const cmdMap = { ...state.pendingCommandCounts };
 
+    const slotSnapshot = Array.from(state.slots.values()).map((s) => ({
+      slot: s,
+      userId: s.userId || targetId,
+      serverId: s.serverId ? String(s.serverId) : '',
+      slotNumber: Number(s.slotNumber || 1),
+      groupCount: Number(s.groupCount || 0),
+      isConnected: Boolean(s.connectedAt),
+      msgDelta: Number(s.pendingMessages || 0),
+      cmdDelta: Number(s.pendingCommands || 0),
+    }));
+
     state.pendingMessages = 0;
     state.pendingCommands = 0;
     state.pendingCommandCounts = {};
+    for (const entry of slotSnapshot) {
+      entry.slot.pendingMessages = 0;
+      entry.slot.pendingCommands = 0;
+    }
+
+    const flushableSlots = slotSnapshot.filter((entry) => entry.userId && entry.serverId);
+    const hasDefaultOrInvalidSlot = flushableSlots.some(
+      (entry) => entry.serverId === 'default' || entry.serverId === 'pending'
+    );
+    const canUseAtomicRpc = flushableSlots.length === 1 && !hasDefaultOrInvalidSlot;
 
     try {
+      if (canUseAtomicRpc) {
+        const onlySlot = flushableSlots[0];
+        await callRpc('flush_bot_telemetry_atomic', {
+          p_user_id: onlySlot.userId,
+          p_server_id: onlySlot.serverId,
+          p_slot_number: onlySlot.slotNumber,
+          p_group_count: onlySlot.groupCount,
+          p_is_connected: onlySlot.isConnected,
+          p_messages_delta: msgDelta,
+          p_commands_delta: cmdDelta,
+          p_command_counts: cmdMap,
+        });
+        return;
+      }
+
       await callRpc('flush_bot_telemetry', {
         p_user_id: targetId,
         p_messages_delta: msgDelta,
@@ -593,21 +629,15 @@ async function flushToSupabase() {
         p_command_counts: cmdMap,
       });
 
-      for (const s of state.slots.values()) {
-        if (!s.userId || !s.serverId) continue;
-        const sMsgDelta = Number(s.pendingMessages || 0);
-        const sCmdDelta = Number(s.pendingCommands || 0);
-        s.pendingMessages = 0;
-        s.pendingCommands = 0;
-
+      for (const entry of flushableSlots) {
         await callRpc('update_bot_slot_telemetry', {
-          p_user_id: s.userId,
-          p_server_id: String(s.serverId),
-          p_slot_number: Number(s.slotNumber),
-          p_group_count: Number(s.groupCount || 0),
-          p_is_connected: Boolean(s.connectedAt),
-          p_messages_delta: sMsgDelta,
-          p_commands_delta: sCmdDelta,
+          p_user_id: entry.userId,
+          p_server_id: entry.serverId,
+          p_slot_number: entry.slotNumber,
+          p_group_count: entry.groupCount,
+          p_is_connected: entry.isConnected,
+          p_messages_delta: entry.msgDelta,
+          p_commands_delta: entry.cmdDelta,
         });
       }
     } catch (err) {
@@ -615,6 +645,10 @@ async function flushToSupabase() {
       state.pendingCommands += cmdDelta;
       for (const [k, v] of Object.entries(cmdMap)) {
         state.pendingCommandCounts[k] = (state.pendingCommandCounts[k] || 0) + v;
+      }
+      for (const entry of slotSnapshot) {
+        entry.slot.pendingMessages += entry.msgDelta;
+        entry.slot.pendingCommands += entry.cmdDelta;
       }
       process.stderr.write(`[telemetry] flush failed: ${err?.message || err}\n`);
     }
