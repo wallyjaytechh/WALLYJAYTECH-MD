@@ -454,7 +454,9 @@ function isAliasAllowedForActiveLang(canonicalCommand, n, senderId) {
 }
 
 function resolveCommand(input, senderId = null) {
-    const cmd = normTok(String(input || '').replace(/^\./, ''));
+    const raw = String(input || '').trim();
+    if (!raw || raw.startsWith('.')) return '';
+    const cmd = normTok(raw);
     const compactCmd = compactTok(cmd);
     for (const [command, aliases] of Object.entries(commandAliases)) {
         if (aliases.some((a) => normTok(a) === cmd || compactTok(a) === compactCmd)) {
@@ -467,7 +469,7 @@ function resolveCommand(input, senderId = null) {
 
 function resolveMultiWordCommand(rawText, senderId = null) {
     const cleaned = String(rawText || '').trim();
-    if (!cleaned) return null;
+    if (!cleaned || cleaned.startsWith('.')) return null;
 
     const lang = resolveActiveLangCode(senderId);
     const parts = cleaned.split(/\s+/);
@@ -625,11 +627,29 @@ async function handleSingleMessage(sock, message, type, printLog) {
 
         const curSettings = settings;
         const currentPrefix = curSettings.prefix || '.';
+        const trimmedMessageText = rawMessageText.trim();
+        const prefixesToReject = Array.from(
+            new Set(['.', currentPrefix].filter((p) => typeof p === 'string' && p.length > 0))
+        );
+        const startsWithAnyPrefix = (text) => prefixesToReject.some((p) => text.startsWith(p));
 
         let isCommand = false, commandWithoutPrefix = '';
-        if (!currentPrefix && rawMessageText.trim()) { isCommand = true; commandWithoutPrefix = rawMessageText.trim(); }
-        else if (currentPrefix && rawMessageText.startsWith(currentPrefix)) { isCommand = true; commandWithoutPrefix = rawMessageText.slice(currentPrefix.length).trim(); }
-        else if (rawMessageText.startsWith('.')) { isCommand = true; commandWithoutPrefix = rawMessageText.slice(1).trim(); }
+        if (!currentPrefix && trimmedMessageText) {
+            isCommand = true;
+            commandWithoutPrefix = trimmedMessageText;
+        } else if (currentPrefix && trimmedMessageText.startsWith(currentPrefix)) {
+            const afterFirst = trimmedMessageText.slice(currentPrefix.length).trimStart();
+            if (afterFirst && !startsWithAnyPrefix(afterFirst)) {
+                isCommand = true;
+                commandWithoutPrefix = afterFirst;
+            }
+        } else if (trimmedMessageText.startsWith('.')) {
+            const afterDot = trimmedMessageText.slice(1).trimStart();
+            if (afterDot && !startsWithAnyPrefix(afterDot)) {
+                isCommand = true;
+                commandWithoutPrefix = afterDot;
+            }
+        }
 
         if (!isCommand) {
             if (chatId !== 'status@broadcast' && !message.key.fromMe) {
@@ -684,6 +704,8 @@ async function handleSingleMessage(sock, message, type, printLog) {
                                         : isMentionAlias
                                             ? 'mention'
                                             : resolveCommand(rawFirstToken, senderId);
+        if (!resolvedCommand) return;
+
         const args = multiWordMatch ? multiWordMatch.args : rawText.replace(/^[^\s]*\s?/, '');
         const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
 
