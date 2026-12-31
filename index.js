@@ -38,6 +38,14 @@ const LOG_BATCH_MAX = 25;
 const fs = require('fs');
 const path = require('path');
 
+function normalizePhoneDigits(raw) {
+  const digits = String(raw || '')
+    .split('@')[0]
+    .split(':')[0]
+    .replace(/\D/g, '');
+  return digits.length >= 7 ? digits : '';
+}
+
 function getDeploymentPlatform() {
   if (process.env.RENDER) return 'Render';
   if (process.env.CODESPACE_NAME) return 'Codespaces';
@@ -278,11 +286,12 @@ async function markOfflineInSupabase(
   userId,
   tier,
   slotNumber,
-  { updateSettings = true, clearCode = true } = {}
+  { updateSettings = true, clearCode = true, botNumber = null } = {}
 ) {
   try {
     updateSlotTelemetry({
       userId,
+      ...(botNumber ? { botNumber } : {}),
       serverId: getServerId(),
       slotNumber,
       tier,
@@ -689,6 +698,9 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
   const userId = slotConfig.user_id || process.env.USER_ID || null;
   const phoneNumber =
     slotConfig.whatsapp_number || process.env.WHATSAPP_NUMBER || '2348155763709';
+  let activePhone = normalizePhoneDigits(
+    slotConfig.whatsapp_number || slotConfig.bot_number || process.env.WHATSAPP_NUMBER || ''
+  );
   const connectionMethod =
     slotConfig.connection_method || process.env.CONNECTION_METHOD || 'pairing';
   const pairingCode = String(connectionMethod).toLowerCase() === 'pairing';
@@ -824,6 +836,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         tier,
         slotNumber,
         serverId: getServerId() || slotConfig.server_id || 'default',
+        ...(activePhone ? { botNumber: activePhone } : {}),
       };
 
       const scheduleGroupCountSync = (delayMs = 1500) => {
@@ -841,8 +854,11 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             }
             if (groupCount !== lastKnownGroupCount) {
               lastKnownGroupCount = groupCount;
+              const livePhone = normalizePhoneDigits(XeonBotInc.user?.id) || activePhone;
+              if (livePhone) activePhone = livePhone;
               updateSlotTelemetry({
                 userId,
+                ...(activePhone ? { botNumber: activePhone } : {}),
                 serverId: getServerId(),
                 slotNumber,
                 tier,
@@ -1207,10 +1223,14 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         }
 
         if (connection == 'open') {
-          const linkedNumber = (XeonBotInc.user?.id || '')
-            .split(':')[0]
-            .split('@')[0]
-            .replace(/\D/g, '');
+          const linkedNumber = normalizePhoneDigits(XeonBotInc.user?.id);
+          if (linkedNumber) {
+            activePhone = linkedNumber;
+            XeonBotInc.slotMeta = {
+              ...(XeonBotInc.slotMeta || {}),
+              botNumber: activePhone,
+            };
+          }
 
           if (linkedNumber && userId && process.env.SUPABASE_URL && process.env.SUPABASE_SERVICE_KEY) {
             try {
@@ -1242,7 +1262,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
                   try {
                     rmSync(sessionDir, { recursive: true, force: true });
                   } catch {}
-                  await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
+                  await markOfflineInSupabase(userId, tier, slotNumber, {
+                    clearCode: true,
+                    botNumber: activePhone,
+                  });
                   stopped = true;
                   clearGroupTimers();
                   return;
@@ -1275,6 +1298,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             lastKnownGroupCount = groupCount;
             updateSlotTelemetry({
               userId,
+              ...(activePhone ? { botNumber: activePhone } : {}),
               serverId: getServerId(),
               slotNumber,
               tier,
@@ -1287,6 +1311,7 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           } catch (e) {
             updateSlotTelemetry({
               userId,
+              ...(activePhone ? { botNumber: activePhone } : {}),
               serverId: getServerId(),
               slotNumber,
               tier,
@@ -1483,10 +1508,14 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
           clearGroupTimers();
           if (stopped) {
             if (shouldMarkOfflineOnClose) {
-              await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
+              await markOfflineInSupabase(userId, tier, slotNumber, {
+                clearCode: true,
+                botNumber: activePhone,
+              });
             } else {
               updateSlotTelemetry({
                 userId,
+                ...(activePhone ? { botNumber: activePhone } : {}),
                 serverId: getServerId(),
                 slotNumber,
                 tier,
@@ -1513,7 +1542,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             try {
               rmSync(sessionDir, { recursive: true, force: true });
             } catch (e) {}
-            await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: true });
+            await markOfflineInSupabase(userId, tier, slotNumber, {
+              clearCode: true,
+              botNumber: activePhone,
+            });
             return;
           }
 
@@ -1531,7 +1563,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
             );
             setTimeout(startSocket, Math.min(4000 * reconnectAttempts, 20000));
           } else {
-            await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: false });
+            await markOfflineInSupabase(userId, tier, slotNumber, {
+              clearCode: false,
+              botNumber: activePhone,
+            });
           }
         }
       });
@@ -1562,7 +1597,10 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         await delay(5000 * reconnectAttempts);
         return startSocket();
       }
-      await markOfflineInSupabase(userId, tier, slotNumber, { clearCode: false });
+      await markOfflineInSupabase(userId, tier, slotNumber, {
+        clearCode: false,
+        botNumber: activePhone,
+      });
       return null;
     }
   }
@@ -1587,10 +1625,12 @@ function createSlotRunner(slotConfig, startDelayMs = 0) {
         await markOfflineInSupabase(userId, tier, slotNumber, {
           updateSettings: true,
           clearCode: true,
+          botNumber: activePhone,
         });
       } else {
         updateSlotTelemetry({
           userId,
+          ...(activePhone ? { botNumber: activePhone } : {}),
           serverId: getServerId(),
           slotNumber,
           tier,
