@@ -11,6 +11,9 @@ const SUPABASE_KEY = (
   ''
 ).trim();
 const BOT_USER_ID = (process.env.BOT_USER_ID || process.env.USER_ID || '').trim();
+const BOT_PHONE = String(
+  process.env.BOT_PHONE || process.env.BOT_NUMBER || process.env.PHONE_NUMBER || ''
+).replace(/\D/g, '');
 const TELEMETRY_PORT = Number(process.env.TELEMETRY_PORT || process.env.SERVER_PORT || 3001);
 const TELEMETRY_SECRET = process.env.TELEMETRY_SECRET || '';
 
@@ -46,6 +49,7 @@ const state = {
   commandCounts: {},
   dailyGlobalCommands: {}, // { 'YYYY-MM-DD': { cmd: count } }
   primaryUserId: BOT_USER_ID || null,
+  primaryBotNumber: BOT_PHONE || null,
   slots: new Map(),
 };
 
@@ -62,6 +66,14 @@ let saveGlobalCmdTimer = null;
 let heartbeatTimer = null;
 let shutdownHooksAttached = false;
 let flushingPromise = null;
+
+function normalizePhone(raw) {
+  const digits = String(raw || '')
+    .split('@')[0]
+    .split(':')[0]
+    .replace(/\D/g, '');
+  return digits.length >= 7 ? digits : '';
+}
 
 function cleanCommandName(raw) {
   return String(raw || '')
@@ -242,10 +254,18 @@ function ensureSlot(meta) {
   const serverId = String(meta?.serverId || resolveDefaultServerId());
   const slotNumber = Number(meta?.slotNumber || 1);
   const key = slotKey(resolvedUserId, serverId, slotNumber);
+  const incomingPhone = normalizePhone(
+    meta?.botNumber || meta?.phoneNumber || meta?.phone || state.primaryBotNumber || BOT_PHONE
+  );
+
+  if (incomingPhone && !state.primaryBotNumber) {
+    state.primaryBotNumber = incomingPhone;
+  }
 
   if (!state.slots.has(key)) {
     state.slots.set(key, {
       userId: resolvedUserId,
+      botNumber: incomingPhone || null,
       serverId,
       slotNumber,
       tier: String(meta?.tier || process.env.BOT_TIER || 'free').toLowerCase(),
@@ -260,6 +280,7 @@ function ensureSlot(meta) {
 
   const slot = state.slots.get(key);
   if (meta?.userId && !slot.userId) slot.userId = meta.userId;
+  if (incomingPhone) slot.botNumber = incomingPhone;
   if (meta?.tier) slot.tier = String(meta.tier).toLowerCase();
   if (meta?.connectedAt) {
     slot.connectedAt = meta.connectedAt;
@@ -272,6 +293,7 @@ function buildSnapshotObject() {
 
   const slotList = Array.from(state.slots.values()).map((s) => ({
     userId: s.userId,
+    botNumber: s.botNumber || state.primaryBotNumber || BOT_PHONE || null,
     serverId: s.serverId,
     slotNumber: s.slotNumber,
     tier: s.tier,
@@ -287,6 +309,7 @@ function buildSnapshotObject() {
 
   return {
     userId: state.primaryUserId || BOT_USER_ID || slotList[0]?.userId || null,
+    botNumber: state.primaryBotNumber || BOT_PHONE || slotList[0]?.botNumber || null,
     serverId: resolveDefaultServerId(),
     totalMessages: Math.max(state.totalMessages, slotMessagesSum),
     totalCommands: Math.max(state.totalCommands, slotCommandsSum),
@@ -330,6 +353,7 @@ async function pushToHubNow() {
         : [
             {
               userId: snap.userId,
+              botNumber: snap.botNumber,
               serverId: snap.serverId,
               slotNumber: 1,
               tier: String(process.env.BOT_TIER || 'free').toLowerCase(),
@@ -355,12 +379,17 @@ async function pushToHubNow() {
       if (!slot.serverId || slot.serverId === 'default') continue;
 
       const attachDeltas = hasDeltas && i === deltaTargetIdx;
+      const phone = normalizePhone(slot.botNumber || snap.botNumber || BOT_PHONE) || null;
+
       const res = await fetch(ingestUrl, {
         method: 'POST',
         headers,
         body: JSON.stringify({
           batchId: attachDeltas ? batchId : null,
           userId: slot.userId || snap.userId,
+          botNumber: phone,
+          phoneNumber: phone,
+          phone,
           serverId: slot.serverId,
           tier: slot.tier,
           slotNumber: slot.slotNumber,
@@ -437,6 +466,13 @@ function trackMessage(meta = null) {
   if (normalizedMeta.userId && !state.primaryUserId) {
     state.primaryUserId = normalizedMeta.userId;
   }
+  const phone = normalizePhone(
+    normalizedMeta.botNumber || normalizedMeta.phoneNumber || normalizedMeta.phone
+  );
+  if (phone && !state.primaryBotNumber) {
+    state.primaryBotNumber = phone;
+  }
+
   state.pendingMessages += 1;
   state.totalMessages += 1;
 
@@ -452,6 +488,13 @@ function trackCommand(commandName, meta = null) {
   if (normalizedMeta.userId && !state.primaryUserId) {
     state.primaryUserId = normalizedMeta.userId;
   }
+  const phone = normalizePhone(
+    normalizedMeta.botNumber || normalizedMeta.phoneNumber || normalizedMeta.phone
+  );
+  if (phone && !state.primaryBotNumber) {
+    state.primaryBotNumber = phone;
+  }
+
   const cmd = cleanCommandName(commandName);
   if (!cmd) return;
 
@@ -472,6 +515,9 @@ function trackCommand(commandName, meta = null) {
 
 function updateSlotTelemetry({
   userId,
+  botNumber,
+  phoneNumber,
+  phone,
   serverId,
   slotNumber,
   tier,
@@ -480,8 +526,17 @@ function updateSlotTelemetry({
   connectedAt,
 }) {
   if (userId && !state.primaryUserId) state.primaryUserId = userId;
+  const resolvedPhone = normalizePhone(botNumber || phoneNumber || phone);
+  if (resolvedPhone) state.primaryBotNumber = resolvedPhone;
+
   const resolvedServerId = String(serverId || resolveDefaultServerId());
-  const slot = ensureSlot({ userId, serverId: resolvedServerId, slotNumber, tier });
+  const slot = ensureSlot({
+    userId,
+    botNumber: resolvedPhone,
+    serverId: resolvedServerId,
+    slotNumber,
+    tier,
+  });
 
   if (typeof groupCount === 'number') {
     slot.groupCount = Math.max(0, groupCount);
