@@ -641,13 +641,11 @@ async function handleSingleMessage(sock, message, type, printLog) {
 
         const senderDigits = digitsFromJid(senderId);
         const botDigits = digitsFromJid(sock?.user?.id || sock?.slotMeta?.botNumber || '');
-        const ownerDigits = digitsFromJid(settings?.ownerNumber || '');
 
         const isOwnerOrSudoCheck =
             Boolean(message.key.fromMe) ||
             (senderDigits.length >= 7 &&
                 (senderDigits === botDigits ||
-                    (ownerDigits && senderDigits === ownerDigits) ||
                     Boolean(senderIsSudo) ||
                     Boolean(senderIsOwnerOrSudo)));
 
