@@ -578,7 +578,8 @@ function writePublicFlag(sock, nextIsPublic) {
     if (!d.slots || typeof d.slots !== 'object') d.slots = {};
     const key = getSlotModeKey(sock);
     d.slots[key] = Boolean(nextIsPublic);
-    if (key === 'default') d.isPublic = Boolean(nextIsPublic);
+    d.isPublic = Boolean(nextIsPublic);
+    if (sock) sock.public = Boolean(nextIsPublic);
     fs.mkdirSync(DATA_DIR, { recursive: true });
     fs.writeFileSync(MESSAGE_COUNT_FILE, JSON.stringify(d, null, 2));
 }
@@ -635,6 +636,21 @@ async function handleSingleMessage(sock, message, type, printLog) {
         const senderIsSudo = await isSudo(senderId);
         const senderIsOwnerOrSudo = await isOwnerOrSudo(senderId, sock, chatId);
 
+        const isPublic = readPublicFlag(sock);
+        if (sock) sock.public = isPublic;
+
+        const senderDigits = digitsFromJid(senderId);
+        const botDigits = digitsFromJid(sock?.user?.id || sock?.slotMeta?.botNumber || '');
+        const ownerDigits = digitsFromJid(settings?.ownerNumber || '');
+
+        const isOwnerOrSudoCheck =
+            Boolean(message.key.fromMe) ||
+            (senderDigits.length >= 7 &&
+                (senderDigits === botDigits ||
+                    (ownerDigits && senderDigits === ownerDigits) ||
+                    Boolean(senderIsSudo) ||
+                    Boolean(senderIsOwnerOrSudo)));
+
         if (message.message?.buttonsResponseMessage) {
             const btn = message.message.buttonsResponseMessage.selectedButtonId;
             if (btn === 'channel') { await sock.sendMessage(chatId, { text: '📢 *Join our Channel:*\nhttps://whatsapp.com/channel/0029Vb64CFeHFxP6SQN1VY0I' }, { quoted: message }); return; }
@@ -642,8 +658,10 @@ async function handleSingleMessage(sock, message, type, printLog) {
             if (btn === 'support') { await sock.sendMessage(chatId, { text: '🔗 *Support*\n\nhttps://chat.whatsapp.com/KWr561NJbHGGrT8YCSRibi?mode=wwt' }, { quoted: message }); return; }
         }
 
-        try { if (await handleMenuNumberReply(sock, message, chatId)) { return; } }
-        catch (e) {}
+        if (isPublic || isOwnerOrSudoCheck) {
+            try { if (await handleMenuNumberReply(sock, message, chatId)) { return; } }
+            catch (e) {}
+        }
 
         const rawMessageText = (
             message.message?.conversation?.trim() ||
@@ -696,7 +714,9 @@ async function handleSingleMessage(sock, message, type, printLog) {
             }
             if (rawMessageText.trim()) {
                 if (isGroup) await Antilink(message, sock);
-                if (chatId !== 'status@broadcast') await handleChatbotResponse(sock, chatId, message, rawMessageText.toLowerCase(), senderId);
+                if (chatId !== 'status@broadcast' && (isPublic || isOwnerOrSudoCheck)) {
+                    await handleChatbotResponse(sock, chatId, message, rawMessageText.toLowerCase(), senderId);
+                }
             }
             return;
         }
@@ -737,19 +757,6 @@ async function handleSingleMessage(sock, message, type, printLog) {
 
         const args = multiWordMatch ? multiWordMatch.args : rawText.replace(/^[^\s]*\s?/, '');
         const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
-
-        const isPublic = readPublicFlag(sock);
-        const senderDigits = digitsFromJid(senderId);
-        const botDigits = digitsFromJid(sock?.user?.id || sock?.slotMeta?.botNumber || '');
-        const ownerDigits = digitsFromJid(settings?.ownerNumber || '');
-
-        const isOwnerOrSudoCheck =
-            Boolean(message.key.fromMe) ||
-            (senderDigits.length >= 7 &&
-                (senderDigits === botDigits ||
-                    (ownerDigits && senderDigits === ownerDigits) ||
-                    Boolean(senderIsSudo) ||
-                    Boolean(senderIsOwnerOrSudo)));
 
         if (isBanned(senderId) && !userMessage.startsWith('.unban')) {
             if (Math.random() < 0.1) await sock.sendMessage(chatId, { text: '❌ You are banned from using the bot. Contact an admin to get unbanned.', ...channelInfo });
