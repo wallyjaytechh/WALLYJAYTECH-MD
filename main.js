@@ -14,7 +14,7 @@ const BANNED_FILE = path.join(DATA_DIR, 'banned.json');
 (() => {
     if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
     for (const [filePath, content] of [
-        [MESSAGE_COUNT_FILE, { isPublic: true }],
+        [MESSAGE_COUNT_FILE, { isPublic: true, slots: {} }],
         [BANNED_FILE, []],
     ]) {
         if (!fs.existsSync(filePath)) {
@@ -549,10 +549,39 @@ const channelInfo = {
     },
 };
 
-const readPublicFlag = () => {
-    try { const d = JSON.parse(fs.readFileSync(MESSAGE_COUNT_FILE, 'utf8')); return typeof d.isPublic === 'boolean' ? d.isPublic : true; }
-    catch { return true; }
-};
+function getSlotModeKey(sock) {
+    const meta = sock?.slotMeta;
+    if (meta?.tier && meta?.slotNumber) {
+        return `${String(meta.tier).toLowerCase()}:${Number(meta.slotNumber)}`;
+    }
+    return 'default';
+}
+
+function readPublicFlag(sock = null) {
+    try {
+        const d = JSON.parse(fs.readFileSync(MESSAGE_COUNT_FILE, 'utf8'));
+        const key = getSlotModeKey(sock);
+        if (d.slots && typeof d.slots[key] === 'boolean') return d.slots[key];
+        return typeof d.isPublic === 'boolean' ? d.isPublic : true;
+    } catch {
+        return true;
+    }
+}
+
+function writePublicFlag(sock, nextIsPublic) {
+    let d = { isPublic: true, slots: {} };
+    try {
+        if (fs.existsSync(MESSAGE_COUNT_FILE)) {
+            d = JSON.parse(fs.readFileSync(MESSAGE_COUNT_FILE, 'utf8')) || d;
+        }
+    } catch {}
+    if (!d.slots || typeof d.slots !== 'object') d.slots = {};
+    const key = getSlotModeKey(sock);
+    d.slots[key] = Boolean(nextIsPublic);
+    if (key === 'default') d.isPublic = Boolean(nextIsPublic);
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(MESSAGE_COUNT_FILE, JSON.stringify(d, null, 2));
+}
 
 async function handleSingleMessage(sock, message, type, printLog) {
     let chatId = message.key?.remoteJid;
@@ -709,8 +738,18 @@ async function handleSingleMessage(sock, message, type, printLog) {
         const args = multiWordMatch ? multiWordMatch.args : rawText.replace(/^[^\s]*\s?/, '');
         const userMessage = '.' + resolvedCommand + (args ? ' ' + args : '');
 
-        const isPublic = readPublicFlag();
-        const isOwnerOrSudoCheck = Boolean(senderIsOwnerOrSudo) || (Boolean(message.key.fromMe) && !isGroup);
+        const isPublic = readPublicFlag(sock);
+        const senderDigits = digitsFromJid(senderId);
+        const botDigits = digitsFromJid(sock?.user?.id || sock?.slotMeta?.botNumber || '');
+        const ownerDigits = digitsFromJid(settings?.ownerNumber || '');
+
+        const isOwnerOrSudoCheck =
+            Boolean(message.key.fromMe) ||
+            (senderDigits.length >= 7 &&
+                (senderDigits === botDigits ||
+                    (ownerDigits && senderDigits === ownerDigits) ||
+                    Boolean(senderIsSudo) ||
+                    Boolean(senderIsOwnerOrSudo)));
 
         if (isBanned(senderId) && !userMessage.startsWith('.unban')) {
             if (Math.random() < 0.1) await sock.sendMessage(chatId, { text: '❌ You are banned from using the bot. Contact an admin to get unbanned.', ...channelInfo });
@@ -723,7 +762,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
             await Antilink(message, sock);
         }
 
-        if (!isGroup && !message.key.fromMe && !senderIsSudo && !senderIsOwnerOrSudo) {
+        if (!isGroup && !isOwnerOrSudoCheck) {
             try {
                 const pmState = readPmBlockerState();
                 if (pmState.enabled) {
@@ -735,32 +774,48 @@ async function handleSingleMessage(sock, message, type, printLog) {
             } catch {}
         }
 
-        if (!isOwnerOrSudoCheck) {
-            return;
-        }
-
+        // Only block non-owners when THIS bot slot is in Private mode
         if (!isPublic && !isOwnerOrSudoCheck) {
             return;
         }
 
-        const adminCommands = ['.mute', '.unmute', '.promote', '.demote', '.kick', '.tagall', '.tagnotadmin', '.hidetag', '.antilink', '.antitag', '.setgdesc', '.setgname', '.setgpp'];
-        const isAdminCommand = adminCommands.some((c) => userMessage.startsWith(c));
-        const ownerCommands = ['.mode', '.autostatus', '.autostatusreact', '.ban', '.unban', '.antidelete', '.cleartmp', '.tempfile', '.setpp', '.clearsession', '.areact', '.autoreact', '.autotyping', '.autorecord', '.autorecordtype', '.autoread', '.pmblocker', '.mention', '.setmention'];
-        const isOwnerCommand = isSetMentionAlias || ownerCommands.some((c) => userMessage.startsWith(c));
+        const matchesCmd = (list) =>
+            list.some((c) => userMessage === c || userMessage.startsWith(c + ' '));
+
+        const adminCommands = [
+            '.mute', '.unmute', '.promote', '.demote', '.kick', '.tagall',
+            '.tagnotadmin', '.hidetag', '.antilink', '.antitag', '.setgdesc',
+            '.setgname', '.setgpp',
+        ];
+        const isAdminCommand = matchesCmd(adminCommands);
+
+        const ownerCommands = [
+            '.mode', '.autostatus', '.autostatusreact', '.ban', '.unban',
+            '.antidelete', '.cleartmp', '.tempfile', '.setpp', '.clearsession',
+            '.areact', '.autoreact', '.autoreaction', '.autotyping', '.autorecord',
+            '.autorecordtype', '.autoread', '.pmblocker', '.mention', '.setmention',
+            '.anticall', '.sudo', '.restart', '.update', '.setprefix',
+            '.block', '.unblock', '.leave', '.join', '.antiforeign',
+            '.unavailable', '.clear', '.setbotname', '.setbotowner',
+            '.setownernumber', '.setytchannel', '.setpackname', '.setauthor',
+            '.settimezone', '.setpremium', '.rmpremium', '.listpremium',
+            '.addchips', '.unlimitedchips', '.resetchips',
+        ];
+        const isOwnerCommand = isSetMentionAlias || matchesCmd(ownerCommands);
+
+        if (isOwnerCommand && !isOwnerOrSudoCheck) {
+            await sendOwnerOnlyNotice(sock, chatId, message, resolvedCommand);
+            return;
+        }
 
         let isSenderAdmin = false, isBotAdmin = false;
         if (isGroup && isAdminCommand) {
             ({ isSenderAdmin, isBotAdmin } = await isAdmin(sock, chatId, senderId));
             if (!isBotAdmin) { await sock.sendMessage(chatId, { text: '*Please make the bot an admin to use admin commands.*', ...channelInfo }, { quoted: message }); return; }
-            if (['.mute', '.unmute', '.ban', '.unban', '.promote', '.demote'].some((c) => userMessage.startsWith(c)) && !isSenderAdmin && !message.key.fromMe) {
+            if (matchesCmd(['.mute', '.unmute', '.ban', '.unban', '.promote', '.demote']) && !isSenderAdmin && !isOwnerOrSudoCheck) {
                 await sock.sendMessage(chatId, { text: 'Sorry, only group admins can use this command.', ...channelInfo }, { quoted: message });
                 return;
             }
-        }
-
-        if (isOwnerCommand && !isOwnerOrSudoCheck) {
-            await sendOwnerOnlyNotice(sock, chatId, message, resolvedCommand);
-            return;
         }
 
         let commandExecuted = false;
@@ -783,10 +838,10 @@ async function handleSingleMessage(sock, message, type, printLog) {
             }
             case userMessage === '.unmute': await unmuteCommand(sock, chatId, senderId); commandExecuted = true; break;
             case userMessage.startsWith('.ban'):
-                if (!isGroup && !message.key.fromMe && !senderIsSudo && !senderIsOwnerOrSudo) { await sock.sendMessage(chatId, { text: 'Only owner/sudo can use .ban in private chat.' }, { quoted: message }); break; }
+                if (!isGroup && !isOwnerOrSudoCheck) { await sock.sendMessage(chatId, { text: 'Only owner/sudo can use .ban in private chat.' }, { quoted: message }); break; }
                 await banCommand(sock, chatId, message); commandExecuted = true; break;
             case userMessage.startsWith('.unban'):
-                if (!isGroup && !message.key.fromMe && !senderIsSudo && !senderIsOwnerOrSudo) { await sock.sendMessage(chatId, { text: 'Only owner/sudo can use .unban in private chat.' }, { quoted: message }); break; }
+                if (!isGroup && !isOwnerOrSudoCheck) { await sock.sendMessage(chatId, { text: 'Only owner/sudo can use .unban in private chat.' }, { quoted: message }); break; }
                 await unbanCommand(sock, chatId, message); commandExecuted = true; break;
             case ['.help', '.fullmenu', '.bot', '.list'].includes(userMessage): await helpCommand(sock, chatId, message, global.channelLink); commandExecuted = true; break;
             case userMessage === '.menu': await menuCommand(sock, chatId, message, []); commandExecuted = true; break;
@@ -798,31 +853,29 @@ async function handleSingleMessage(sock, message, type, printLog) {
             case userMessage.startsWith('.delete') || userMessage.startsWith('.del'): await deleteCommand(sock, chatId, message, senderId); commandExecuted = true; break;
             case userMessage.startsWith('.attp'): await attpCommand(sock, chatId, message); commandExecuted = true; break;
             case userMessage === '.settings': await settingsCommand(sock, chatId, message); commandExecuted = true; break;
-            case userMessage.startsWith('.mode'): {
-                if (!senderIsOwnerOrSudo && !message.key.fromMe) { await sock.sendMessage(chatId, { text: '❌ Only bot owner can use this command!' }, { quoted: message }); return; }
-                let data = { isPublic: true };
-                try {
-                    if (!fs.existsSync(MESSAGE_COUNT_FILE)) { fs.mkdirSync(DATA_DIR, { recursive: true }); fs.writeFileSync(MESSAGE_COUNT_FILE, JSON.stringify(data, null, 2)); }
-                    else data = JSON.parse(fs.readFileSync(MESSAGE_COUNT_FILE, 'utf8'));
-                } catch (e) {}
+            case userMessage === '.mode' || userMessage.startsWith('.mode '): {
+                if (!isOwnerOrSudoCheck) {
+                    await sendOwnerOnlyNotice(sock, chatId, message, 'mode');
+                    return;
+                }
+                const currentIsPublic = readPublicFlag(sock);
                 const action = userMessage.split(' ')[1]?.toLowerCase();
                 if (!action) {
-                    const cur = data.isPublic ? 'public' : 'private';
-                    await sock.sendMessage(chatId, { text: `${data.isPublic ? '🌐' : '🔒'} *BOT ACCESS MODE*\n\n${data.isPublic ? '🟢' : '🔴'} Current Mode: *${cur.toUpperCase()}*\n\n━━━━━━━━━━━━━━━━━━━━\n📖 *Usage:*\n└ ${curSettings.prefix}mode public\n└ ${curSettings.prefix}mode private\n\n━━━━━━━━━━━━━━━━━━━━\n🔧 *Current Settings:*\n└ Public Mode: ${data.isPublic ? '✅ Everyone can use' : '❌ Owner only'}\n└ Groups: ${data.isPublic ? '✅ All commands' : '⚠️ Moderation only'}`, ...channelInfo }, { quoted: message });
+                    const cur = currentIsPublic ? 'public' : 'private';
+                    await sock.sendMessage(chatId, { text: `${currentIsPublic ? '🌐' : '🔒'} *BOT ACCESS MODE*\n\n${currentIsPublic ? '🟢' : '🔴'} Current Mode: *${cur.toUpperCase()}*\n\n━━━━━━━━━━━━━━━━━━━━\n📖 *Usage:*\n└ ${curSettings.prefix}mode public\n└ ${curSettings.prefix}mode private\n\n━━━━━━━━━━━━━━━━━━━━\n🔧 *Current Settings:*\n└ Public Mode: ${currentIsPublic ? '✅ Everyone can use' : '❌ Owner only'}\n└ Groups: ${currentIsPublic ? '✅ All commands' : '⚠️ Moderation only'}`, ...channelInfo }, { quoted: message });
                     commandExecuted = true; return;
                 }
                 if (action !== 'public' && action !== 'private') {
                     await sock.sendMessage(chatId, { text: `⚠️ *Invalid Option*\n\nUsage: ${curSettings.prefix}mode public or ${curSettings.prefix}mode private`, ...channelInfo }, { quoted: message });
                     commandExecuted = true; return;
                 }
-                if ((action === 'public') === Boolean(data.isPublic)) {
-                    const cm = data.isPublic ? 'PUBLIC' : 'PRIVATE';
-                    await sock.sendMessage(chatId, { text: `⚠️ *ALREADY ${cm}*\n\n━━━━━━━━━━━━━━━━━━━━\n${data.isPublic ? '🌐' : '🔒'} Bot is already in *${cm} MODE*.`, ...channelInfo }, { quoted: message });
+                if ((action === 'public') === currentIsPublic) {
+                    const cm = currentIsPublic ? 'PUBLIC' : 'PRIVATE';
+                    await sock.sendMessage(chatId, { text: `⚠️ *ALREADY ${cm}*\n\n━━━━━━━━━━━━━━━━━━━━\n${currentIsPublic ? '🌐' : '🔒'} Bot is already in *${cm} MODE*.`, ...channelInfo }, { quoted: message });
                     commandExecuted = true; return;
                 }
                 try {
-                    data.isPublic = action === 'public';
-                    fs.writeFileSync(MESSAGE_COUNT_FILE, JSON.stringify(data, null, 2));
+                    writePublicFlag(sock, action === 'public');
                     await sock.sendMessage(chatId, { text: `${action === 'public' ? '🌐 *PUBLIC MODE*' : '🔒 *PRIVATE MODE*'} ACTIVATED\n\n${action === 'public' ? '✅ Everyone can now use bot commands' : '🔐 Only bot owner can use commands now'}`, ...channelInfo }, { quoted: message });
                     commandExecuted = true;
                 } catch (e) {
@@ -831,7 +884,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
                 break;
             }
             case userMessage.startsWith('.anticall'):
-                if (!message.key.fromMe && !senderIsOwnerOrSudo) { await sock.sendMessage(chatId, { text: 'Only owner/sudo can use anticall.' }, { quoted: message }); break; }
+                if (!isOwnerOrSudoCheck) { await sock.sendMessage(chatId, { text: 'Only owner/sudo can use anticall.' }, { quoted: message }); break; }
                 await anticallCommand(sock, chatId, message, userMessage.split(' ').slice(1).join(' ')); commandExecuted = true; break;
             case userMessage.startsWith('.pmblocker'): await pmblockerCommand(sock, chatId, message, userMessage.split(' ').slice(1).join(' ')); commandExecuted = true; break;
             case userMessage === '.owner': await ownerCommand(sock, chatId); commandExecuted = true; break;
@@ -938,7 +991,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
             case userMessage.startsWith('.welcome'):
                 if (!isGroup) { await sock.sendMessage(chatId, { text: '*This command can only be used in groups.*', ...channelInfo }, { quoted: message }); break; }
                 if (!isSenderAdmin) ({ isSenderAdmin } = await isAdmin(sock, chatId, senderId));
-                if (isSenderAdmin || message.key.fromMe) await welcomeCommand(sock, chatId, message);
+                if (isSenderAdmin || isOwnerOrSudoCheck) await welcomeCommand(sock, chatId, message);
                 else await sock.sendMessage(chatId, { text: 'Sorry, only group admins can use this command.', ...channelInfo }, { quoted: message });
                 commandExecuted = true; break;
             case userMessage === '.setprefix' || userMessage.startsWith('.setprefix '):
@@ -946,7 +999,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
             case userMessage.startsWith('.goodbye'):
                 if (!isGroup) { await sock.sendMessage(chatId, { text: '*This command can only be used in groups.*', ...channelInfo }, { quoted: message }); break; }
                 if (!isSenderAdmin) ({ isSenderAdmin } = await isAdmin(sock, chatId, senderId));
-                if (isSenderAdmin || message.key.fromMe) await goodbyeCommand(sock, chatId, message);
+                if (isSenderAdmin || isOwnerOrSudoCheck) await goodbyeCommand(sock, chatId, message);
                 else await sock.sendMessage(chatId, { text: '*Sorry, only group admins can use this command.*', ...channelInfo }, { quoted: message });
                 commandExecuted = true; break;
             case userMessage === '.restart':
@@ -961,7 +1014,7 @@ async function handleSingleMessage(sock, message, type, printLog) {
                 const s = settings;
                 let commandCount = 150;
                 try { commandCount = new Set([...fs.readFileSync(__filename, 'utf8').matchAll(/case\s+userMessage\s*(===|\.startsWith\()\s*['"`]\.([^'"`]+)['"`]/g)].map((m) => m[2])).size; } catch {}
-                const botMode = readPublicFlag() ? 'Public' : 'Private';
+                const botMode = readPublicFlag(sock) ? 'Public' : 'Private';
                 let lastCheckTime = 'Never';
                 if (updateStatus.lastCheck) {
                     if (s.timezone) {
@@ -1184,7 +1237,7 @@ async function handleGroupParticipantUpdate(sock, update) {
     try {
         const { id, participants, action, author } = update;
         if (!id.endsWith('@g.us')) return;
-        const isPublic = readPublicFlag();
+        const isPublic = readPublicFlag(sock);
         if (action === 'promote') { if (isPublic) await handlePromotionEvent(sock, id, participants, author); return; }
         if (action === 'demote') { if (isPublic) await handleDemotionEvent(sock, id, participants, author); return; }
         if (action === 'add') await handleJoinEvent(sock, id, participants);
